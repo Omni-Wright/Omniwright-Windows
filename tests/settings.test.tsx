@@ -1,0 +1,183 @@
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
+import Panels, { ThemeSettings } from "../src/ui/panels";
+import type { Settings } from "../src/bindings";
+import { accountFixture } from "./account-fixtures";
+const mocks = vi.hoisted(() => ({ call: vi.fn(), installProviders: vi.fn() }));
+vi.mock("../src/ui/api", () => ({
+  ...mocks,
+  errorMessage: (e: unknown) => String(e),
+}));
+const settings = (): Settings => ({
+  defaultProvider: "openai",
+  defaultMode: "auto",
+  fallbackEnabled: true,
+  confirmFallback: true,
+  contextChars: 24000,
+  compactionEnabled: true,
+  compactionTriggerPercent: 80,
+  compactionTargetChars: 4000,
+  compactionKeepMessages: 8,
+  timeoutSeconds: 180,
+  onboardingComplete: false,
+  rules: {},
+  providers: ["openai", "google", "claude"].map((providerId) => ({
+    providerId,
+    enabled: true,
+  })),
+  memoryEnabled: false,
+  memoryLimit: 5,
+  projectContext: "Keep answers concise.",
+  retryLimit: 1,
+  windowWarmMinutes: 2,
+});
+function setup(page: string) {
+  mocks.call.mockReset();
+  mocks.call.mockImplementation(async (command, args) =>
+    command === "save_settings" ? args.settings : [],
+  );
+  return render(() => {
+    const [value, setValue] = createSignal(settings());
+    return (
+      <Panels
+        page={page}
+        theme="system"
+        onTheme={() => {}}
+        settings={value()}
+        providers={[]}
+        accounts={[]}
+        selected={null}
+        onSettings={setValue}
+        refreshProviders={async () => {}}
+        onImported={() => {}}
+        onHistoryDeleted={() => {}}
+        onUseProvider={() => {}}
+      />
+    );
+  });
+}
+describe("automatic settings", () => {
+  it("starts a fresh provider page when navigating between all three providers", async () => {
+    const accounts = ["openai", "google", "claude"].map((id) =>
+      accountFixture(id),
+    );
+    mocks.call.mockReset();
+    mocks.call.mockImplementation(async (command) => {
+      if (command === "provider_accounts") return structuredClone(accounts);
+      if (command === "provider_install_status")
+        return { active: false, items: [] };
+      if (command === "rename_provider_account")
+        throw new Error("Previous provider error");
+      return [];
+    });
+    let navigate!: (path: string) => void;
+    render(() => {
+      const [page, setPage] = createSignal("/settings/providers/openai");
+      navigate = setPage;
+      return (
+        <Panels
+          page={page()}
+          theme="system"
+          onTheme={() => {}}
+          settings={settings()}
+          providers={accounts.map((a) => a.status)}
+          accounts={accounts}
+          selected={null}
+          onSettings={() => {}}
+          refreshProviders={async () => {}}
+          onImported={() => {}}
+          onHistoryDeleted={() => {}}
+          onUseProvider={() => {}}
+        />
+      );
+    });
+    for (const [id, title] of [
+      ["openai", "OpenAI Codex"],
+      ["google", "Antigravity"],
+      ["claude", "Claude Code"],
+      ["openai", "OpenAI Codex"],
+    ]) {
+      navigate(`/settings/providers/${id}`);
+      const input = await screen.findByRole("textbox", {
+        name: `${title} Account 1 label`,
+      });
+      await waitFor(() => expect(input).toBeEnabled());
+      expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.input(input, { target: { value: "New label" } });
+      fireEvent.blur(input);
+      await screen.findByRole("alert");
+    }
+  });
+  it("shows providers without exposing context tuning", () => {
+    setup("/settings");
+    expect(screen.getByRole("heading", { name: "Providers" })).toBeVisible();
+    expect(screen.getByRole("link", { name: /OpenAI/ })).toHaveAttribute(
+      "href",
+      "#/settings/providers/openai",
+    );
+    expect(screen.queryByText("Context & compaction")).toBeNull();
+    expect(
+      screen.queryByRole("spinbutton", { name: /Context|Compact|Summary/ }),
+    ).toBeNull();
+  });
+  it("keeps internal compaction and budget controls out of preferences", () => {
+    setup("/settings/preferences");
+    expect(screen.getByRole("heading", { name: "Preferences" })).toBeVisible();
+    expect(
+      screen.queryByRole("switch", { name: "Restore last conversation" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("switch", { name: "Show routing details" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("spinbutton", { name: "Daily request limit" }),
+    ).toBeNull();
+    expect(screen.queryByText("Local request limits")).toBeNull();
+    expect(screen.queryByText("Project instructions")).toBeNull();
+    expect(
+      screen.getByRole("textbox", { name: "Custom instructions" }),
+    ).toHaveValue("Keep answers concise.");
+    expect(
+      screen.queryByRole("switch", { name: "Automatic compaction" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("spinbutton", {
+        name: /Context|Compact|Summary|Recent messages/,
+      }),
+    ).toBeNull();
+  });
+  it("saves custom instructions while preserving other settings", async () => {
+    setup("/settings/preferences");
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Custom instructions" }),
+      { target: { value: "Use plain language." } },
+    );
+    await waitFor(() =>
+      expect(mocks.call).toHaveBeenCalledWith("save_settings", {
+        settings: expect.objectContaining({
+          projectContext: "Use plain language.",
+          memoryLimit: 5,
+        }),
+      }),
+    );
+    expect(
+      screen.getByRole("textbox", { name: "Custom instructions" }),
+    ).toHaveValue("Use plain language.");
+  });
+  it("switches between system, light and dark immediately", async () => {
+    render(() => {
+      const [theme, setTheme] = createSignal<"system" | "light" | "dark">(
+        "system",
+      );
+      return <ThemeSettings theme={theme()} onTheme={setTheme} />;
+    });
+    expect(screen.getByRole("radio", { name: "Same as device" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(screen.getByRole("radio", { name: "Dark" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Light" }));
+    expect(screen.getByRole("radio", { name: "Light" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Same as device" }));
+    expect(screen.getByRole("radio", { name: "Same as device" })).toBeChecked();
+  });
+});

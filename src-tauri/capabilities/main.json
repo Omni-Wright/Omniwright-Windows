@@ -1,0 +1,10 @@
+{
+  "identifier": "main-window",
+  "description": "Local UI events and native file pickers. No shell, filesystem, or remote-origin privileges.",
+  "webviews": ["main"],
+  "permissions": [
+    "core:window:allow-theme",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

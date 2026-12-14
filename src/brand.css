@@ -1,0 +1,30 @@
+.brand-monogram {
+  display: block;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+.brand-lockup {
+  display: block;
+  width: 164px;
+  height: auto;
+  object-fit: contain;
+}
+.dark :is(.brand-monogram, .brand-lockup) {
+  filter: invert(1);
+}
+.settings-brand {
+  margin: 8px 0 24px;
+}
+.settings-sidebar-nav > .settings-brand {
+  width: 150px;
+  margin: 10px 12px 24px;
+}
+.app-shell.unified-workspace .agent-sidebar-footer .brand-lockup {
+  width: 112px;
+  max-height: 26px;
+}
+.app-shell.agent-shell > .workspace-rail .brand-monogram {
+  width: 20px;
+  height: 20px;
+}

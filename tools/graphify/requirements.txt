@@ -1,0 +1,2 @@
+# Official package from https://github.com/Graphify-Labs/graphify (double y).
+graphifyy[sql,terraform]==0.9.112

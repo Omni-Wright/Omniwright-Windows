@@ -1,0 +1,22 @@
+# Keep the graph focused on maintained source, tests, configuration and docs.
+.tools/
+.agents/
+.codex/
+.git/
+node_modules/
+dist/
+target/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/runtimes/
+artifacts/
+test-results/
+graphify-out/
+# Retired graphics editor.
+vendor/motion-engine/
+# Generated TypeScript bindings; their Rust definitions remain indexed.
+src/bindings.ts
+package-lock.json
+Cargo.lock
+
+modules/

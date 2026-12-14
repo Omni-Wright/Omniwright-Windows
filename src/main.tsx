@@ -1,0 +1,10 @@
+import { render } from "solid-js/web";
+import { App } from "./ui/app";
+import "./styles.css";
+import "./workspace.css";
+import "./product-workspace.css";
+import "./openchamber-code.css";
+import "./brand.css";
+const root = document.getElementById("root")!;
+root.replaceChildren();
+render(() => <App />, root);

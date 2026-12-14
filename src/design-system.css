@@ -1,0 +1,649 @@
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("./assets/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+:root {
+  --pr-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --pr-text-xs: 12.5px;
+  --pr-text-sm: 13.5px;
+  --pr-text-body: 14px;
+  --pr-text-title: 24px;
+  --pr-space-1: 4px;
+  --pr-space-2: 8px;
+  --pr-space-3: 12px;
+  --pr-space-4: 16px;
+  --pr-space-6: 24px;
+  --pr-header-height: 44px;
+  --pr-control-height: 32px;
+  --pr-icon-control: 28px;
+  --pr-row-height: 28px;
+  --pr-radius: 6px;
+  --pr-panel-radius: 12px;
+  --pr-rail-width: 44px;
+  --pr-sidebar-width: 292px;
+  --pr-frame: #fdfcfa;
+  --pr-surface: #fdfcfa;
+  --pr-sidebar: #f7f6f4;
+  --pr-entry: #f3f2f0;
+  --oc-card: #faf9f7;
+  --oc-success: #517734;
+  --oc-info: #2c6ebd;
+  --oc-user: #f3e9e3;
+  --oc-code-bg: #f3f2f0;
+  --pr-border: #e5e1debf;
+  --pr-text: #262521;
+  --pr-muted: #696960;
+  --pr-hover: #0000000a;
+  --pr-selected: #26252120;
+  --pr-accent: #b35017;
+  --pr-danger: #bc3241;
+  --pr-focus: 0 0 0 2px var(--pr-accent);
+}
+:root.dark {
+  --pr-frame: #120f0e;
+  --pr-surface: #120f0e;
+  --pr-sidebar: #0e0c0b;
+  --pr-entry: #1b1918;
+  --oc-card: #0e0c0b;
+  --oc-success: #76ad4f;
+  --oc-info: #479fe6;
+  --oc-user: #2d1c12;
+  --oc-code-bg: #1b1918;
+  --pr-border: #242323bf;
+  --pr-text: #ebe7dc;
+  --pr-muted: #9a978d;
+  --pr-hover: #ffffff0f;
+  --pr-selected: #c8c6c52b;
+  --pr-accent: #da7c47;
+  --pr-danger: #f57e84;
+}
+
+/* Product appearance belongs to the app, independently of the selected tool. */
+:root,
+.app-shell.unified-workspace {
+  --bg: var(--pr-frame);
+  --panel: var(--pr-surface);
+  --sidebar: var(--pr-sidebar);
+  --line: var(--pr-border);
+  --border: var(--pr-border);
+  --text: var(--pr-text);
+  --muted: var(--pr-muted);
+  --hover: var(--pr-hover);
+  --green: var(--pr-accent);
+  --purple: var(--pr-accent);
+  --purple-light: var(--pr-selected);
+  --code-bg: var(--oc-code-bg);
+  --card: var(--oc-card);
+  --rail-bg: var(--pr-sidebar);
+  --rail-width: var(--pr-rail-width);
+  --entry-fill: var(--pr-entry);
+  font-family: var(--pr-font);
+  font-size: var(--pr-text-sm);
+  line-height: 1.5;
+  color: var(--pr-text);
+}
+.app-shell.unified-workspace > .workspace-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: var(--pr-rail-width);
+  flex: 0 0 var(--pr-rail-width);
+  align-items: center;
+  gap: var(--pr-space-2);
+  padding: 8px 0;
+  background: var(--pr-sidebar);
+  border-right: 1px solid var(--pr-border);
+  z-index: 32;
+}
+.app-shell.unified-workspace > .workspace-rail .rail-control {
+  display: flex;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border-radius: var(--pr-radius);
+  color: var(--pr-muted);
+  text-decoration: none;
+}
+.app-shell.unified-workspace > .workspace-rail .rail-control.active,
+.app-shell.unified-workspace > .workspace-rail .rail-control.active:hover {
+  background: var(--pr-selected);
+  color: var(--pr-text);
+}
+.app-shell.unified-workspace > .workspace-rail .rail-control:hover {
+  background: var(--pr-hover);
+  color: var(--pr-text);
+}
+.app-shell.unified-workspace > .workspace-rail .rail-label {
+  display: none;
+}
+.app-shell.unified-workspace > .workspace-rail .mobile-menu {
+  display: none;
+  position: absolute;
+  bottom: 48px;
+}
+.app-shell.unified-workspace > .sidebar {
+  width: var(--pr-sidebar-width);
+  flex-basis: var(--pr-sidebar-width);
+  background: var(--pr-sidebar);
+  padding: 0 0 42px;
+  position: relative;
+  font-size: var(--pr-text-sm);
+}
+.app-shell.unified-workspace .button {
+  min-height: var(--pr-control-height);
+  border-radius: var(--pr-radius);
+  font-family: var(--pr-font);
+  font-size: var(--pr-text-sm);
+  font-weight: 500;
+}
+.app-shell.unified-workspace .button-primary {
+  background: var(--pr-accent);
+  color: #ffffff;
+}
+.app-shell.unified-workspace
+  :is(button, a, input, textarea, select):focus-visible {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 2px;
+}
+.app-shell.unified-workspace :is(input, textarea, select) {
+  font-family: var(--pr-font);
+}
+.app-shell.unified-workspace
+  :is(.form-input, .form-select, .field input, .field select, .search-box) {
+  min-height: var(--pr-control-height);
+  border-radius: var(--pr-radius);
+  font-size: var(--pr-text-sm);
+}
+.app-shell.unified-workspace
+  :is(.conversation-link, .nav-item, .settings-sidebar-nav a) {
+  font-size: var(--pr-text-sm);
+  border-radius: var(--pr-radius);
+}
+.app-shell.unified-workspace
+  :is(.settings-block, .design-project-card, .theme-choice, .modal, .card) {
+  background: var(--pr-surface);
+  border-color: var(--pr-border);
+  border-radius: var(--pr-panel-radius);
+}
+.app-shell.unified-workspace :is(.page-heading h1, .design-projects h1) {
+  font-family: var(--pr-font);
+  font-size: var(--pr-text-title);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.app-shell.unified-workspace :is(.settings-page, .design-projects) {
+  padding: 32px;
+}
+.app-shell.unified-workspace :is(.page-heading p, .design-projects header p) {
+  font-size: var(--pr-text-sm);
+  color: var(--pr-muted);
+}
+.app-shell.unified-workspace .chat-panel {
+  font-family: var(--pr-font);
+  background: var(--pr-surface);
+}
+.app-shell.unified-workspace .sidebar .conversation-link {
+  width: calc(100% - 16px);
+  margin-inline: 8px;
+}
+.app-shell.unified-workspace .conversation-list {
+  min-width: 0;
+  overflow-x: hidden;
+}
+.app-shell.unified-workspace .chat-panel .welcome h2 {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.app-shell.unified-workspace .chat-toolbar,
+.app-shell.unified-workspace .design-header {
+  height: var(--pr-header-height);
+  min-height: var(--pr-header-height);
+  background: var(--pr-frame);
+  font-size: var(--pr-text-sm);
+  padding-block: 4px;
+}
+.app-shell.unified-workspace .button-danger {
+  background: var(--pr-danger);
+  color: #ffffff;
+}
+.app-shell.unified-workspace .button.icon-button {
+  min-height: var(--pr-icon-control);
+  width: var(--pr-icon-control);
+  height: var(--pr-icon-control);
+  padding: 0;
+}
+.app-shell.unified-workspace
+  .chat-panel
+  :is(.markdown, .markdown-loading, .user-message p, .composer textarea) {
+  font-size: var(--pr-text-body);
+  line-height: 1.65;
+}
+.app-shell.unified-workspace .chat-panel .composer {
+  background: var(--pr-surface);
+  border-color: var(--pr-border);
+  border-radius: var(--pr-panel-radius);
+}
+.app-shell.unified-workspace
+  :is(.model-picker-trigger, .chat-title-wrap h1, .design-header h1) {
+  font-family: var(--pr-font);
+  font-size: var(--pr-text-sm);
+}
+.app-shell.unified-workspace .model-picker-trigger {
+  min-height: var(--pr-icon-control);
+}
+@media (max-width: 760px) {
+  .app-shell.unified-workspace :is(.settings-page, .design-projects) {
+    padding: 20px 16px;
+  }
+  .app-shell.unified-workspace > .sidebar.is-open {
+    inset: 0 auto 0 var(--pr-rail-width);
+    width: min(var(--pr-sidebar-width), calc(100vw - var(--pr-rail-width)));
+  }
+  .app-shell.unified-workspace > .sidebar-overlay {
+    left: var(--pr-rail-width);
+  }
+}
+
+.app-shell.unified-workspace > .workspace-rail .rail-home {
+  display: flex;
+}
+.app-shell.unified-workspace > .workspace-rail .rail-settings {
+  margin-top: auto;
+}
+.app-shell.unified-workspace > .workspace-rail svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.65;
+}
+.app-shell.unified-workspace > .workspace-rail .brand-monogram {
+  width: 20px;
+  height: 20px;
+}
+.app-shell.unified-workspace .nav-item.active {
+  background: var(--pr-selected);
+  color: var(--text);
+}
+.app-shell.unified-workspace .sidebar-chat-tools {
+  height: 40px;
+  min-height: 40px;
+  margin: 0 12px;
+}
+.app-shell.unified-workspace .sidebar-chat-tools .search-box {
+  background: transparent;
+}
+.app-shell.unified-workspace .sidebar-chat-tools input {
+  font-size: var(--pr-text-xs);
+}
+.app-shell.unified-workspace .nav-label {
+  color: var(--muted);
+  font-size: var(--pr-text-xs);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  margin-top: 12px;
+}
+.app-shell.unified-workspace .settings-sidebar-nav h2 {
+  font-size: 14px;
+  margin: 20px 12px 12px;
+}
+.app-shell.unified-workspace :is(.settings-page, .design-projects) {
+  background: var(--pr-surface);
+}
+.app-shell.unified-workspace .settings-block {
+  background: var(--oc-card);
+}
+.app-shell.unified-workspace .sidebar .conversation-link {
+  font-size: var(--pr-text-sm);
+}
+
+/* Both conversation workspaces keep the same entry geometry before and after a turn. */
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .chat-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  justify-content: flex-start;
+}
+.app-shell.unified-workspace .chat-surface .chat-toolbar {
+  position: relative;
+  inset: auto;
+  display: flex;
+  flex: 0 0 var(--pr-header-height);
+  height: var(--pr-header-height);
+  min-height: var(--pr-header-height);
+  padding: 0 14px;
+  border: 0;
+  background: none;
+}
+.app-shell.unified-workspace .chat-surface .chat-title-wrap h1 {
+  font-size: 14px;
+  font-weight: 400;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .chat-panel.is-empty
+  .chat-scroll {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .welcome {
+  width: min(100%, 768px);
+  flex: 1;
+  min-height: 0;
+  margin: auto;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  padding: 30px 16px;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .welcome
+  h2 {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  margin: 0 0 8px;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .welcome
+  p {
+  color: var(--muted);
+  font-size: 14px;
+  max-width: 360px;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .chat-panel
+  .composer-area {
+  width: min(100%, 768px);
+  max-width: none;
+  margin-inline: auto;
+  padding: 12px 12px 16px;
+  background: none;
+  border: 0;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .chat-panel
+  .composer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  min-height: 100px;
+  width: 100%;
+  padding: 12px 12px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--entry-fill);
+  box-shadow:
+    0 2px 3px #00000012,
+    inset 0 1px 0 #ffffff08;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer:focus-within {
+  border-color: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer
+  textarea:not([hidden]) {
+  display: block;
+  width: 100%;
+  flex: none;
+  min-height: 48px;
+  height: 48px;
+  max-height: 50vh;
+  padding: 7px 0;
+  margin: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: 14px/1.6 var(--pr-font);
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer
+  textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer-expanded
+  textarea:not([hidden]) {
+  height: min(360px, 45vh);
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer-controls {
+  display: flex;
+  width: 100%;
+  max-width: 100%;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  margin: 0;
+  padding: 0;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer-add-text {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  bottom: 10px;
+  left: 12px;
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  color: var(--text);
+}
+.app-shell.unified-workspace .chat-surface .composer-controls {
+  padding-left: 28px;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer-controls
+  .route-control {
+  margin-left: auto;
+  min-width: 0;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer-controls
+  .model-picker-trigger {
+  min-height: 24px;
+  height: 24px;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-size: var(--pr-text-sm);
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .composer
+  .send-controls {
+  display: flex;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .send-controls
+  > .button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  box-shadow: none;
+}
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .send-controls
+  > .button:disabled {
+  opacity: 0.4;
+}
+.app-shell.unified-workspace .chat-surface .composer-key-hint {
+  display: none;
+}
+@media (max-width: 999px) {
+  .app-shell.unified-workspace > .sidebar:not(.is-open) {
+    display: none;
+  }
+  .app-shell.unified-workspace > .sidebar.is-open {
+    display: flex;
+    position: absolute;
+    inset: 0 auto 0 var(--pr-rail-width);
+    width: min(var(--pr-sidebar-width), calc(100vw - var(--pr-rail-width)));
+    z-index: 35;
+    box-shadow: 8px 0 24px #0003;
+  }
+  .app-shell.unified-workspace > .sidebar-overlay {
+    left: var(--pr-rail-width);
+    z-index: 34;
+  }
+  .app-shell.unified-workspace > .workspace-rail .mobile-menu:not([hidden]) {
+    display: flex;
+  }
+}
+@media (max-width: 600px) {
+  .app-shell.unified-workspace
+    :is(.chat-surface, .code-workspace.agent-view)
+    .chat-panel
+    .composer-area {
+    padding: 8px 8px 12px;
+  }
+  .app-shell.unified-workspace
+    :is(.chat-surface, .code-workspace.agent-view)
+    .chat-panel
+    .composer {
+    padding: 10px 10px 8px;
+  }
+  .app-shell.unified-workspace
+    :is(.chat-surface, .code-workspace.agent-view)
+    .model-trigger-name {
+    max-width: 105px;
+  }
+  .app-shell.unified-workspace
+    :is(.chat-surface, .code-workspace.agent-view)
+    .composer-controls {
+    gap: 6px;
+  }
+}
+
+/* Conversation navigation is shared by Chat and Code. */
+.app-shell.unified-workspace .agent-sidebar-header {
+  display: flex;
+  height: 44px;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+}
+.app-shell.unified-workspace .agent-sidebar-header button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.app-shell.unified-workspace .agent-new-session {
+  flex: 1;
+  text-align: left;
+  font-size: 14px;
+}
+.app-shell.unified-workspace .agent-sidebar-header button:hover {
+  color: var(--text);
+}
+.app-shell.unified-workspace .agent-sidebar-footer {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  left: 16px;
+  bottom: 10px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.app-shell.unified-workspace .agent-sidebar-footer > a {
+  display: none;
+}
+.app-shell.unified-workspace .agent-sidebar-footer > span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.app-shell.unified-workspace
+  :is(.chat-surface, .code-workspace.agent-view)
+  .send-controls
+  > [aria-label="Stop generation"] {
+  background: var(--pr-danger);
+  color: #fff;
+}
+/* Preview the actual application palettes, independently of the selected theme. */
+.app-shell.unified-workspace .theme-preview {
+  background: #fdfcfa;
+  border-color: #e5e1de;
+}
+.app-shell.unified-workspace .theme-preview > span {
+  background: #f7f6f4;
+  border-color: #e5e1de;
+}
+.app-shell.unified-workspace .theme-preview i {
+  background: #d6d2cb;
+}
+.app-shell.unified-workspace .theme-dark .theme-preview {
+  background: #120f0e;
+  border-color: #242323;
+}
+.app-shell.unified-workspace .theme-dark .theme-preview > span {
+  background: #0e0c0b;
+  border-color: #242323;
+}
+.app-shell.unified-workspace .theme-dark .theme-preview i {
+  background: #69675f;
+}
+.app-shell.unified-workspace .theme-system .theme-preview {
+  background: linear-gradient(120deg, #fdfcfa 50%, #120f0e 50%);
+}
+.app-shell.unified-workspace .theme-system .theme-preview > span {
+  background: linear-gradient(120deg, #f7f6f4 50%, #0e0c0b 50%);
+}

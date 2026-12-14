@@ -1,0 +1,103 @@
+import { defineConfig } from "vite";
+import solid from "vite-plugin-solid";
+import { fileURLToPath, URL } from "node:url";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { relative, resolve, sep } from "node:path";
+const publicRoot = fileURLToPath(new URL("./public", import.meta.url));
+const engines = Object.keys(
+  JSON.parse(
+    readFileSync(
+      new URL("./vendor/graphics-engines/engines.json", import.meta.url),
+      "utf8",
+    ),
+  ),
+);
+export default defineConfig({
+  plugins: [
+    solid(),
+    {
+      name: "supported-public-engines",
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          const path = new URL(request.url ?? "/", "http://localhost").pathname;
+          const engine = path.match(/^\/graphics-engines\/([^/]+)/)?.[1];
+          if (engine && !engines.includes(engine)) {
+            response.statusCode = 404;
+            response.end();
+            return;
+          }
+          next();
+        });
+      },
+      writeBundle(output) {
+        const pdfRoot = fileURLToPath(
+          new URL("./node_modules/pdfjs-dist/", import.meta.url),
+        );
+        for (const part of ["standard_fonts", "cmaps", "LICENSE"]) {
+          cpSync(resolve(pdfRoot, part), resolve(output.dir!, "pdf", part), {
+            recursive: true,
+          });
+        }
+        // Old generated editors must not return through Vite's public-directory copy.
+        cpSync(publicRoot, resolve(output.dir!), {
+          recursive: true,
+          filter(source) {
+            const parts = relative(publicRoot, source).split(sep);
+            if (
+              parts[0] === "graphics-engines" &&
+              parts[2] === "editor_bg.wasm"
+            )
+              return false;
+            return (
+              parts[0] !== "graphics-engines" ||
+              parts.length === 1 ||
+              engines.includes(parts[1])
+            );
+          },
+        });
+        for (const engine of engines) {
+          const dir = resolve(output.dir!, "graphics-engines", engine);
+          const manifest = resolve(dir, "manifest.json");
+          const wasm = readFileSync(
+            resolve(publicRoot, "graphics-engines", engine, "editor_bg.wasm"),
+          );
+          // Transfer compressed bytes through WebView2 instead of copying the entire editor over IPC.
+          writeFileSync(resolve(dir, "editor_bg.wasm.gz"), gzipSync(wasm));
+          writeFileSync(
+            manifest,
+            JSON.stringify({
+              ...JSON.parse(readFileSync(manifest, "utf8")),
+              wasmSha256: createHash("sha256").update(wasm).digest("hex"),
+              gzipOriginalSize: wasm.byteLength,
+            }),
+          );
+        }
+      },
+    },
+  ],
+  build: { copyPublicDir: false },
+  optimizeDeps: { entries: ["index.html"] },
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+    },
+  },
+  server: {
+    host: "127.0.0.1",
+    port: 1420,
+    strictPort: true,
+    watch: {
+      ignored: [
+        "**/src-tauri/**",
+        "**/.tools/**",
+        "**/graphify-out/**",
+        "**/vendor/**",
+        "**/artifacts/**",
+        "**/dist/**",
+      ],
+    },
+  },
+  clearScreen: false,
+});

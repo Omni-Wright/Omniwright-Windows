@@ -1,0 +1,103 @@
+Omniwright - third-party components and optional providers
+
+OpenChamber source adaptation, revision 16c31fd54f791b610730dacab16b0bee48bc180e.
+https://github.com/openchamber/openchamber
+Agent layout/workflow reference and file tree traversal. No upstream affiliation claimed.
+The coding agent runtime is implemented in Rust by Omniwright.
+Flexoki theme palette adaptation from OpenChamber revision 6689c0388b2e8763a2092e1c74027c0c95b94eac.
+OpenChamber signature light/dark palettes and desktop visual reference from the same revision.
+
+MIT License
+
+Copyright (c) 2025 Bohdan Triapitsyn
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Video editor adapted from FilmCraft, revision 1e2808320d9d6515bf7f3d16fc70e7e65fd40054.
+https://github.com/storytold/filmcraft
+Copyright (c) 2026 ArtCraft Team and the FilmCraft contributors. MIT OR Apache-2.0.
+The embedded Video editor integrates Omniwright project storage and agent edits.
+Original licenses, notices, attribution and font licenses are included in
+licenses/filmcraft/.
+
+Vector graphics: Vector editing library, revision 3e3d1d1386e609ac79ca4c3b06b6611422860a3b.
+Pixel graphics: Photo editing library, revision b2811c4c04d54b2d12f2c6b3c1a78c4300edcf10.
+Copyright the respective authors and contributors. MIT OR Apache-2.0.
+These libraries are combined in Omniwright's Images runtime, with shared
+project ownership and persistence. Their original licenses and notices are
+included under graphics-engines/images/vector-notices and pixel-notices.
+
+Provider executables are not included in this installer. After installation,
+the user installs providers as needed from the Providers page. Omniwright
+downloads each requested unmodified Windows x64 release directly from official
+provider distribution sites and checks their pinned digests before use:
+
+OpenAI Codex 0.169.0
+Copyright OpenAI and contributors. Apache License, Version 2.0.
+https://github.com/openai/codex/blob/main/LICENSE
+https://github.com/openai/codex/releases/tag/rust-v0.169.0
+The downloaded Codex distribution retains its runtime components and notices.
+
+Google Antigravity CLI 1.5.8
+Copyright Google LLC. Google Antigravity terms and privacy policy apply.
+https://antigravity.google/terms
+https://policies.google.com/privacy
+
+Anthropic Claude Code 2.1.323
+Copyright Anthropic PBC. Anthropic's applicable consumer/commercial terms apply.
+https://code.claude.com/docs/en/legal-and-compliance
+https://www.anthropic.com/legal/commercial-terms
+The executable is not modified. Each user authenticates directly through the
+official runtime, using their own account and allowance. Provider agreements
+govern account eligibility, usage, and redistribution. No provider endorsement
+or partnership is claimed.
+
+Microsoft Edge WebView2 Runtime
+The small Microsoft Evergreen bootstrapper is included. It downloads WebView2
+from Microsoft only when the computer needs it. Internet access is required.
+Microsoft's WebView2 distribution terms apply.
+https://developer.microsoft.com/en-us/microsoft-edge/webview2/
+
+The app needs no Rust compiler, Visual Studio Build Tools, Node.js installation,
+or separately installed provider CLI. Internet access and an eligible account
+are needed for selected provider downloads, sign-in, and model replies.
+
+Provider profiles, logs, sessions, and temporary files are app-owned. No account
+credentials are shipped with this installer. Separate profiles and restricted
+tools are not a universal operating-system sandbox. Codex uses read-only native
+sandbox settings; Antigravity requests its native terminal sandbox when the OS
+supports it and still asks for one-shot tool approval; Claude Code's tools are
+disabled in the chat surface. Native Windows Claude Code does not itself provide
+an OS sandbox. Windows Job Objects control process lifetime, not filesystem scope.
+
+Select the remove-app-data option when uninstalling to remove Omniwright's
+own profiles and data. Other installations of provider CLIs are not modified.
+
+Internal token estimation uses tiktoken-rs 0.12.1 (MIT) and OpenAI's tiktoken vocabulary assets (MIT). See licenses/TIKTOKEN_RS_LICENSE.txt and licenses/TIKTOKEN_LICENSE.txt. Token counts are estimates for providers that use another tokenizer.
+
+Code workspace typography uses Inter, Copyright 2016 The Inter Project Authors,
+under the SIL Open Font License 1.1. See licenses/INTER_LICENSE.txt.
+
+Android Emulator and Android SDK Platform-Tools
+
+Android is a trademark of Google LLC. On request, Omniwright downloads the
+emulator, platform tools and selected system images directly from Google.
+The Android SDK terms are available at https://developer.android.com/studio/terms
+and the downloaded components retain their own notices. Display presets
+describe screen sizes and densities. Device names belong to their owners.

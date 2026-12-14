@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Omniwright</title>
+    <meta name="application-name" content="Omniwright" />
+    <meta
+      name="description"
+      content="One workspace for AI chat, coding, and design."
+    />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <script src="/theme.js"></script>
+    <style>
+      body {
+        margin: 0;
+        background: #fff;
+        color: #242424;
+        font-family: system-ui;
+      }
+      .dark body {
+        background: #191a19;
+        color: #e9eae7;
+      }
+      .boot {
+        height: 100vh;
+        display: flex;
+      }
+      .boot aside {
+        width: 232px;
+        background: #f7f7f5;
+        border-right: 1px solid #e8e8e3;
+        padding: 24px;
+        box-sizing: border-box;
+        font-size: 15px;
+      }
+      .dark .boot aside {
+        background: #141514;
+        border-color: #30322f;
+      }
+      .dark .boot img {
+        filter: invert(1);
+      }
+      .boot main {
+        flex: 1;
+        display: grid;
+        place-items: center;
+        color: #888;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="boot" role="status">
+        <aside>
+          <img src="/brand/lockup.png" alt="Omniwright" width="164" />
+        </aside>
+        <main>Opening workspace...</main>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

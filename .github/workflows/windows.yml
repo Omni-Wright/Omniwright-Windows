@@ -1,0 +1,102 @@
+name: Windows native verification
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read pinned feature commits
+        id: pins
+        shell: pwsh
+        run: |
+          foreach ($module in 'code','uiux','image','video') {
+            $commit = git rev-parse --verify "HEAD:modules/$module"
+            if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw "Invalid pin for $module" }
+            "$module=$commit" >> $env:GITHUB_OUTPUT
+          }
+      - name: Check out Code
+        uses: actions/checkout@v4
+        with:
+          repository: Shubhodippal/Omniwright-Code
+          ref: ${{ steps.pins.outputs.code }}
+          path: modules/code
+          ssh-key: ${{ secrets.CODE_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Check out UIUX
+        uses: actions/checkout@v4
+        with:
+          repository: Shubhodippal/Omniwright-UIUX
+          ref: ${{ steps.pins.outputs.uiux }}
+          path: modules/uiux
+          ssh-key: ${{ secrets.UIUX_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Check out Image
+        uses: actions/checkout@v4
+        with:
+          repository: Shubhodippal/Omniwright-Image
+          ref: ${{ steps.pins.outputs.image }}
+          path: modules/image
+          ssh-key: ${{ secrets.IMAGE_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Check out Video
+        uses: actions/checkout@v4
+        with:
+          repository: Shubhodippal/Omniwright-Video
+          ref: ${{ steps.pins.outputs.video }}
+          path: modules/video
+          ssh-key: ${{ secrets.VIDEO_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
+          components: rustfmt
+      - run: node --test scripts/sync-modules.test.mjs
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:schema
+      - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
+      - run: npm run build
+      - run: node scripts/verify-design-studio.mjs
+      - run: node scripts/verify-design-parallel.mjs
+      - run: node scripts/verify-graphics-engines.mjs
+      - run: node scripts/verify-video-native.mjs
+      - run: cargo build --locked -p omniwright-desktop --bin omniwright
+      - run: node scripts/verify-design-native.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: design-checks-${{ github.sha }}
+          path: |
+            artifacts/system-repair/ui-ux-*
+            artifacts/images-native
+            artifacts/video-native
+            artifacts/video-browser
+            artifacts/image-workspace
+            artifacts/design-parallel
+            artifacts/design-studio*.png
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - run: cargo test --workspace --features developer-tools --locked
+      - run: npm run desktop:build
+      - run: node scripts/verify-design-native.mjs --release
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: design-release-checks-${{ github.sha }}
+          path: |
+            artifacts/system-repair/ui-ux-*
+            artifacts/images-native
+            artifacts/video-native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Omniwright-Windows-x64
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe

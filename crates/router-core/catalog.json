@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "providers": [
+    {"id":"openai","transport":"structured-cli","capabilities":["text"],"manualOnly":false,"models":[]},
+    {"id":"acp","transport":"acp-v1","capabilities":["text"],"manualOnly":true,"models":[]},
+    {"id":"google","transport":"official-antigravity-acp","capabilities":["text"],"manualOnly":true,"models":[]},
+    {"id":"claude","transport":"official-claude-code-cli","capabilities":["text"],"manualOnly":true,"models":[]}
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "platform": "windows-x64",
+  "providers": [
+    {
+      "id": "openai",
+      "name": "Codex",
+      "version": "0.169.0",
+      "url": "https://github.com/openai/codex/releases/download/rust-v0.169.0/codex-package-x86_64-pc-windows-msvc.tar.gz",
+      "algorithm": "sha256",
+      "digest": "456db280d16f4393cd99a398f11b4a14a3ede68b6bd31610ce41fb10d6b65737",
+      "format": "tar.gz",
+      "archive": "codex-package.tar.gz",
+      "entry": "codex/bin/codex.exe",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/openai/codex/blob/main/LICENSE",
+      "downloadBytes": 208476260
+    },
+    {
+      "id": "google",
+      "name": "Antigravity",
+      "version": "1.5.8",
+      "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.8-4602374149505024/windows-x64/cli_windows_x64.exe",
+      "algorithm": "sha512",
+      "digest": "488cee499fc4ad4326d22646662966054d14256d74a1a22c9eebcee4c2de2ee130fbe6c916fb9ee3bd485209f4f734eb66e00e4d5212d03e5f251a6e4315afc4",
+      "format": "exe",
+      "archive": "agy.exe",
+      "entry": "antigravity/agy.exe",
+      "license": "Google Antigravity terms",
+      "licenseUrl": "https://antigravity.google/terms",
+      "downloadBytes": 244091032
+    },
+    {
+      "id": "claude",
+      "name": "Claude Code",
+      "version": "2.1.323",
+      "url": "https://downloads.claude.ai/claude-code-releases/2.1.323/win32-x64/claude.exe",
+      "algorithm": "sha256",
+      "digest": "5064e6e0572dca86257363ca04d48653eef20ef27f1bd04b504ed7199ed3fd13",
+      "format": "exe",
+      "archive": "claude.exe",
+      "entry": "claude/claude.exe",
+      "license": "Anthropic terms",
+      "licenseUrl": "https://code.claude.com/docs/en/legal-and-compliance",
+      "downloadBytes": 367634080
+    }
+  ]
+}
