@@ -17,7 +17,7 @@ const engines = Object.keys(
     ),
   ),
 );
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [
     solid(),
     {
@@ -85,8 +85,29 @@ export default defineConfig({
   resolve: {
     dedupe: ["solid-js"],
     alias: {
+      "solid-js/web": fileURLToPath(
+        new URL(
+          command === "build"
+            ? "./node_modules/solid-js/web/dist/web.js"
+            : "./node_modules/solid-js/web/dist/dev.js",
+          import.meta.url,
+        ),
+      ),
+      "solid-js/store": fileURLToPath(
+        new URL(
+          command === "build"
+            ? "./node_modules/solid-js/store/dist/store.js"
+            : "./node_modules/solid-js/store/dist/dev.js",
+          import.meta.url,
+        ),
+      ),
       "solid-js": fileURLToPath(
-        new URL("./node_modules/solid-js", import.meta.url),
+        new URL(
+          command === "build"
+            ? "./node_modules/solid-js/dist/solid.js"
+            : "./node_modules/solid-js/dist/dev.js",
+          import.meta.url,
+        ),
       ),
 
       "@omniwright/core": fileURLToPath(new URL("./", import.meta.url)),
@@ -122,4 +143,4 @@ export default defineConfig({
     },
   },
   clearScreen: false,
-});
+}));

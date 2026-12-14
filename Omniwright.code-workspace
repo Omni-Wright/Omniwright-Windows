@@ -1,0 +1,27 @@
+{
+  "folders": [
+    {
+      "path": ".",
+    },
+    {
+      "path": "../Omniwright-Code",
+    },
+    {
+      "path": "../Omniwright-UIUX",
+    },
+    {
+      "path": "../Omniwright-Image",
+    },
+    {
+      "path": "../Omniwright-Video",
+    },
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/.git": true,
+      "**/node_modules": true,
+      "**/.tools": true,
+      "**/target": true,
+    },
+  },
+}
