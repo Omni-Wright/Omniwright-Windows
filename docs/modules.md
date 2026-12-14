@@ -33,4 +33,4 @@ From Omniwright, run npm run build for the integrated frontend and npm run deskt
 
 Commit and push feature changes first. Update repositories.lock.json in Omniwright to those four commit hashes, then commit and push the host change. A feature push alone does not change the host's release revisions. The Windows workflow checks out the four exact commits into sibling folders using individual read-only deploy keys stored in the host's Actions secrets.
 
-Open Omniwright.code-workspace in VS Code to see the five repositories as separate Explorer roots. The original E:/Project/Omniwright checkout is a retained historical workspace and is outside this five-folder setup.
+Open Omniwright.code-workspace in VS Code to see the five repositories as separate Explorer roots. The original checkout is preserved at E:/Project/Omniwright-Archive-2026-12-14, outside this five-folder workspace.
