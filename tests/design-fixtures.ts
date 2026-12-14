@@ -1,4 +1,4 @@
-import type { DesignElement } from "../src/ui/design-document";
+import type { DesignElement } from "@omniwright/uiux/src/ui/design-document.ts";
 export function newDesignNode(
   type: DesignElement["type"],
   x = 24,

@@ -2,15 +2,55 @@ import solid from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
 import { fileURLToPath, URL } from "node:url";
 export default defineConfig({
+  root: fileURLToPath(new URL("..", import.meta.url)),
   plugins: [solid()],
   resolve: {
+    dedupe: ["solid-js"],
     conditions: ["development", "browser"],
-    alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    alias: {
+      "solid-js/web": fileURLToPath(
+        new URL("./node_modules/solid-js/web/dist/dev.js", import.meta.url),
+      ),
+      "solid-js/store": fileURLToPath(
+        new URL("./node_modules/solid-js/store/dist/dev.js", import.meta.url),
+      ),
+      "solid-js": fileURLToPath(
+        new URL("./node_modules/solid-js/dist/dev.js", import.meta.url),
+      ),
+      "@solidjs/testing-library": fileURLToPath(
+        new URL(
+          "./node_modules/@solidjs/testing-library/dist/index.js",
+          import.meta.url,
+        ),
+      ),
+
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      "@omniwright/core": fileURLToPath(new URL("./", import.meta.url)),
+      "@omniwright/code": fileURLToPath(
+        new URL("../Omniwright-Code/", import.meta.url),
+      ),
+      "@omniwright/uiux": fileURLToPath(
+        new URL("../Omniwright-UIUX/", import.meta.url),
+      ),
+      "@omniwright/image": fileURLToPath(
+        new URL("../Omniwright-Image/", import.meta.url),
+      ),
+      "@omniwright/video": fileURLToPath(
+        new URL("../Omniwright-Video/", import.meta.url),
+      ),
+    },
   },
   test: {
     environment: "jsdom",
-    include: ["tests/**/*.test.{ts,tsx}"],
-    setupFiles: ["tests/setup.ts"],
+    server: { deps: { inline: ["solid-js", "@solidjs/testing-library"] } },
+    include: [
+      "Omniwright/tests/**/*.test.{ts,tsx}",
+      "Omniwright-Code/tests/**/*.test.{ts,tsx}",
+      "Omniwright-UIUX/tests/**/*.test.{ts,tsx}",
+      "Omniwright-Image/tests/**/*.test.{ts,tsx}",
+      "Omniwright-Video/tests/**/*.test.{ts,tsx}",
+    ],
+    setupFiles: [fileURLToPath(new URL("./tests/setup.ts", import.meta.url))],
     restoreMocks: true,
   },
 });

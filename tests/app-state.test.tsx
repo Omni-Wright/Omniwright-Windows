@@ -4,8 +4,8 @@ import { App } from "../src/ui/app";
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
-vi.mock("../src/ui/chat", () => ({ Chat: () => <div>Chat ready</div> }));
-vi.mock("../src/ui/api", () => ({
+vi.mock("../src/ui/chat.tsx", () => ({ Chat: () => <div>Chat ready</div> }));
+vi.mock("../src/ui/api.ts", () => ({
   call: vi.fn(async (command) =>
     command === "get_settings"
       ? { defaultMode: "auto", onboardingComplete: true, providers: [] }

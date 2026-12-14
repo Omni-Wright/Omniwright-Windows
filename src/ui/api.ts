@@ -159,7 +159,7 @@ export interface Commands {
       id: string;
       name: string;
       start: { op: "invite"; ip: string } | { op: "join"; invitation: string };
-      onEvent: Channel<import("./code-lan").LanEvent>;
+      onEvent: Channel<import("@omniwright/code/src/ui/code-lan.tsx").LanEvent>;
     };
     result: null;
   };
@@ -168,7 +168,10 @@ export interface Commands {
       id: string;
       action:
         | { op: "approve" | "close" }
-        | { op: "send"; message: import("./code-lan").LanMessage };
+        | {
+            op: "send";
+            message: import("@omniwright/code/src/ui/code-lan.tsx").LanMessage;
+          };
     };
     result: null;
   };
@@ -587,27 +590,27 @@ export interface Commands {
   };
   list_design_projects: {
     args?: never;
-    result: import("./design-document").DesignProjectInfo[];
+    result: import("@omniwright/uiux/src/ui/design-document.ts").DesignProjectInfo[];
   };
   create_design_project: {
     args: {
       name: string;
       description: string;
-      kind: import("./design-document").DesignProjectInfo["kind"];
+      kind: import("@omniwright/uiux/src/ui/design-document.ts").DesignProjectInfo["kind"];
     };
-    result: import("./design-document").DesignProject;
+    result: import("@omniwright/uiux/src/ui/design-document.ts").DesignProject;
   };
   get_design_project: {
     args: { id: string };
-    result: import("./design-document").DesignProject;
+    result: import("@omniwright/uiux/src/ui/design-document.ts").DesignProject;
   };
   save_design_project: {
     args: {
       id: string;
       revision: number;
-      document: import("./design-document").DesignDocument;
+      document: import("@omniwright/uiux/src/ui/design-document.ts").DesignDocument;
     };
-    result: import("./design-document").DesignProject;
+    result: import("@omniwright/uiux/src/ui/design-document.ts").DesignProject;
   };
   manage_design_project: {
     args: { id: string; name: string; duplicate: boolean };

@@ -1,4 +1,4 @@
-import type { DesignCommand } from "./design-commands";
+import type { DesignCommand } from "@omniwright/uiux/src/ui/design-commands.ts";
 
 type Fact = { value: string; source: { quote?: string; decisionId?: string } };
 export type StudioDesignPlan = {

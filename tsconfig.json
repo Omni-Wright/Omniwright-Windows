@@ -13,9 +13,27 @@
     "noEmit": true,
     "types": ["vite/client"],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@omniwright/core/*": ["./*"],
+      "@omniwright/code/*": ["../Omniwright-Code/*"],
+      "@omniwright/uiux/*": ["../Omniwright-UIUX/*"],
+      "@omniwright/image/*": ["../Omniwright-Image/*"],
+      "@omniwright/video/*": ["../Omniwright-Video/*"]
     },
     "jsxImportSource": "solid-js"
   },
-  "include": ["src", "tests", "vite.config.ts", "vitest.config.ts"]
+  "include": [
+    "src",
+    "tests",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "../Omniwright-Code/src",
+    "../Omniwright-Code/tests",
+    "../Omniwright-UIUX/src",
+    "../Omniwright-UIUX/tests",
+    "../Omniwright-Image/src",
+    "../Omniwright-Image/tests",
+    "../Omniwright-Video/src",
+    "../Omniwright-Video/tests"
+  ]
 }

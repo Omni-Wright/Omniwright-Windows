@@ -3,7 +3,7 @@ import {
   CANVAS_ID,
   validateDesign,
   type DesignDocument,
-} from "../src/ui/design-document";
+} from "@omniwright/uiux/src/ui/design-document.ts";
 import { newDesignNode } from "./design-fixtures";
 const scene = (): DesignDocument => ({
   version: 1,

@@ -69,7 +69,6 @@ impl Database {
                     | "vector-graphics"
                     | "images"
                     | "video"
-
             )
         {
             return Err(AppError::new(
@@ -94,7 +93,12 @@ impl Database {
         self.call(move |connection| project(connection, &id)).await
     }
 
-    pub async fn manage_design(&self, source: String, name: String, duplicate: bool) -> Result<String> {
+    pub async fn manage_design(
+        &self,
+        source: String,
+        name: String,
+        duplicate: bool,
+    ) -> Result<String> {
         let name = name.trim().to_owned();
         if name.is_empty() || name.chars().count() > 100 {
             return Err(AppError::new(
@@ -166,20 +170,35 @@ mod tests {
         use base64::Engine as _;
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("design.db")).await.unwrap();
-        let source = db.create_design("QA".into(), "".into(), "images".into()).await.unwrap();
+        let source = db
+            .create_design("QA".into(), "".into(), "images".into())
+            .await
+            .unwrap();
         let id = source.info.id;
-        let archive = format!("PRGRAPHICS1:images\n{{\"native\":\"{}\"}}", "x".repeat(512_000));
+        let archive = format!(
+            "PRGRAPHICS1:images\n{{\"native\":\"{}\"}}",
+            "x".repeat(512_000)
+        );
         let data = base64::engine::general_purpose::STANDARD.encode(archive);
-        let edit = serde_json::json!({"version":1,"screens":[],"studio":{"engine":"images","data":data}});
-        for limit in ["PRAGMA max_page_count=1", "PRAGMA max_page_count=1000000; PRAGMA query_only=ON"] {
+        let edit =
+            serde_json::json!({"version":1,"screens":[],"studio":{"engine":"images","data":data}});
+        for limit in [
+            "PRAGMA max_page_count=1",
+            "PRAGMA max_page_count=1000000; PRAGMA query_only=ON",
+        ] {
             db.call(move |c| Ok(c.execute_batch(limit)?)).await.unwrap();
-            let error = db.save_design(id.clone(), 0, edit.clone()).await.unwrap_err();
+            let error = db
+                .save_design(id.clone(), 0, edit.clone())
+                .await
+                .unwrap_err();
             assert_eq!(error.code, "DATABASE");
             let unchanged = db.design_project(id.clone()).await.unwrap();
             assert_eq!(unchanged.revision, 0);
             assert_eq!(unchanged.document, source.document);
         }
-        db.call(|c| Ok(c.execute_batch("PRAGMA query_only=OFF")?)).await.unwrap();
+        db.call(|c| Ok(c.execute_batch("PRAGMA query_only=OFF")?))
+            .await
+            .unwrap();
         let saved = db.save_design(id.clone(), 0, edit.clone()).await.unwrap();
         assert_eq!(saved.revision, 1);
         assert_eq!(saved.document["studio"], edit["studio"]);
@@ -229,8 +248,18 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("images.db");
         let db = Database::open(&path).await.unwrap();
-        let legacy = db.create_design("Photo".into(), "Original".into(), "pixel-graphics".into()).await.unwrap();
-        db.append(&legacy.info.id, "user", "Keep this conversation", "complete").await.unwrap();
+        let legacy = db
+            .create_design("Photo".into(), "Original".into(), "pixel-graphics".into())
+            .await
+            .unwrap();
+        db.append(
+            &legacy.info.id,
+            "user",
+            "Keep this conversation",
+            "complete",
+        )
+        .await
+        .unwrap();
         db.close().await;
         let connection = Connection::open(&path).unwrap();
         connection.execute_batch("PRAGMA user_version=9;").unwrap();
@@ -239,15 +268,40 @@ mod tests {
         let original = db.design_project(legacy.info.id.clone()).await.unwrap();
         assert_eq!(original.info.description, "Original");
         assert_eq!(db.detail(&legacy.info.id).await.unwrap().messages.len(), 1);
-        let data = base64::engine::general_purpose::STANDARD.encode(b"PRGRAPHICS1:images\n{\"native\":\"mixed editable artwork\"}");
-        let document = serde_json::json!({"version":1,"screens":[],"studio":{"engine":"images","data":data}});
-        let converted = db.save_design(legacy.info.id, 0, document.clone()).await.unwrap();
+        let data = base64::engine::general_purpose::STANDARD
+            .encode(b"PRGRAPHICS1:images\n{\"native\":\"mixed editable artwork\"}");
+        let document =
+            serde_json::json!({"version":1,"screens":[],"studio":{"engine":"images","data":data}});
+        let converted = db
+            .save_design(legacy.info.id, 0, document.clone())
+            .await
+            .unwrap();
         assert_eq!(converted.info.kind, "pixel-graphics");
-        let image = db.create_design("Mixed".into(), "".into(), "images".into()).await.unwrap();
-        db.save_design(image.info.id.clone(), 0, document.clone()).await.unwrap();
-        assert_eq!(db.save_design(image.info.id, 0, document.clone()).await.unwrap_err().code, "DESIGN_CONFLICT");
-        let ui = db.create_design("UI".into(), "".into(), "ui-ux".into()).await.unwrap();
-        assert_eq!(db.save_design(ui.info.id, 0, document).await.unwrap_err().code, "INVALID_DESIGN");
+        let image = db
+            .create_design("Mixed".into(), "".into(), "images".into())
+            .await
+            .unwrap();
+        db.save_design(image.info.id.clone(), 0, document.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            db.save_design(image.info.id, 0, document.clone())
+                .await
+                .unwrap_err()
+                .code,
+            "DESIGN_CONFLICT"
+        );
+        let ui = db
+            .create_design("UI".into(), "".into(), "ui-ux".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            db.save_design(ui.info.id, 0, document)
+                .await
+                .unwrap_err()
+                .code,
+            "INVALID_DESIGN"
+        );
         db.close().await;
     }
     #[tokio::test]
@@ -255,41 +309,124 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("retired.db");
         let db = Database::open(&path).await.unwrap();
-        let retired = db.create_design("Retired".into(), "".into(), "vector-graphics".into()).await.unwrap();
-        let kept = db.create_design("Keep".into(), "".into(), "pixel-graphics".into()).await.unwrap();
+        let retired = db
+            .create_design("Retired".into(), "".into(), "vector-graphics".into())
+            .await
+            .unwrap();
+        let kept = db
+            .create_design("Keep".into(), "".into(), "pixel-graphics".into())
+            .await
+            .unwrap();
         let chat = db.create_conversation(Some("Keep chat")).await.unwrap();
-        db.append(&retired.info.id, "user", "Old artwork", "complete").await.unwrap();
+        db.append(&retired.info.id, "user", "Old artwork", "complete")
+            .await
+            .unwrap();
         db.close().await;
 
         let connection = Connection::open(&path).unwrap();
         // Model an existing v8 project whose editor is no longer supported.
-        connection.execute_batch("PRAGMA ignore_check_constraints=ON; PRAGMA user_version=8;").unwrap();
-        connection.execute("UPDATE design_projects SET kind='motion-graphics' WHERE id=?", [&retired.info.id]).unwrap();
+        connection
+            .execute_batch("PRAGMA ignore_check_constraints=ON; PRAGMA user_version=8;")
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE design_projects SET kind='motion-graphics' WHERE id=?",
+                [&retired.info.id],
+            )
+            .unwrap();
         connection.execute("INSERT INTO memories(id,title,content,project_id,created_at,updated_at) VALUES('retired-memory','Old','Old artwork',?,'now','now')", [&retired.info.id]).unwrap();
         drop(connection);
 
         let upgraded = Database::open(&path).await.unwrap();
-        assert!(upgraded.design_project(retired.info.id.clone()).await.is_err());
+        assert!(upgraded
+            .design_project(retired.info.id.clone())
+            .await
+            .is_err());
         assert!(upgraded.detail(&retired.info.id).await.is_err());
         assert_eq!(upgraded.design_projects().await.unwrap().len(), 1);
-        assert_eq!(upgraded.design_project(kept.info.id).await.unwrap().info.kind, "pixel-graphics");
+        assert_eq!(
+            upgraded
+                .design_project(kept.info.id)
+                .await
+                .unwrap()
+                .info
+                .kind,
+            "pixel-graphics"
+        );
         assert!(upgraded.detail(&chat.id).await.is_ok());
-        assert_eq!(upgraded.create_design("Removed".into(), "".into(), "motion-graphics".into()).await.unwrap_err().code, "INVALID_DESIGN");
-        upgraded.call(|c| {
-            assert_eq!(c.query_row("SELECT COUNT(*) FROM memories WHERE id='retired-memory'", [], |r| r.get::<_, i64>(0))?, 0);
-            assert_eq!(c.query_row("SELECT COUNT(*) FROM agent_projects WHERE name='Retired'", [], |r| r.get::<_, i64>(0))?, 0);
-            assert_eq!(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?, 15);
-            assert!(!c.prepare("PRAGMA foreign_key_check")?.query([])?.next()?.is_some());
-            Ok(())
-        }).await.unwrap();
+        assert_eq!(
+            upgraded
+                .create_design("Removed".into(), "".into(), "motion-graphics".into())
+                .await
+                .unwrap_err()
+                .code,
+            "INVALID_DESIGN"
+        );
+        upgraded
+            .call(|c| {
+                assert_eq!(
+                    c.query_row(
+                        "SELECT COUNT(*) FROM memories WHERE id='retired-memory'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )?,
+                    0
+                );
+                assert_eq!(
+                    c.query_row(
+                        "SELECT COUNT(*) FROM agent_projects WHERE name='Retired'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )?,
+                    0
+                );
+                assert_eq!(
+                    c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
+                    15
+                );
+                assert!(!c
+                    .prepare("PRAGMA foreign_key_check")?
+                    .query([])?
+                    .next()?
+                    .is_some());
+                Ok(())
+            })
+            .await
+            .unwrap();
         upgraded.close().await;
 
-        let backups: Vec<_> = std::fs::read_dir(directory.path()).unwrap().map(|entry| entry.unwrap().path())
-            .filter(|file| file.file_name().unwrap().to_string_lossy().starts_with("router-before-core-upgrade-")).collect();
+        let backups: Vec<_> = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|file| {
+                file.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("router-before-core-upgrade-")
+            })
+            .collect();
         assert_eq!(backups.len(), 1);
         let backup = Connection::open(&backups[0]).unwrap();
-        assert_eq!(backup.query_row("SELECT kind FROM design_projects WHERE id=?", [&retired.info.id], |r| r.get::<_, String>(0)).unwrap(), "motion-graphics");
-        assert_eq!(backup.query_row("SELECT COUNT(*) FROM memories WHERE id='retired-memory'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(
+            backup
+                .query_row(
+                    "SELECT kind FROM design_projects WHERE id=?",
+                    [&retired.info.id],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "motion-graphics"
+        );
+        assert_eq!(
+            backup
+                .query_row(
+                    "SELECT COUNT(*) FROM memories WHERE id='retired-memory'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            1
+        );
         drop(backup);
         let reopened = Database::open(&path).await.unwrap();
         assert_eq!(reopened.design_projects().await.unwrap().len(), 1);
@@ -322,7 +459,11 @@ mod tests {
                 .unwrap();
             assert_eq!(saved.document, document);
             let mut wrong = document;
-            wrong["studio"]["engine"] = serde_json::json!(if engine == "vector" { "pixel" } else { "vector" });
+            wrong["studio"]["engine"] = serde_json::json!(if engine == "vector" {
+                "pixel"
+            } else {
+                "vector"
+            });
             assert!(db
                 .save_design(item.info.id.clone(), 1, wrong)
                 .await

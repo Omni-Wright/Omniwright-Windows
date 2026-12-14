@@ -20,12 +20,12 @@ import {
 import type { ChatProps } from "./chat";
 import { call, errorMessage } from "./api";
 
-import { DesignStudio } from "./design-studio";
-import { copyVideoMedia } from "./video-editor";
+import { DesignStudio } from "@omniwright/uiux/src/ui/design-studio.tsx";
+import { copyVideoMedia } from "@omniwright/video/src/ui/video-editor.tsx";
 import { DesignReview } from "./design-review";
-import type { StudioBridge } from "./design-studio-bridge";
-import { loadGraphicsCore } from "./graphics-runtime";
-import { designEngine } from "./graphics-engines";
+import type { StudioBridge } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
+import { loadGraphicsCore } from "@omniwright/image/src/ui/graphics-runtime.ts";
+import { designEngine } from "@omniwright/image/src/ui/graphics-engines.ts";
 import {
   clearRecovery,
   projectThumbnail,
@@ -41,7 +41,7 @@ import {
   type DesignProject,
   type DesignProjectInfo,
   type DesignProjectType,
-} from "./design-document";
+} from "@omniwright/uiux/src/ui/design-document.ts";
 
 function ProjectThumbnail(props: { id: string }) {
   const [image] = createResource(

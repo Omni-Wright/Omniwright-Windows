@@ -1,4 +1,4 @@
-@import "./code-workspace-theme.css";
+@import "@omniwright/code/src/code-workspace-theme.css";
 
 .workspace-header {
   position: relative;

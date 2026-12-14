@@ -9,7 +9,10 @@ const publicRoot = fileURLToPath(new URL("./public", import.meta.url));
 const engines = Object.keys(
   JSON.parse(
     readFileSync(
-      new URL("./vendor/graphics-engines/engines.json", import.meta.url),
+      new URL(
+        "./../Omniwright-Image/engines/graphics-engines/engines.json",
+        import.meta.url,
+      ),
       "utf8",
     ),
   ),
@@ -80,11 +83,30 @@ export default defineConfig({
   build: { copyPublicDir: false },
   optimizeDeps: { entries: ["index.html"] },
   resolve: {
+    dedupe: ["solid-js"],
     alias: {
+      "solid-js": fileURLToPath(
+        new URL("./node_modules/solid-js", import.meta.url),
+      ),
+
+      "@omniwright/core": fileURLToPath(new URL("./", import.meta.url)),
+      "@omniwright/code": fileURLToPath(
+        new URL("../Omniwright-Code/", import.meta.url),
+      ),
+      "@omniwright/uiux": fileURLToPath(
+        new URL("../Omniwright-UIUX/", import.meta.url),
+      ),
+      "@omniwright/image": fileURLToPath(
+        new URL("../Omniwright-Image/", import.meta.url),
+      ),
+      "@omniwright/video": fileURLToPath(
+        new URL("../Omniwright-Video/", import.meta.url),
+      ),
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
   server: {
+    fs: { allow: [fileURLToPath(new URL("..", import.meta.url))] },
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,

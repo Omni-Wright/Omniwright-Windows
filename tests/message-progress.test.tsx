@@ -4,7 +4,7 @@ import { createSignal } from "solid-js";
 import type { Message } from "../src/bindings";
 import { MessageView } from "../src/ui/message";
 
-vi.mock("../src/ui/blocks", () => ({
+vi.mock("../src/ui/blocks.tsx", () => ({
   providerName: () => "Provider",
   Blocks: () => <p>Draft response body</p>,
 }));

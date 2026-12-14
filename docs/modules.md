@@ -1,37 +1,36 @@
-# Developing Omniwright across five private repositories
+# Five separate Omniwright repositories
 
-The host owns Chat, Settings, providers, shared AI orchestration, storage, migrations, the design workspace, shared fonts and the desktop build. Each feature has a Git submodule pinned to a commit. Users install one application. They do not need Git or access to these repositories.
+Keep the five Git checkouts beside each other. Each folder has its own Git history, remote, source, tests and package manifest.
 
-| Source to edit                                                          | Responsibility                                                           |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| [Omniwright](https://github.com/Shubhodippal/Omniwright)                | Host and shared services                                                 |
-| [modules/code/files](https://github.com/Shubhodippal/Omniwright-Code)   | Code workbench, Git, Android, checks, LAN and native preview             |
-| [modules/uiux/files](https://github.com/Shubhodippal/Omniwright-UIUX)   | Studio, UI/UX document editing, layout, prototypes and the design engine |
-| [modules/image/files](https://github.com/Shubhodippal/Omniwright-Image) | Graphics editor, vector, pixel and image format engines                  |
-| [modules/video/files](https://github.com/Shubhodippal/Omniwright-Video) | Video editor, pinned FilmCraft build, patches and attribution            |
-
-## First checkout
-
-Use Git credentials with read access to all five repositories, Node 24 and the [desktop prerequisites](build-and-test.md).
-
-```sh
-git clone --recurse-submodules https://github.com/Shubhodippal/Omniwright.git
-cd Omniwright
-npm ci
-npm run typecheck
-npm test
+```
+Omniwright-Multi/
+  Omniwright/
+  Omniwright-Code/
+  Omniwright-UIUX/
+  Omniwright-Image/
+  Omniwright-Video/
 ```
 
-After pulling host changes, run `git submodule update --init --recursive` and `npm run modules:sync`. Commit your module changes before switching pinned versions. A new checkout normally starts each submodule at a detached commit.
+Omniwright owns Chat, Settings, accounts, providers, storage, shared AI orchestration and the desktop release. Code owns the workbench frontend, developer tools and native Code implementations. UIUX owns the design studio frontend and customized design engine. Image owns its frontend and the customized image, vector, pixel and format engines. Video owns its frontend, full customized FilmCraft engine and web integration.
 
-## Change a module
+Edit source directly in its repository. There are no Git submodules, nested feature checkouts, source mirrors or source synchronization commands. TypeScript aliases and Rust source paths resolve sibling source at build time. This remains one application with a coordinated build and shared host services. Source dependencies between repositories are intentional. The design engine uses the image repository's shared format libraries.
 
-For example, start a branch with `git -C modules/video switch -c video-edit`. Edit source under `modules/video/files/`. Run `git -C modules/video add files` to include new files and removals. Tracked edits sync without staging. If a new path is outside the host's module patterns, add a narrow rule to the host's `.gitignore`.
+## Set up a checkout
 
-Run `npm run modules:sync` after editing, including during a running dev session and before direct Cargo, Tauri, Graphify or verification commands. Installation, frontend development, builds, type checks and frontend tests also sync automatically. The script copies module sources to their original build paths so the app can keep its relative imports, Rust module layout and resource paths. These ignored copies are generated. Use `git check-ignore -v <path>` to check ownership. Sync stops on conflicting local edits. Save any such edits under the owning module, then sync again.
+Clone all five private repositories into the sibling folders shown above. Use Git credentials with read access to all five repos. Install Node 24 and the Rust/native prerequisites from [build-and-test.md](build-and-test.md).
 
-Run `node --test scripts/sync-modules.test.mjs`, the relevant module checks and the host tests. Commit and push the module first. After its reviewed commit is available on GitHub, check out that revision in the submodule. Run `git add modules/video` in the host and commit the updated pin. A module push alone leaves the host release unchanged.
+Run npm ci in each folder. From Omniwright, run npm run repos:check, npm run typecheck and npm test. The tests cover the host and the four sibling source folders. Each feature repository's npm test command selects its own tests through the shared test configuration.
 
-## Windows CI
+## Build and customize
 
-The host reads each Git link from the triggering commit and checks out that exact revision using a separate read-only SSH deploy key. The corresponding Actions secrets are `CODE_DEPLOY_KEY`, `UIUX_DEPLOY_KEY`, `IMAGE_DEPLOY_KEY` and `VIDEO_DEPLOY_KEY`. Checkout does not persist credentials. Keep access to the host workflow restricted to trusted maintainers. Preserve third-party license files with their modules and review licensing before making a repository public.
+The customized upstream sources are checked in under UIUX/engine, Image/engines and Video/engine. Edit these sources directly. Video builds the checked-in source without downloading, resetting or patching an upstream checkout at build time. Required upstream licenses and attribution remain with their source.
+
+From a UIUX, Image or Video checkout, run npm run build to compile that editor. The scripts write generated WebAssembly, JavaScript, resources and notices into Omniwright/public. The main repo contains no vendor source tree. Native Code modules compile directly from Omniwright-Code. The app's frontend is bundled from the sibling source imports.
+
+From Omniwright, run npm run build for the integrated frontend and npm run desktop:build for the desktop installer. The source repositories are needed at build time. Users receive one compiled application and need no source checkout.
+
+## Release revisions
+
+Commit and push feature changes first. Update repositories.lock.json in Omniwright to those four commit hashes, then commit and push the host change. A feature push alone does not change the host's release revisions. The Windows workflow checks out the four exact commits into sibling folders using individual read-only deploy keys stored in the host's Actions secrets.
+
+Open ../Omniwright.code-workspace in VS Code to see the five repositories as separate Explorer roots. The original E:/Project/Omniwright checkout is a retained historical workspace and is outside this five-folder setup.

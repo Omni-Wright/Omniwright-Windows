@@ -10,7 +10,7 @@ import { createSignal } from "solid-js";
 import { Memories } from "../src/ui/memory-data";
 import type { ConversationContext, Settings } from "../src/bindings";
 const mock = vi.hoisted(() => ({ call: vi.fn() }));
-vi.mock("../src/ui/api", () => ({ call: mock.call, errorMessage: String }));
+vi.mock("../src/ui/api.ts", () => ({ call: mock.call, errorMessage: String }));
 afterEach(cleanup);
 const scope = (id: string): ConversationContext => ({
   conversationId: id,

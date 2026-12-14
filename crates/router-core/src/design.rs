@@ -466,7 +466,10 @@ pub fn validate(document: &Value) -> Result<()> {
     if let Some(plan) = document.get("designPlan") {
         crate::core::design_brief::validate_stored_plan(plan)?;
     }
-    let limit = if matches!(document["studio"]["engine"].as_str(), Some("images" | "video")) {
+    let limit = if matches!(
+        document["studio"]["engine"].as_str(),
+        Some("images" | "video")
+    ) {
         65_000_000
     } else {
         20_000_000

@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
-import { layoutDesignNodes, descendants } from "../src/ui/design-layout";
-import { type DesignElement } from "../src/ui/design-document";
+import {
+  layoutDesignNodes,
+  descendants,
+} from "@omniwright/uiux/src/ui/design-layout.ts";
+import { type DesignElement } from "@omniwright/uiux/src/ui/design-document.ts";
 const rect = (
   id: string,
   x = 0,

@@ -5,8 +5,8 @@ import {
   splitDocuments,
   type DocumentInput,
 } from "./document-input";
-import { CodeGoalStrip } from "./code-goal-strip";
-import { studioPrompt } from "./design-studio-bridge";
+import { CodeGoalStrip } from "@omniwright/code/src/ui/code-goal-strip.tsx";
+import { studioPrompt } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 import {
   batch,
   createEffect,
@@ -68,7 +68,7 @@ import {
   designBrief,
   designSummary,
   type DesignMessage,
-} from "./design-document";
+} from "@omniwright/uiux/src/ui/design-document.ts";
 import { QuestionCard, interactionSummary } from "./interaction";
 
 export interface ChatProps {
@@ -89,7 +89,7 @@ export interface ChatProps {
     model: string | null;
   }) => void;
   onDraftChange?: (dirty: boolean) => void;
-  designEngine?: import("./graphics-engines").GraphicsEngine;
+  designEngine?: import("@omniwright/image/src/ui/graphics-engines.ts").GraphicsEngine;
   agentProjectRoot?: () => string | undefined;
   onDesignEvent?: (
     data: import("./design-workers").DesignWorkerEvent,

@@ -18,5 +18,3 @@ vendor/motion-engine/
 src/bindings.ts
 package-lock.json
 Cargo.lock
-
-modules/

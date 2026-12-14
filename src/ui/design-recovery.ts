@@ -1,5 +1,5 @@
-import { validateStudioFile } from "./design-document";
-import type { StudioBridge } from "./design-studio-bridge";
+import { validateStudioFile } from "@omniwright/uiux/src/ui/design-document.ts";
+import type { StudioBridge } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 
 const prefix = "prompt-router.design-recovery:";
 let database: Promise<IDBDatabase> | undefined;

@@ -119,10 +119,10 @@ function walk(directory) {
 walk(root);
 for (const engine of ["vector", "pixel"]) {
   assert(
-    !existsSync(join(root, `vendor/${engine}-engine/assets/app-icon`)),
+    !existsSync(join(root, `../Omniwright-Image/engines/${engine}-engine/assets/app-icon`)),
     `${engine} logo assets must be deleted.`,
   );
-  const source = `vendor/${engine}-engine/crates/ui-egui/src/${engine === "vector" ? "brand.rs" : "panels/brand.rs"}`;
+  const source = `../Omniwright-Image/engines/${engine}-engine/crates/ui-egui/src/${engine === "vector" ? "brand.rs" : "panels/brand.rs"}`;
   assert(
     readFileSync(join(root, source), "utf8").includes(
       "src-tauri/icons/icon.png",
@@ -136,7 +136,7 @@ if (process.argv.includes("--bundle")) {
   }
   const engines = Object.keys(
     JSON.parse(
-      readFileSync(join(root, "vendor/graphics-engines/engines.json"), "utf8"),
+      readFileSync(join(root, "../Omniwright-Image/engines/graphics-engines/engines.json"), "utf8"),
     ),
   ).sort();
   assert.deepEqual(

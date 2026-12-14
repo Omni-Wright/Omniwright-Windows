@@ -2703,39 +2703,131 @@ kbd {
   grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
   gap: 18px;
 }
-.design-search,.image-setup input,.image-setup select {
-  padding:8px;
-  background:var(--bg);
-  color:var(--text);
-  border:1px solid var(--line);
-  border-radius:6px;
-  width:100%;
-  min-width:0;
+.design-search,
+.image-setup input,
+.image-setup select {
+  padding: 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  width: 100%;
+  min-width: 0;
 }
-.design-search {max-width:400px;margin-bottom:18px}
-.design-review {margin:auto;padding:22px;width:min(510px,92vw);max-height:86vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px}
-.design-review::backdrop {background:#0006}
-.design-review fieldset {border:0;padding:0;min-width:0}
-.design-review form {display:flex;gap:8px;align-items:center}
-.design-review form[method="dialog"] {display:block}
-.design-review .component-preview {white-space:pre-wrap}
-.design-review p,.design-review details {margin:10px 0;font-size:13px;line-height:1.5}
-.design-review summary {cursor:pointer;font-weight:600}
-.design-review input,.design-review select {background:var(--bg);color:var(--text);margin:6px 0;padding:7px;width:100%;min-width:0;border-radius:6px;border:1px solid var(--line)}
-.design-review button {margin:4px 2px}
-.design-review :focus-visible {outline:2px solid var(--green)}
-.design-library-row {border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
-.design-library-row strong {display:block}
-@media (forced-colors:active) {
-  .design-review,.design-review button,.graphics-file-actions button,.design-project-card {border:1px solid ButtonText}
-  .design-review :focus-visible,.graphics-editor :focus-visible,.design-runtime-shell :focus-visible {outline:3px solid Highlight;outline-offset:-3px}
+.design-search {
+  max-width: 400px;
+  margin-bottom: 18px;
 }
-@media (prefers-reduced-motion:reduce) {.design-workspace * {transition:none!important;animation:none!important}}
-.design-card-actions {display:flex;gap:6px;padding:0 14px 10px}
-.image-setup {margin-bottom:14px;font-size:12px;color:var(--muted)}
-.image-setup summary {cursor:pointer;color:var(--text)}
-.image-setup > div {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
-.image-setup label {min-width:0;display:grid;gap:4px}
+.design-review {
+  margin: auto;
+  padding: 22px;
+  width: min(510px, 92vw);
+  max-height: 86vh;
+  overflow: auto;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.design-review::backdrop {
+  background: #0006;
+}
+.design-review fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.design-review form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.design-review form[method="dialog"] {
+  display: block;
+}
+.design-review .component-preview {
+  white-space: pre-wrap;
+}
+.design-review p,
+.design-review details {
+  margin: 10px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.design-review summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.design-review input,
+.design-review select {
+  background: var(--bg);
+  color: var(--text);
+  margin: 6px 0;
+  padding: 7px;
+  width: 100%;
+  min-width: 0;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.design-review button {
+  margin: 4px 2px;
+}
+.design-review :focus-visible {
+  outline: 2px solid var(--green);
+}
+.design-library-row {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.design-library-row strong {
+  display: block;
+}
+@media (forced-colors: active) {
+  .design-review,
+  .design-review button,
+  .graphics-file-actions button,
+  .design-project-card {
+    border: 1px solid ButtonText;
+  }
+  .design-review :focus-visible,
+  .graphics-editor :focus-visible,
+  .design-runtime-shell :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .design-workspace * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.design-card-actions {
+  display: flex;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+.image-setup {
+  margin-bottom: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.image-setup summary {
+  cursor: pointer;
+  color: var(--text);
+}
+.image-setup > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 10px 0;
+}
+.image-setup label {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
 .design-project-card {
   display: flex;
   flex-direction: column;
@@ -2745,8 +2837,18 @@ kbd {
   border: 1px solid var(--line);
   border-radius: 14px;
 }
-.design-thumbnail {width:100%;height:102px;object-fit:contain;margin:10px 0 0;border-radius:6px;background:var(--bg)}
-.thumbnail-empty {background:radial-gradient(var(--line) 1px,transparent 1px) 0 0 / 12px 12px var(--bg)}
+.design-thumbnail {
+  width: 100%;
+  height: 102px;
+  object-fit: contain;
+  margin: 10px 0 0;
+  border-radius: 6px;
+  background: var(--bg);
+}
+.thumbnail-empty {
+  background: radial-gradient(var(--line) 1px, transparent 1px) 0 0 / 12px 12px
+    var(--bg);
+}
 .design-project-open {
   flex: 1;
   display: flex;
@@ -3118,8 +3220,8 @@ kbd {
   font-size: 19px;
 }
 .design-create-dialog {
-  max-height:90vh;
-  overflow-y:auto;
+  max-height: 90vh;
+  overflow-y: auto;
   width: min(440px, calc(100vw - 32px));
   background: var(--panel);
   border: 1px solid var(--line);

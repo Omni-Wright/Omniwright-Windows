@@ -62,7 +62,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut results = vec![];
     for case in cases {
         let project = db
-            .create_design(case.name.clone(), "".into(), case.kind.clone().unwrap_or_else(|| "website".into()))
+            .create_design(
+                case.name.clone(),
+                "".into(),
+                case.kind.clone().unwrap_or_else(|| "website".into()),
+            )
             .await?;
         let mut reply: Option<InteractionReply> = None;
         let mut turns = vec![];

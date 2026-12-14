@@ -24,7 +24,7 @@ vi.mock("@tauri-apps/api/event", () => ({
     return () => mock.listeners.delete(name);
   }),
 }));
-vi.mock("../src/ui/api", () => ({
+vi.mock("../src/ui/api.ts", () => ({
   call: vi.fn(async (name) =>
     name === "get_settings"
       ? { defaultMode: "auto", onboardingComplete: true, providers: [] }
@@ -33,8 +33,8 @@ vi.mock("../src/ui/api", () => ({
   installProviders: vi.fn(),
   errorMessage: String,
 }));
-vi.mock("../src/ui/chat", () => ({ Chat: () => <div>Chat</div> }));
-vi.mock("../src/ui/design", () => ({ Design: () => <div>Design</div> }));
+vi.mock("../src/ui/chat.tsx", () => ({ Chat: () => <div>Chat</div> }));
+vi.mock("../src/ui/design.tsx", () => ({ Design: () => <div>Design</div> }));
 
 beforeEach(() => {
   cleanup();

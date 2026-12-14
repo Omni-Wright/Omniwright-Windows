@@ -483,8 +483,13 @@ mod cache_tests {
         let path = directory.path().join("search.db");
         {
             let c = Connection::open(&path).unwrap();
-            c.execute_batch(include_str!("../../migrations/0001_initial.sql")).unwrap();
-            c.execute("INSERT INTO conversations VALUES('c','History','now','now',0)", []).unwrap();
+            c.execute_batch(include_str!("../../migrations/0001_initial.sql"))
+                .unwrap();
+            c.execute(
+                "INSERT INTO conversations VALUES('c','History','now','now',0)",
+                [],
+            )
+            .unwrap();
             c.execute("INSERT INTO messages(id,conversation_id,role,content,status,created_at,sequence) VALUES('old','c','assistant','cerulean','complete','now',1)", []).unwrap();
             c.execute_batch("PRAGMA user_version=2;").unwrap();
         }
@@ -495,24 +500,49 @@ mod cache_tests {
         message.status = "error".into();
         db.save_message(&message).await.unwrap();
         let after = db.call(|c| Ok(c.total_changes())).await.unwrap();
-        assert_eq!(after-before, 1, "status-only writes must not rewrite the search index");
+        assert_eq!(
+            after - before,
+            1,
+            "status-only writes must not rewrite the search index"
+        );
         message.content = "violet".into();
         db.save_message(&message).await.unwrap();
         assert!(db.conversations("cerulean").await.unwrap().is_empty());
         assert_eq!(db.conversations("violet").await.unwrap().len(), 1);
-        db.append("c", "assistant", "another indexed answer", "complete").await.unwrap();
-        db.call(|c| {c.execute("DELETE FROM messages WHERE id='old'", [])?; Ok(())}).await.unwrap();
+        db.append("c", "assistant", "another indexed answer", "complete")
+            .await
+            .unwrap();
+        db.call(|c| {
+            c.execute("DELETE FROM messages WHERE id='old'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
         let backup = directory.path().join("backup.db");
         db.snapshot(&backup).await.unwrap();
         let saved = Database::open(&backup).await.unwrap();
-        saved.append("c", "user", "new post-backup message", "complete").await.unwrap();
+        saved
+            .append("c", "user", "new post-backup message", "complete")
+            .await
+            .unwrap();
         assert_eq!(saved.conversations("post-backup").await.unwrap().len(), 1);
         saved.delete_conversation("c").await.unwrap();
-        saved.call(|c| {
-            assert_eq!(c.query_row("SELECT COUNT(*) FROM conversation_fts", [], |r|r.get::<_, i64>(0))?, 0);
-            assert_eq!(c.query_row("SELECT COUNT(*) FROM message_search_keys", [], |r|r.get::<_, i64>(0))?, 0);
-            Ok(())
-        }).await.unwrap();
+        saved
+            .call(|c| {
+                assert_eq!(
+                    c.query_row("SELECT COUNT(*) FROM conversation_fts", [], |r| r
+                        .get::<_, i64>(0))?,
+                    0
+                );
+                assert_eq!(
+                    c.query_row("SELECT COUNT(*) FROM message_search_keys", [], |r| r
+                        .get::<_, i64>(0))?,
+                    0
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
         saved.close().await;
         db.close().await;
     }
@@ -520,23 +550,52 @@ mod cache_tests {
     #[tokio::test]
     async fn changing_saved_message_text_invalidates_only_its_render_cache() {
         let directory = tempfile::tempdir().unwrap();
-        let db = Database::open(&directory.path().join("cache.db")).await.unwrap();
+        let db = Database::open(&directory.path().join("cache.db"))
+            .await
+            .unwrap();
         let conversation = db.create_conversation(None).await.unwrap();
-        let mut message = db.append(&conversation.id, "assistant", "Original answer", "complete").await.unwrap();
+        let mut message = db
+            .append(&conversation.id, "assistant", "Original answer", "complete")
+            .await
+            .unwrap();
         let blocks = crate::render::IncrementalDocument::parse(&message.content);
         db.save_blocks(&message.id, 1, &blocks).await.unwrap();
-        let other = db.append(&conversation.id, "assistant", "Other answer", "complete").await.unwrap();
-        db.save_blocks(&other.id, 1, &crate::render::IncrementalDocument::parse(&other.content)).await.unwrap();
+        let other = db
+            .append(&conversation.id, "assistant", "Other answer", "complete")
+            .await
+            .unwrap();
+        db.save_blocks(
+            &other.id,
+            1,
+            &crate::render::IncrementalDocument::parse(&other.content),
+        )
+        .await
+        .unwrap();
         message.status = "running".into();
         db.save_message(&message).await.unwrap();
-        let cached: i64 = db.call(|c| Ok(c.query_row("SELECT COUNT(*) FROM message_blocks", [], |r|r.get(0))?)).await.unwrap();
+        let cached: i64 = db
+            .call(|c| Ok(c.query_row("SELECT COUNT(*) FROM message_blocks", [], |r| r.get(0))?))
+            .await
+            .unwrap();
         assert_eq!(cached, 2, "Status-only changes retain the cached rendering");
         message.content = "Replacement answer".into();
         db.save_message(&message).await.unwrap();
-        let cached: i64 = db.call(|c| Ok(c.query_row("SELECT COUNT(*) FROM message_blocks", [], |r|r.get(0))?)).await.unwrap();
-        assert_eq!(cached, 1, "Only the changed message loses its cached rendering");
+        let cached: i64 = db
+            .call(|c| Ok(c.query_row("SELECT COUNT(*) FROM message_blocks", [], |r| r.get(0))?))
+            .await
+            .unwrap();
+        assert_eq!(
+            cached, 1,
+            "Only the changed message loses its cached rendering"
+        );
         let loaded = db.detail(&conversation.id).await.unwrap();
-        assert_eq!(serde_json::to_value(&loaded.messages[0].blocks).unwrap(), serde_json::to_value(crate::render::IncrementalDocument::parse("Replacement answer")).unwrap());
+        assert_eq!(
+            serde_json::to_value(&loaded.messages[0].blocks).unwrap(),
+            serde_json::to_value(crate::render::IncrementalDocument::parse(
+                "Replacement answer"
+            ))
+            .unwrap()
+        );
         db.close().await;
     }
 }

@@ -17,7 +17,7 @@ import type {
 } from "../src/bindings";
 import { accountFixture } from "./account-fixtures";
 const mocks = vi.hoisted(() => ({ call: vi.fn(), installProviders: vi.fn() }));
-vi.mock("../src/ui/api", () => ({
+vi.mock("../src/ui/api.ts", () => ({
   ...mocks,
   errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
 }));

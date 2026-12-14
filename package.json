@@ -4,13 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "modules:sync": "node scripts/sync-modules.mjs",
-    "postinstall": "npm run modules:sync",
-    "pretest": "npm run modules:sync",
-    "pretypecheck": "npm run modules:sync",
-    "design:prepare": "node scripts/prepare-design-studio.mjs && node scripts/prepare-graphics-engines.mjs && node scripts/prepare-video-engine.mjs",
-    "predev": "npm run modules:sync && npm run design:prepare",
-    "prebuild": "npm run modules:sync && npm run design:prepare",
+    "design:prepare": "node ../Omniwright-UIUX/scripts/prepare-design-studio.mjs && node ../Omniwright-Image/scripts/prepare-graphics-engines.mjs && node ../Omniwright-Video/scripts/prepare-video-engine.mjs",
+    "predev": "npm run design:prepare",
+    "prebuild": "npm run design:prepare",
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build && node scripts/verify-design-branding.mjs --bundle && node scripts/verify-product-branding.mjs",
     "desktop:dev": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs dev",
@@ -32,7 +28,8 @@
     "graphify:setup": "node scripts/graphify.mjs setup",
     "graphify": "node scripts/graphify.mjs",
     "graphify:build": "node scripts/graphify.mjs build",
-    "graphify:update": "node scripts/graphify.mjs update ."
+    "graphify:update": "node scripts/graphify.mjs update .",
+    "repos:check": "node --test scripts/repositories.test.mjs"
   },
   "dependencies": {
     "@tanstack/solid-virtual": "3.13.53",

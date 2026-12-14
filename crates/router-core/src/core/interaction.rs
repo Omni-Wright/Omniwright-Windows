@@ -11,10 +11,24 @@ pub struct QuestionOption {
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "name", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ApplicationTool {
-    ListSkills{query:String},
-    ReadSkill{id:String,#[serde(default)]path:Option<String>,#[serde(default)]offset:Option<usize>},
-    SearchMcpTools {query:String},
-    CallMcpTool {server_id:String,tool:String,arguments:serde_json::Value},
+    ListSkills {
+        query: String,
+    },
+    ReadSkill {
+        id: String,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        offset: Option<usize>,
+    },
+    SearchMcpTools {
+        query: String,
+    },
+    CallMcpTool {
+        server_id: String,
+        tool: String,
+        arguments: serde_json::Value,
+    },
     RequestUserInput {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -207,10 +221,44 @@ pub fn parse_tool(content: &str) -> Result<Option<ApplicationTool>> {
         )
     })?;
     match &envelope.prompt_router_tool {
-        ApplicationTool::ListSkills{query}=>{crate::security::text(if query.is_empty(){"all"}else{query},200)?;},
-        ApplicationTool::ReadSkill{id,path,offset}=>{crate::security::text(id,500)?;if path.as_ref().is_some_and(|path|path.len()>1000||path.contains('\0'))||offset.is_some_and(|offset|offset>200_000){return Err(AppError::new("INTERACTION_SCHEMA","Use a bounded skill reference and offset."));}},
-        ApplicationTool::SearchMcpTools {query} => {if query.chars().count()>200||query.contains('\0'){return Err(AppError::new("INTERACTION_SCHEMA","Use a search query under 200 characters."));}},
-        ApplicationTool::CallMcpTool {server_id,tool,arguments} => {crate::security::id(server_id)?;crate::security::text(tool,200)?;if !arguments.is_object()||arguments.to_string().len()>8000{return Err(AppError::new("INTERACTION_SCHEMA","MCP arguments must be a JSON object under 8,000 bytes."));}},
+        ApplicationTool::ListSkills { query } => {
+            crate::security::text(if query.is_empty() { "all" } else { query }, 200)?;
+        }
+        ApplicationTool::ReadSkill { id, path, offset } => {
+            crate::security::text(id, 500)?;
+            if path
+                .as_ref()
+                .is_some_and(|path| path.len() > 1000 || path.contains('\0'))
+                || offset.is_some_and(|offset| offset > 200_000)
+            {
+                return Err(AppError::new(
+                    "INTERACTION_SCHEMA",
+                    "Use a bounded skill reference and offset.",
+                ));
+            }
+        }
+        ApplicationTool::SearchMcpTools { query } => {
+            if query.chars().count() > 200 || query.contains('\0') {
+                return Err(AppError::new(
+                    "INTERACTION_SCHEMA",
+                    "Use a search query under 200 characters.",
+                ));
+            }
+        }
+        ApplicationTool::CallMcpTool {
+            server_id,
+            tool,
+            arguments,
+        } => {
+            crate::security::id(server_id)?;
+            crate::security::text(tool, 200)?;
+            if !arguments.is_object() || arguments.to_string().len() > 8000 {
+                return Err(AppError::new(
+                    "INTERACTION_SCHEMA",
+                    "MCP arguments must be a JSON object under 8,000 bytes.",
+                ));
+            }
+        }
         ApplicationTool::RequestUserInput {
             decision,
             question,
@@ -225,9 +273,6 @@ pub fn parse_tool(content: &str) -> Result<Option<ApplicationTool>> {
                     "viewport",
                     "depth",
                     "visual_direction",
-
-
-
                 ]
                 .contains(&key.as_str())
             }) {
@@ -272,11 +317,21 @@ pub fn parse_tool(content: &str) -> Result<Option<ApplicationTool>> {
             crate::security::text(root, 500)?;
             crate::security::text(query, 200)?;
         }
-        ApplicationTool::RunWorkspaceCommand { root, program, args } => {
+        ApplicationTool::RunWorkspaceCommand {
+            root,
+            program,
+            args,
+        } => {
             crate::security::text(root, 500)?;
             crate::security::text(program, 500)?;
-            if args.len() > 64 || args.iter().map(String::len).sum::<usize>() > 8000 || args.iter().any(|a| a.contains('\0')) {
-                return Err(AppError::new("INTERACTION_SCHEMA", "Use at most 64 command arguments and 8,000 argument bytes."));
+            if args.len() > 64
+                || args.iter().map(String::len).sum::<usize>() > 8000
+                || args.iter().any(|a| a.contains('\0'))
+            {
+                return Err(AppError::new(
+                    "INTERACTION_SCHEMA",
+                    "Use at most 64 command arguments and 8,000 argument bytes.",
+                ));
             }
         }
     }
@@ -298,32 +353,42 @@ mod tests {
             parse_tool(call).unwrap(),
             Some(ApplicationTool::RequestUserInput { .. })
         ));
-        assert!(
-            parse_tool(&format!("An example:\n```json\n{call}\n```"))
-                .unwrap()
-                .is_none()
-        );
+        assert!(parse_tool(&format!("An example:\n```json\n{call}\n```"))
+            .unwrap()
+            .is_none());
         assert!(parse_tool(&call.replacen('{', "{\"commands\":[],", 1)).is_err());
         assert!(parse_tool(&call.replace("Which repository?", "")).is_err());
         assert!(parse_tool(r#"{"commands":[]}"#).unwrap().is_none());
-        for decision in ["platform", "workflow", "scope", "viewport", "depth", "visual_direction"] {
-            assert!(
-                parse_tool(&call.replacen(
-                    "\"question\"",
-                    &format!("\"decision\":\"{decision}\",\"question\""),
-                    1
-                ))
-                .unwrap()
-                .is_some()
-            );
+        for decision in [
+            "platform",
+            "workflow",
+            "scope",
+            "viewport",
+            "depth",
+            "visual_direction",
+        ] {
+            assert!(parse_tool(&call.replacen(
+                "\"question\"",
+                &format!("\"decision\":\"{decision}\",\"question\""),
+                1
+            ))
+            .unwrap()
+            .is_some());
         }
     }
     #[test]
     fn coding_tool_schemas_are_bounded_and_cannot_smuggle_edits_alongside_a_command() {
         let command = r#"{"prompt_router_tool":{"name":"run_workspace_command","root":"C:/project","program":"cargo.exe","args":["test"]}}"#;
-        assert!(matches!(parse_tool(command).unwrap(),Some(ApplicationTool::RunWorkspaceCommand{..})));
-        assert!(parse_tool(&command.replacen('{',"{\"files\":[],",1)).is_err());
-        assert!(parse_tool(&command.replace("[\"test\"]",&serde_json::to_string(&vec!["x";65]).unwrap())).is_err());
+        assert!(matches!(
+            parse_tool(command).unwrap(),
+            Some(ApplicationTool::RunWorkspaceCommand { .. })
+        ));
+        assert!(parse_tool(&command.replacen('{', "{\"files\":[],", 1)).is_err());
+        assert!(parse_tool(&command.replace(
+            "[\"test\"]",
+            &serde_json::to_string(&vec!["x"; 65]).unwrap()
+        ))
+        .is_err());
         assert!(parse_tool(r#"{"prompt_router_tool":{"name":"search_workspace_files","root":"C:/project","query":""}}"#).is_err());
     }
 }

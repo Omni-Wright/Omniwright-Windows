@@ -245,7 +245,9 @@ pub async fn maintain_until(
                     .iter()
                     .rev()
                     .take(keep)
-                    .map(|m| super::policy::tokens(&super::quoted_content(&m.status, &m.content)) + 16)
+                    .map(|m| {
+                        super::policy::tokens(&super::quoted_content(&m.status, &m.content)) + 16
+                    })
                     .sum::<usize>()
                     > settings.context_chars / 2
             {
@@ -302,7 +304,9 @@ pub async fn maintain_until(
                 excerpt(&source, left.saturating_sub(100))
             };
             size += measure(settings, &serde_json::to_string(&content)?) + 80;
-            turns.push(serde_json::json!({"role":message.role,"status":message.status,"content":content}));
+            turns.push(
+                serde_json::json!({"role":message.role,"status":message.status,"content":content}),
+            );
             through = message.sequence;
         }
         if turns.is_empty() && !reduce_summary {
@@ -389,13 +393,46 @@ mod history_tests {
     #[tokio::test]
     async fn followups_keep_partial_answers_as_incomplete_data_and_retries_exclude_future_turns() {
         let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("partial.db")).await.unwrap();
+        let db = Database::open(&root.path().join("partial.db"))
+            .await
+            .unwrap();
         let conversation = db.create_conversation(None).await.unwrap();
-        let user = db.append(&conversation.id, "user", "Explain the migration", "complete").await.unwrap();
-        db.append(&conversation.id, "assistant", "UNIQUE_CANCELLED_DRAFT", "cancelled").await.unwrap();
-        db.append(&conversation.id, "assistant", "UNIQUE_FAILED_DRAFT", "error").await.unwrap();
-        db.append(&conversation.id, "assistant", "", "error").await.unwrap();
-        db.append(&conversation.id, "user", "Continue where you stopped", "complete").await.unwrap();
+        let user = db
+            .append(
+                &conversation.id,
+                "user",
+                "Explain the migration",
+                "complete",
+            )
+            .await
+            .unwrap();
+        db.append(
+            &conversation.id,
+            "assistant",
+            "UNIQUE_CANCELLED_DRAFT",
+            "cancelled",
+        )
+        .await
+        .unwrap();
+        db.append(
+            &conversation.id,
+            "assistant",
+            "UNIQUE_FAILED_DRAFT",
+            "error",
+        )
+        .await
+        .unwrap();
+        db.append(&conversation.id, "assistant", "", "error")
+            .await
+            .unwrap();
+        db.append(
+            &conversation.id,
+            "user",
+            "Continue where you stopped",
+            "complete",
+        )
+        .await
+        .unwrap();
         let view = load(&db, &conversation.id).await.unwrap();
         assert_eq!(view.tail.len(), 4);
         let package = crate::context::build_task_tokens(&view.tail, &[], "", 20_000, None, "");
@@ -403,7 +440,9 @@ mod history_tests {
         assert!(package.text.contains("UNIQUE_CANCELLED_DRAFT"));
         assert!(package.text.contains("UNIQUE_FAILED_DRAFT"));
         assert!(package.text.contains("USER: Continue where you stopped"));
-        let retry = load_until(&db, &conversation.id, user.sequence).await.unwrap();
+        let retry = load_until(&db, &conversation.id, user.sequence)
+            .await
+            .unwrap();
         assert_eq!(retry.tail.len(), 1);
         db.close().await;
     }

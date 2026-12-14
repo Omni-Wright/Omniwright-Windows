@@ -112,8 +112,15 @@ impl Provider for Acp {
     ) -> Result<ProviderReply> {
         let (binary, args) = configuration()?;
         let mut agent = AcpClient::spawn(&binary, &args, cwd)?;
-        let initialized=agent.initialize(cancel.clone()).await?;
-        if !crate::core::attachments::current().is_empty()&&initialized["agentCapabilities"]["promptCapabilities"]["image"]!=true{return Err(AppError::new("IMAGE_UNSUPPORTED","This agent connection does not support image prompts."));}
+        let initialized = agent.initialize(cancel.clone()).await?;
+        if !crate::core::attachments::current().is_empty()
+            && initialized["agentCapabilities"]["promptCapabilities"]["image"] != true
+        {
+            return Err(AppError::new(
+                "IMAGE_UNSUPPORTED",
+                "This agent connection does not support image prompts.",
+            ));
+        }
         let session = agent
             .request(
                 "session/new",

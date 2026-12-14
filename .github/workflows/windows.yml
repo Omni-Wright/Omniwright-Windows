@@ -1,7 +1,12 @@
 name: Windows native verification
 on: [push, pull_request, workflow_dispatch]
+env:
+  CARGO_BUILD_JOBS: 2
 permissions:
   contents: read
+defaults:
+  run:
+    working-directory: Omniwright
 jobs:
   windows:
     runs-on: windows-latest
@@ -9,13 +14,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Read pinned feature commits
+          path: Omniwright
+      - name: Read feature revisions
         id: pins
         shell: pwsh
         run: |
+          $lock = Get-Content repositories.lock.json -Raw | ConvertFrom-Json
           foreach ($module in 'code','uiux','image','video') {
-            $commit = git rev-parse --verify "HEAD:modules/$module"
-            if ($LASTEXITCODE -ne 0 -or $commit -notmatch '^[0-9a-f]{40}$') { throw "Invalid pin for $module" }
+            $commit = $lock.$module
+            if ($commit -notmatch '^[0-9a-f]{40}$') { throw "Invalid revision for $module" }
             "$module=$commit" >> $env:GITHUB_OUTPUT
           }
       - name: Check out Code
@@ -23,7 +30,7 @@ jobs:
         with:
           repository: Shubhodippal/Omniwright-Code
           ref: ${{ steps.pins.outputs.code }}
-          path: modules/code
+          path: Omniwright-Code
           ssh-key: ${{ secrets.CODE_DEPLOY_KEY }}
           persist-credentials: false
       - name: Check out UIUX
@@ -31,7 +38,7 @@ jobs:
         with:
           repository: Shubhodippal/Omniwright-UIUX
           ref: ${{ steps.pins.outputs.uiux }}
-          path: modules/uiux
+          path: Omniwright-UIUX
           ssh-key: ${{ secrets.UIUX_DEPLOY_KEY }}
           persist-credentials: false
       - name: Check out Image
@@ -39,7 +46,7 @@ jobs:
         with:
           repository: Shubhodippal/Omniwright-Image
           ref: ${{ steps.pins.outputs.image }}
-          path: modules/image
+          path: Omniwright-Image
           ssh-key: ${{ secrets.IMAGE_DEPLOY_KEY }}
           persist-credentials: false
       - name: Check out Video
@@ -47,27 +54,34 @@ jobs:
         with:
           repository: Shubhodippal/Omniwright-Video
           ref: ${{ steps.pins.outputs.video }}
-          path: modules/video
+          path: Omniwright-Video
           ssh-key: ${{ secrets.VIDEO_DEPLOY_KEY }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: Omniwright/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
           components: rustfmt
-      - run: node --test scripts/sync-modules.test.mjs
-      - run: npm ci
+      - run: npm run repos:check
+      - run: |
+          npm ci
+          foreach ($name in "Code","UIUX","Image","Video") {
+            npm --prefix "../Omniwright-$name" ci
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+        shell: pwsh
       - run: npm test
       - run: npm run test:schema
       - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
       - run: npm run build
-      - run: node scripts/verify-design-studio.mjs
+      - run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
       - run: node scripts/verify-design-parallel.mjs
-      - run: node scripts/verify-graphics-engines.mjs
-      - run: node scripts/verify-video-native.mjs
+      - run: node ../Omniwright-Image/scripts/verify-graphics-engines.mjs
+      - run: node ../Omniwright-Video/scripts/verify-video-native.mjs
       - run: cargo build --locked -p omniwright-desktop --bin omniwright
       - run: node scripts/verify-design-native.mjs
       - uses: actions/upload-artifact@v4
@@ -75,13 +89,13 @@ jobs:
         with:
           name: design-checks-${{ github.sha }}
           path: |
-            artifacts/system-repair/ui-ux-*
-            artifacts/images-native
-            artifacts/video-native
-            artifacts/video-browser
-            artifacts/image-workspace
-            artifacts/design-parallel
-            artifacts/design-studio*.png
+            Omniwright/artifacts/system-repair/ui-ux-*
+            Omniwright/artifacts/images-native
+            Omniwright/artifacts/video-native
+            Omniwright/artifacts/video-browser
+            Omniwright/artifacts/image-workspace
+            Omniwright/artifacts/design-parallel
+            Omniwright/artifacts/design-studio*.png
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo test --workspace --features developer-tools --locked
       - run: npm run desktop:build
@@ -91,12 +105,12 @@ jobs:
         with:
           name: design-release-checks-${{ github.sha }}
           path: |
-            artifacts/system-repair/ui-ux-*
-            artifacts/images-native
-            artifacts/video-native
+            Omniwright/artifacts/system-repair/ui-ux-*
+            Omniwright/artifacts/images-native
+            Omniwright/artifacts/video-native
       - uses: actions/upload-artifact@v4
         with:
           name: Omniwright-Windows-x64
           path: |
-            src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe
-            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe
+            Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe

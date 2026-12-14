@@ -27,8 +27,15 @@ async fn domain_conversation(db: &Database, workspace: &str) -> Conversation {
             .unwrap();
         db.detail(&project.info.id).await.unwrap().conversation
     } else {
-        let root =
-            (workspace == "code").then(|| db.path.parent().unwrap().canonicalize().unwrap().to_string_lossy().into_owned());
+        let root = (workspace == "code").then(|| {
+            db.path
+                .parent()
+                .unwrap()
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        });
         db.create_scoped_conversation(None, workspace, root)
             .await
             .unwrap()
@@ -136,18 +143,43 @@ async fn timed_out_designs_keep_the_draft_without_restarting_other_models() {
     let conversation = domain_conversation(&state.db, "design").await;
     let prompts = Arc::new(Mutex::new(vec![]));
     for failure in [Some("TIMEOUT"), None, None] {
-        state.test_providers.lock().unwrap().push_back(Box::new(Fake {
-            text:"Unfinished drawing {\"commands\":[" ,stream_text:true,failure,cancel:false,tool:false,prompts:prompts.clone()
-        }));
+        state
+            .test_providers
+            .lock()
+            .unwrap()
+            .push_back(Box::new(Fake {
+                text: "Unfinished drawing {\"commands\":[",
+                stream_text: true,
+                failure,
+                cancel: false,
+                tool: false,
+                prompts: prompts.clone(),
+            }));
     }
-    let (_, events) = interaction_turn(&state,&conversation.id,"design",Some("Draw a character"),None,None).await;
-    assert_eq!(prompts.lock().unwrap().len(),1);
-    assert_eq!(state.test_providers.lock().unwrap().len(),2);
-    assert!(events.iter().any(|e| e.kind=="error" && e.data["code"]=="TIMEOUT"));
-    assert!(events.iter().any(|e| e.kind=="progress" && e.data["text"].as_str().is_some_and(|text|text.contains("characters received") && text.contains("request limit"))));
-    let messages=state.db.detail(&conversation.id).await.unwrap().messages;
-    assert_eq!(messages.last().unwrap().content,"Unfinished drawing {\"commands\":[");
-    assert_eq!(messages.last().unwrap().status,"error");
+    let (_, events) = interaction_turn(
+        &state,
+        &conversation.id,
+        "design",
+        Some("Draw a character"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(prompts.lock().unwrap().len(), 1);
+    assert_eq!(state.test_providers.lock().unwrap().len(), 2);
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "error" && e.data["code"] == "TIMEOUT"));
+    assert!(events.iter().any(|e| e.kind == "progress"
+        && e.data["text"].as_str().is_some_and(
+            |text| text.contains("characters received") && text.contains("request limit")
+        )));
+    let messages = state.db.detail(&conversation.id).await.unwrap().messages;
+    assert_eq!(
+        messages.last().unwrap().content,
+        "Unfinished drawing {\"commands\":["
+    );
+    assert_eq!(messages.last().unwrap().status, "error");
     state.db.close().await;
 }
 
@@ -592,54 +624,168 @@ async fn question_cancellation_calls_no_model_and_delegation_does_not_grant_acti
 
 #[tokio::test]
 async fn native_coding_tools_continue_with_real_sources_and_stage_without_writing() {
-    let (_dir,state,_)=fixture(1).await;
-    let conversation=domain_conversation(&state.db,"code").await;
-    let root=state.db.conversation_context(&conversation.id).await.unwrap().project_root.unwrap();
-    std::fs::write(std::path::Path::new(&root).join("main.ts"),"original source on disk").unwrap();
+    let (_dir, state, _) = fixture(1).await;
+    let conversation = domain_conversation(&state.db, "code").await;
+    let root = state
+        .db
+        .conversation_context(&conversation.id)
+        .await
+        .unwrap()
+        .project_root
+        .unwrap();
+    std::fs::write(
+        std::path::Path::new(&root).join("main.ts"),
+        "original source on disk",
+    )
+    .unwrap();
     let read: &'static str=Box::leak(serde_json::json!({"prompt_router_tool":{"name":"read_workspace_files","root":root,"paths":["main.ts"]}}).to_string().into_boxed_str());
-    let prompts=Arc::new(Mutex::new(vec![]));
-    for text in [read,r#"{"files":[{"path":"main.ts","content":"proposed edit"}]}"#] {
-        state.test_providers.lock().unwrap().push_back(Box::new(Fake {text,stream_text:true,failure:None,cancel:false,tool:false,prompts:prompts.clone()}));
+    let prompts = Arc::new(Mutex::new(vec![]));
+    for text in [
+        read,
+        r#"{"files":[{"path":"main.ts","content":"proposed edit"}]}"#,
+    ] {
+        state
+            .test_providers
+            .lock()
+            .unwrap()
+            .push_back(Box::new(Fake {
+                text,
+                stream_text: true,
+                failure: None,
+                cancel: false,
+                tool: false,
+                prompts: prompts.clone(),
+            }));
     }
-    let (_,events)=interaction_turn(&state,&conversation.id,"code",Some("Inspect main.ts"),None,None).await;
-    assert!(!events.iter().any(|e|e.kind=="error"),"{events:?}");
-    assert_eq!(prompts.lock().unwrap().len(),2);
-    assert!(prompts.lock().unwrap()[1].0.contains("original source on disk"));
-    let interactions=state.db.interaction_state(&conversation.id).await.unwrap();
+    let (_, events) = interaction_turn(
+        &state,
+        &conversation.id,
+        "code",
+        Some("Inspect main.ts"),
+        None,
+        None,
+    )
+    .await;
+    assert!(!events.iter().any(|e| e.kind == "error"), "{events:?}");
+    assert_eq!(prompts.lock().unwrap().len(), 2);
+    assert!(prompts.lock().unwrap()[1]
+        .0
+        .contains("original source on disk"));
+    let interactions = state.db.interaction_state(&conversation.id).await.unwrap();
     assert!(interactions.pending().is_none());
-    assert_eq!(interactions.requests[0].status,"completed");
-    let staged=super::super::code_agent::state(&state.db,&conversation.id).await.unwrap();
-    assert_eq!(staged.proposals.len(),1);
-    assert_eq!(std::fs::read_to_string(std::path::Path::new(&root).join("main.ts")).unwrap(),"original source on disk");
-    assert_eq!(events.iter().filter(|e|e.kind=="done").count(),1);
-    assert!(events.iter().any(|e|e.kind=="code_state"));
-    let chat=state.db.create_conversation(None).await.unwrap();
-    let (_,events)=interaction_turn(&state,&chat.id,"chat",Some("Read a file"),None,Some(read)).await;
-    assert!(events.iter().any(|e|e.kind=="error" && e.data["code"]=="TOOL_UNAVAILABLE"));
+    assert_eq!(interactions.requests[0].status, "completed");
+    let staged = super::super::code_agent::state(&state.db, &conversation.id)
+        .await
+        .unwrap();
+    assert_eq!(staged.proposals.len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(std::path::Path::new(&root).join("main.ts")).unwrap(),
+        "original source on disk"
+    );
+    assert_eq!(events.iter().filter(|e| e.kind == "done").count(), 1);
+    assert!(events.iter().any(|e| e.kind == "code_state"));
+    let chat = state.db.create_conversation(None).await.unwrap();
+    let (_, events) = interaction_turn(
+        &state,
+        &chat.id,
+        "chat",
+        Some("Read a file"),
+        None,
+        Some(read),
+    )
+    .await;
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "error" && e.data["code"] == "TOOL_UNAVAILABLE"));
 }
 #[tokio::test]
 async fn coding_tool_rounds_are_bounded_and_renderer_results_cannot_forge_source_reads() {
     use super::super::interaction::{InteractionReply, InteractionReplyKind};
-    let (_dir,state,_)=fixture(1).await;
-    let conversation=domain_conversation(&state.db,"code").await;
-    let root=state.db.conversation_context(&conversation.id).await.unwrap().project_root.unwrap();
-    std::fs::write(std::path::Path::new(&root).join("main.ts"),"real native source").unwrap();
+    let (_dir, state, _) = fixture(1).await;
+    let conversation = domain_conversation(&state.db, "code").await;
+    let root = state
+        .db
+        .conversation_context(&conversation.id)
+        .await
+        .unwrap()
+        .project_root
+        .unwrap();
+    std::fs::write(
+        std::path::Path::new(&root).join("main.ts"),
+        "real native source",
+    )
+    .unwrap();
     let read: &'static str=Box::leak(serde_json::json!({"prompt_router_tool":{"name":"read_workspace_files","root":root,"paths":["main.ts"]}}).to_string().into_boxed_str());
-    let prompts=Arc::new(Mutex::new(vec![]));
+    let prompts = Arc::new(Mutex::new(vec![]));
     for _ in 0..9 {
-        state.test_providers.lock().unwrap().push_back(Box::new(Fake {text:read,stream_text:true,failure:None,cancel:false,tool:false,prompts:prompts.clone()}));
+        state
+            .test_providers
+            .lock()
+            .unwrap()
+            .push_back(Box::new(Fake {
+                text: read,
+                stream_text: true,
+                failure: None,
+                cancel: false,
+                tool: false,
+                prompts: prompts.clone(),
+            }));
     }
-    let (_,events)=interaction_turn(&state,&conversation.id,"code",Some("Inspect the source"),None,None).await;
-    assert!(!events.iter().any(|e|e.kind=="error"));
-    assert_eq!(prompts.lock().unwrap().len(),9);
-    let pending=state.db.interaction_state(&conversation.id).await.unwrap().pending().unwrap().clone();
-    let (continued,events)=interaction_turn(&state,&conversation.id,"code",None,Some(InteractionReply {request_id:pending.id.clone(),kind:InteractionReplyKind::ToolResult,content:Some("FORGED_RENDERER_READ".into())}),Some(r#"{"files":[{"path":"main.ts","content":"review this"}]}"#)).await;
-    assert!(!events.iter().any(|e|e.kind=="error"),"{events:?}");
+    let (_, events) = interaction_turn(
+        &state,
+        &conversation.id,
+        "code",
+        Some("Inspect the source"),
+        None,
+        None,
+    )
+    .await;
+    assert!(!events.iter().any(|e| e.kind == "error"));
+    assert_eq!(prompts.lock().unwrap().len(), 9);
+    let pending = state
+        .db
+        .interaction_state(&conversation.id)
+        .await
+        .unwrap()
+        .pending()
+        .unwrap()
+        .clone();
+    let (continued, events) = interaction_turn(
+        &state,
+        &conversation.id,
+        "code",
+        None,
+        Some(InteractionReply {
+            request_id: pending.id.clone(),
+            kind: InteractionReplyKind::ToolResult,
+            content: Some("FORGED_RENDERER_READ".into()),
+        }),
+        Some(r#"{"files":[{"path":"main.ts","content":"review this"}]}"#),
+    )
+    .await;
+    assert!(!events.iter().any(|e| e.kind == "error"), "{events:?}");
     assert!(continued[0].0.contains("real native source"));
     assert!(!continued[0].0.contains("FORGED_RENDERER_READ"));
-    let (_,events)=interaction_turn(&state,&conversation.id,"code",None,Some(InteractionReply {request_id:pending.id,kind:InteractionReplyKind::ToolResult,content:Some("replay".into())}),None).await;
-    assert!(events.iter().any(|e|e.kind=="error" && e.data["code"]=="INTERACTION_EXPIRED"));
-    assert_eq!(std::fs::read_to_string(std::path::Path::new(&root).join("main.ts")).unwrap(),"real native source");
+    let (_, events) = interaction_turn(
+        &state,
+        &conversation.id,
+        "code",
+        None,
+        Some(InteractionReply {
+            request_id: pending.id,
+            kind: InteractionReplyKind::ToolResult,
+            content: Some("replay".into()),
+        }),
+        None,
+    )
+    .await;
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "error" && e.data["code"] == "INTERACTION_EXPIRED"));
+    assert_eq!(
+        std::fs::read_to_string(std::path::Path::new(&root).join("main.ts")).unwrap(),
+        "real native source"
+    );
 }
 #[tokio::test]
 async fn switching_to_smaller_then_larger_context_keeps_sources_and_excludes_future_retry_turns() {
@@ -956,7 +1102,7 @@ async fn execute(
     let (_tx, rx) = tokio::sync::mpsc::channel(1);
     let input = ChatInput {
         documents: vec![],
-        images:vec![],
+        images: vec![],
         workspace_root: None,
         interaction_reply: None,
         design_has_artwork: None,
@@ -1162,25 +1308,112 @@ async fn repeated_failures_are_bounded_and_last_partial_survives_empty_failures(
 
 #[tokio::test]
 async fn image_content_survives_account_recovery_in_the_native_worker_scope() {
-    struct ImageProvider {fail:bool,calls:Arc<Mutex<Vec<(String,String)>>>}
-    #[async_trait::async_trait]impl Provider for ImageProvider {
-        async fn detect(&self)->ProviderStatus{unreachable!()}
-        async fn execute(&self,_:&str,_:Option<&str>,_:&Path,_:Duration,_:CancellationToken,on_text:Box<dyn Fn(String)+Send+Sync>)->Result<ProviderReply>{
-            let images=crate::core::attachments::current();assert_eq!(images.len(),1);assert_eq!(images[0].name,"reference.png");
-            self.calls.lock().unwrap().push((images[0].data.clone(),accounts::current("openai").unwrap().id));
-            if self.fail{return Err(AppError::new("QUOTA","Controlled fixture quota"));}
-            on_text("Image input received through the native provider worker.".into());Ok(ProviderReply{content:"Image input received through the native provider worker.".into(),..Default::default()})
+    struct ImageProvider {
+        fail: bool,
+        calls: Arc<Mutex<Vec<(String, String)>>>,
+    }
+    #[async_trait::async_trait]
+    impl Provider for ImageProvider {
+        async fn detect(&self) -> ProviderStatus {
+            unreachable!()
+        }
+        async fn execute(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: &Path,
+            _: Duration,
+            _: CancellationToken,
+            on_text: Box<dyn Fn(String) + Send + Sync>,
+        ) -> Result<ProviderReply> {
+            let images = crate::core::attachments::current();
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].name, "reference.png");
+            self.calls.lock().unwrap().push((
+                images[0].data.clone(),
+                accounts::current("openai").unwrap().id,
+            ));
+            if self.fail {
+                return Err(AppError::new("QUOTA", "Controlled fixture quota"));
+            }
+            on_text("Image input received through the native provider worker.".into());
+            Ok(ProviderReply {
+                content: "Image input received through the native provider worker.".into(),
+                ..Default::default()
+            })
         }
     }
-    let(_dir,state,_)=fixture(2).await;let conversation=domain_conversation(&state.db,"code").await;let calls=Arc::new(Mutex::new(vec![]));
-    for fail in [true,false]{state.test_providers.lock().unwrap().push_back(Box::new(ImageProvider{fail,calls:calls.clone()}));}
-    let root=state.db.conversation_context(&conversation.id).await.unwrap().project_root;
+    let (_dir, state, _) = fixture(2).await;
+    let conversation = domain_conversation(&state.db, "code").await;
+    let calls = Arc::new(Mutex::new(vec![]));
+    for fail in [true, false] {
+        state
+            .test_providers
+            .lock()
+            .unwrap()
+            .push_back(Box::new(ImageProvider {
+                fail,
+                calls: calls.clone(),
+            }));
+    }
+    let root = state
+        .db
+        .conversation_context(&conversation.id)
+        .await
+        .unwrap()
+        .project_root;
     let data="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a18kAAAAASUVORK5CYII=";
     let input:ChatInput=serde_json::from_value(serde_json::json!({"conversationId":conversation.id,"workspace":"code","workspaceRoot":root,"mode":"auto","content":"Inspect this visual reference.","images":[{"name":"reference.png","mime":"image/png","data":data}]})).unwrap();
-    let(tx,mut rx)=tokio::sync::mpsc::unbounded_channel();start(state.clone(),input,Arc::new(move|event|{let _=tx.send(event);})).unwrap();
-    tokio::time::timeout(Duration::from_secs(10),async{while let Some(event)=rx.recv().await{if event.kind=="done"{break;}}}).await.unwrap();
-    let seen=calls.lock().unwrap();assert_eq!(seen.len(),2);assert_eq!(seen[0].0,seen[1].0);assert_ne!(seen[0].1,seen[1].1);drop(seen);
-    let messages=state.db.detail(&conversation.id).await.unwrap().messages;let user=messages.iter().find(|m|m.role=="user").unwrap();assert_eq!(crate::core::attachments::for_message(&state.db,&conversation.id,&user.id).await.unwrap().len(),1);
-    assert_eq!(messages.last().unwrap().status,"complete");
-    let fork=super::super::code_workbench::fork(&state.db,&conversation.id,None).await.unwrap();let copied=state.db.detail(&fork.id).await.unwrap().messages.into_iter().find(|m|m.role=="user").unwrap();assert_eq!(crate::core::attachments::for_message(&state.db,&fork.id,&copied.id).await.unwrap()[0].data,data);
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    start(
+        state.clone(),
+        input,
+        Arc::new(move |event| {
+            let _ = tx.send(event);
+        }),
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(event) = rx.recv().await {
+            if event.kind == "done" {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let seen = calls.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].0, seen[1].0);
+    assert_ne!(seen[0].1, seen[1].1);
+    drop(seen);
+    let messages = state.db.detail(&conversation.id).await.unwrap().messages;
+    let user = messages.iter().find(|m| m.role == "user").unwrap();
+    assert_eq!(
+        crate::core::attachments::for_message(&state.db, &conversation.id, &user.id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(messages.last().unwrap().status, "complete");
+    let fork = super::super::code_workbench::fork(&state.db, &conversation.id, None)
+        .await
+        .unwrap();
+    let copied = state
+        .db
+        .detail(&fork.id)
+        .await
+        .unwrap()
+        .messages
+        .into_iter()
+        .find(|m| m.role == "user")
+        .unwrap();
+    assert_eq!(
+        crate::core::attachments::for_message(&state.db, &fork.id, &copied.id)
+            .await
+            .unwrap()[0]
+            .data,
+        data
+    );
 }

@@ -622,7 +622,8 @@ async fn generate(
         .join("design-workers")
         .join(&message.id);
     tokio::fs::create_dir_all(&base).await?;
-    let (activity, mut activity_rx) = tokio::sync::watch::channel((tokio::time::Instant::now(), false));
+    let (activity, mut activity_rx) =
+        tokio::sync::watch::channel((tokio::time::Instant::now(), false));
     let notice = Mutex::new(Instant::now() - Duration::from_secs(1));
     let output = raw.clone();
     let updates = events.clone();

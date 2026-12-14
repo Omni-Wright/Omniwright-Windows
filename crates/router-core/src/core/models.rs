@@ -248,7 +248,7 @@ pub struct ChatInput {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub documents: Vec<DocumentInput>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub images:Vec<super::attachments::ImageAttachment>,
+    pub images: Vec<super::attachments::ImageAttachment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub workspace_root: Option<String>,

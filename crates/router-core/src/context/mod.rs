@@ -173,7 +173,11 @@ fn build_measured(
                 && !m.content.is_empty()))
             && Some(m.id.as_str()) != current.map(|m| m.id.as_str())
     }) {
-        let item = format!("{}: {}", m.role.to_uppercase(), quoted_content(&m.status, &m.content));
+        let item = format!(
+            "{}: {}",
+            m.role.to_uppercase(),
+            quoted_content(&m.status, &m.content)
+        );
         if used + measure(&item) + 2 <= budget {
             used += measure(&item) + 2;
             recent.push(item);

@@ -42,7 +42,10 @@ import type {
 } from "../bindings";
 import { Chat } from "./chat";
 import { Design } from "./design";
-import { TaskWorkspace, type CodeLayout } from "./task-workspace";
+import {
+  TaskWorkspace,
+  type CodeLayout,
+} from "@omniwright/code/src/ui/task-workspace.tsx";
 const Panels = lazy(() => import("./panels"));
 type ThemePreference = "system" | "light" | "dark";
 type Persisted = {

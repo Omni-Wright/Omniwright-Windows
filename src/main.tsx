@@ -3,7 +3,7 @@ import { App } from "./ui/app";
 import "./styles.css";
 import "./workspace.css";
 import "./product-workspace.css";
-import "./openchamber-code.css";
+import "@omniwright/code/src/openchamber-code.css";
 import "./brand.css";
 const root = document.getElementById("root")!;
 root.replaceChildren();

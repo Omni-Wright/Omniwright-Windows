@@ -24,20 +24,20 @@ vi.mock("@tauri-apps/api/event", () => ({
     return () => mock.listeners.delete(name);
   }),
 }));
-vi.mock("../src/ui/api", () => ({ call: mock.call, errorMessage: String }));
-vi.mock("../src/ui/chat", () => ({
+vi.mock("../src/ui/api.ts", () => ({ call: mock.call, errorMessage: String }));
+vi.mock("../src/ui/chat.tsx", () => ({
   Chat: (props: any) => {
     mock.chatDirty = props.onDraftChange;
     return <div>Chat</div>;
   },
 }));
-vi.mock("../src/ui/task-workspace", () => ({
+vi.mock("@omniwright/code/src/ui/task-workspace.tsx", () => ({
   TaskWorkspace: (props: any) => {
     mock.codeDirty = props.onDirty;
     return <div data-testid="code-selection">{props.chat.selected}</div>;
   },
 }));
-vi.mock("../src/ui/design", () => ({
+vi.mock("../src/ui/design.tsx", () => ({
   Design: (props: any) => {
     props.onSelected?.("design-project-A");
     mock.designDirty = props.onDirty;
@@ -45,7 +45,7 @@ vi.mock("../src/ui/design", () => ({
     return <div>Design</div>;
   },
 }));
-vi.mock("../src/ui/panels", () => ({
+vi.mock("../src/ui/panels.tsx", () => ({
   default: (props: any) => {
     mock.beforeRestore = props.beforeRestore;
     mock.restoreState = props.onRestoreState;

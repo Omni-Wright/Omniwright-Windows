@@ -1,4 +1,4 @@
-import type { DesignCommand } from "./design-commands";
+import type { DesignCommand } from "@omniwright/uiux/src/ui/design-commands.ts";
 import type { StudioDesignPlan } from "./design-plan";
 
 export const studioFoundationName = "Product design system";

@@ -44,7 +44,7 @@ assert.equal(
   0x10000,
 );
 const legacyReaders = new Set([
-  "src/ui/design-document.ts",
+  "../Omniwright-UIUX/src/ui/design-document.ts",
   "crates/router-core/src/context/mod.rs",
   "crates/router-core/src/core/design_brief.rs",
   "crates/router-core/src/database/interactions.rs",

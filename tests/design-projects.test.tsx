@@ -11,21 +11,21 @@ import {
 import { Design } from "../src/ui/design";
 
 import { call } from "../src/ui/api";
-import { loadGraphicsCore } from "../src/ui/graphics-runtime";
+import { loadGraphicsCore } from "@omniwright/image/src/ui/graphics-runtime.ts";
 
-vi.mock("../src/ui/graphics-runtime", () => ({
+vi.mock("@omniwright/image/src/ui/graphics-runtime.ts", () => ({
   loadGraphicsCore: vi.fn(async () => ({})),
 }));
 
 const studio = vi.hoisted(() => ({ props: undefined as any }));
 
-vi.mock("../src/ui/api", () => ({
+vi.mock("../src/ui/api.ts", () => ({
   call: vi.fn(),
 
   errorMessage: (error: unknown) => String(error),
 }));
 
-vi.mock("../src/ui/design-studio", () => ({
+vi.mock("@omniwright/uiux/src/ui/design-studio.tsx", () => ({
   DesignStudio: (props: any) => {
     studio.props = props;
 

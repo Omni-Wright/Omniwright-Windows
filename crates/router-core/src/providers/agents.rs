@@ -480,8 +480,15 @@ impl NativeAgent {
             &crate::execution::runtime::antigravity_arguments(),
             cwd,
         )?;
-        let initialized=agent.initialize(cancel.clone()).await?;
-        if !crate::core::attachments::current().is_empty()&&initialized["agentCapabilities"]["promptCapabilities"]["image"]!=true{return Err(AppError::new("IMAGE_UNSUPPORTED","This agent connection does not support image prompts. Choose another provider."));}
+        let initialized = agent.initialize(cancel.clone()).await?;
+        if !crate::core::attachments::current().is_empty()
+            && initialized["agentCapabilities"]["promptCapabilities"]["image"] != true
+        {
+            return Err(AppError::new(
+                "IMAGE_UNSUPPORTED",
+                "This agent connection does not support image prompts. Choose another provider.",
+            ));
+        }
         let session = agent
             .request(
                 "session/new",
@@ -655,9 +662,11 @@ impl Provider for NativeAgent {
         })?;
         claude_auth(&path, cwd).await?;
         let parser = Mutex::new(ClaudeParser::default());
-        let mut args=claude_arguments(self.config.model.as_deref(),self.effort.as_deref());
-        let structured=crate::core::attachments::claude_prompt(prompt);
-        if structured.is_some(){args.extend(["--input-format".into(),"stream-json".into()]);}
+        let mut args = claude_arguments(self.config.model.as_deref(), self.effort.as_deref());
+        let structured = crate::core::attachments::claude_prompt(prompt);
+        if structured.is_some() {
+            args.extend(["--input-format".into(), "stream-json".into()]);
+        }
         let output = runner::run(
             &path,
             &args,

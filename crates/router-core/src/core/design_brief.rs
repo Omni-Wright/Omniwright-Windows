@@ -591,7 +591,8 @@ pub(crate) fn batch(content: &str) -> Result<Option<serde_json::Value>> {
             ));
         }
         static BARE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let bare = BARE.get_or_init(|| regex::Regex::new(r#"^[^{}]*\n[ \t]*\{\s*"designBrief"\s*:"#).unwrap());
+        let bare = BARE
+            .get_or_init(|| regex::Regex::new(r#"^[^{}]*\n[ \t]*\{\s*"designBrief"\s*:"#).unwrap());
         if content.contains("```") || !bare.is_match(text) {
             return Ok(None);
         }
@@ -753,7 +754,9 @@ mod tests {
     #[test]
     fn plain_summary_and_single_bare_batch() {
         let body = r#"{"designBrief":{"kind":"graphic"},"commands":[]}"#;
-        assert!(super::batch(&format!("Poster\n\n{body}")).unwrap().is_some());
+        assert!(super::batch(&format!("Poster\n\n{body}"))
+            .unwrap()
+            .is_some());
         assert!(super::batch(&format!("Poster {body}")).unwrap().is_none());
         assert!(super::batch(&format!("Poster\n{body}\n{body}")).is_err());
     }
@@ -766,12 +769,10 @@ mod tests {
             r#"{"designBrief":{"kind":"graphic"},"commands":[{"command":"comp.new","params":{}}]}"#
         )
         .is_ok());
-        assert!(
-            super::require_graphic_batch(
-                r#"{"designStage":"foundation","designBrief":{"kind":"product"},"commands":[]}"#
-            )
-            .is_err()
-        );
+        assert!(super::require_graphic_batch(
+            r#"{"designStage":"foundation","designBrief":{"kind":"product"},"commands":[]}"#
+        )
+        .is_err());
         assert_eq!(
             super::brief("Animate a logo\n\n[Omniwright graphics instructions]\ncomp.new"),
             "Animate a logo"
@@ -867,8 +868,8 @@ mod tests {
     const COMMANDS: &str =
         r#"{"commands":[{"command":"frame.create","params":{"width":1440,"height":960}}]}"#;
     #[test]
-    fn prototype_batches_accept_the_unambiguous_cmd_spelling_but_validate_each_step_before_completion()
-     {
+    fn prototype_batches_accept_the_unambiguous_cmd_spelling_but_validate_each_step_before_completion(
+    ) {
         assert!(guard(r#"{"commands":[{"cmd":"proto.flow.add","params":{"start":252,"name":"Daily Food Logging"}},{"cmd":"proto.interaction.add","params":{"id":308,"action":{"type":"navigate","dest":77}}}]}"#,&[],&state(),true).unwrap().is_none());
         for step in [
             serde_json::json!(null),
@@ -905,11 +906,9 @@ mod tests {
         let history = vec![user(
             "Create a mobile app to log food, with two screens, detailed UX and a blue brand",
         )];
-        assert!(
-            guard(&value.to_string(), &history, &state(), false)
-                .unwrap()
-                .is_none()
-        );
+        assert!(guard(&value.to_string(), &history, &state(), false)
+            .unwrap()
+            .is_none());
         value["designBrief"]["designSystem"]["colors"]["unexpected"] = "#BC634D".into();
         assert_eq!(
             guard(&value.to_string(), &history, &state(), false)
@@ -930,8 +929,8 @@ mod tests {
         );
     }
     #[test]
-    fn design_prompt_history_keeps_human_constraints_and_current_canvas_without_repeating_old_payloads()
-     {
+    fn design_prompt_history_keeps_human_constraints_and_current_canvas_without_repeating_old_payloads(
+    ) {
         let mut proposal = user(&format!(
             "An earlier proposal.\n```json\n{{\"commands\": [{}]}}\n```",
             "0,".repeat(10_000)
@@ -958,10 +957,12 @@ mod tests {
     {
         let saved = serde_json::json!({"scope":"two screens"});
         let changed=serde_json::json!({"designStage":"foundation","designBrief":{"scope":"one screen"},"commands":[]}).to_string();
-        assert!(
-            preserve_continuation_plan("Change the scope to one screen", &changed, Some(&saved))
-                .is_ok()
-        );
+        assert!(preserve_continuation_plan(
+            "Change the scope to one screen",
+            &changed,
+            Some(&saved)
+        )
+        .is_ok());
         assert_eq!(
             preserve_continuation_plan(
                 "Continue the agreed design with the next unfinished screen",
@@ -975,14 +976,12 @@ mod tests {
         let same =
             serde_json::json!({"designStage":"foundation","designBrief":saved,"commands":[]})
                 .to_string();
-        assert!(
-            preserve_continuation_plan(
-                "Continue the agreed design with the next unfinished screen",
-                &same,
-                Some(&saved)
-            )
-            .is_ok()
-        );
+        assert!(preserve_continuation_plan(
+            "Continue the agreed design with the next unfinished screen",
+            &same,
+            Some(&saved)
+        )
+        .is_ok());
     }
     fn confirm(task: &mut InteractionState, key: &str, text: &str) {
         use crate::core::interaction::{InteractionReply, InteractionRequest};
@@ -1044,11 +1043,9 @@ mod tests {
             value["designBrief"][field]["source"] =
                 serde_json::json!({"decisionId":format!("{key}-ticket")});
         }
-        assert!(
-            guard(&value.to_string(), &[], &task, false)
-                .unwrap()
-                .is_none()
-        );
+        assert!(guard(&value.to_string(), &[], &task, false)
+            .unwrap()
+            .is_none());
         value["designBrief"]["viewport"]["width"] = serde_json::json!("390");
         let error = guard(&value.to_string(), &[], &task, false).unwrap_err();
         assert_eq!(error.code, "DESIGN_PLAN");
@@ -1089,16 +1086,14 @@ mod tests {
             guard(&unclosed, &[], &state(), true).unwrap_err().code,
             "DESIGN_RESPONSE"
         );
-        assert!(
-            guard(
-                &format!("Ready.\n```JSON\r\n{COMMANDS}\r\n```"),
-                &[],
-                &state(),
-                true
-            )
-            .unwrap()
-            .is_none()
-        );
+        assert!(guard(
+            &format!("Ready.\n```JSON\r\n{COMMANDS}\r\n```"),
+            &[],
+            &state(),
+            true
+        )
+        .unwrap()
+        .is_none());
     }
     #[test]
     fn blind_new_product_generation_becomes_a_platform_question_instead_of_an_edit() {
@@ -1109,11 +1104,9 @@ mod tests {
             matches!(result, ApplicationTool::RequestUserInput { decision: Some(key), .. } if key=="platform")
         );
         assert!(guard(COMMANDS, &[], &state(), true).unwrap().is_none());
-        assert!(
-            guard("What does this option mean?", &[], &state(), false)
-                .unwrap()
-                .is_none()
-        );
+        assert!(guard("What does this option mean?", &[], &state(), false)
+            .unwrap()
+            .is_none());
     }
     #[test]
     fn model_claims_and_workspace_defaults_are_not_platform_evidence() {

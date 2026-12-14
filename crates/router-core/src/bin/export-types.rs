@@ -1,18 +1,24 @@
-use router_core::core::code_runs::integration::IntegrationReview;
-use router_core::core::git_identities::{GitIdentity,GitIdentityState};
-use router_core::core::git_hosts::{GitHostKind,GitAccount,GitBinding,GitHostState,GitHostItem,GitHostPage,GitMutation};
-use router_core::core::code_skills::SkillInfo;
-use router_core::core::attachments::ImageAttachment;
-use router_core::core::code_automation::{Goal,GoalAudit,Schedule,ScheduledRun};
-use router_core::core::code_runs::{Worktree,RunModel,RunEntry,MultiRun};
-use router_core::core::code_mcp::{McpServer,McpTool,McpTransport};
-use router_core::core::code_terminal::{TerminalCommand,TerminalSession,TerminalRead};
-use router_core::core::code_git::{GitFile,GitCommit,GitBranch,GitState,GitAction,GitOperation};
-use router_core::core::code_workbench::{AgentMode,SessionOptions,ItemKind,ProjectItem,CodeProjectInfo,WorkbenchState};
 use router_core::context::compaction::ContextStatus;
-use router_core::core::interaction::*;
+use router_core::core::attachments::ImageAttachment;
 use router_core::core::code_agent::{CodeState, Proposal, ProposalResult, ProposalStatus};
+use router_core::core::code_automation::{Goal, GoalAudit, Schedule, ScheduledRun};
 use router_core::core::code_files::CodeFile;
+use router_core::core::code_git::{
+    GitAction, GitBranch, GitCommit, GitFile, GitOperation, GitState,
+};
+use router_core::core::code_mcp::{McpServer, McpTool, McpTransport};
+use router_core::core::code_runs::integration::IntegrationReview;
+use router_core::core::code_runs::{MultiRun, RunEntry, RunModel, Worktree};
+use router_core::core::code_skills::SkillInfo;
+use router_core::core::code_terminal::{TerminalCommand, TerminalRead, TerminalSession};
+use router_core::core::code_workbench::{
+    AgentMode, CodeProjectInfo, ItemKind, ProjectItem, SessionOptions, WorkbenchState,
+};
+use router_core::core::git_hosts::{
+    GitAccount, GitBinding, GitHostItem, GitHostKind, GitHostPage, GitHostState, GitMutation,
+};
+use router_core::core::git_identities::{GitIdentity, GitIdentityState};
+use router_core::core::interaction::*;
 use router_core::core::state::ProviderOperation;
 use router_core::execution::{
     install::{InstallProgress, InstallResult, InstallSnapshot},
@@ -57,15 +63,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         DocumentInput,
         ImageAttachment,
         SkillInfo,
-        GitIdentity,GitIdentityState,
-        GitHostKind,GitAccount,GitBinding,GitHostState,GitHostItem,GitHostPage,GitMutation,
-        GitFile,GitCommit,GitBranch,GitState,GitAction,GitOperation,
-        AgentMode,SessionOptions,ItemKind,ProjectItem,CodeProjectInfo,WorkbenchState,
-        TerminalCommand,TerminalSession,TerminalRead,
-        McpServer,McpTool,McpTransport,
+        GitIdentity,
+        GitIdentityState,
+        GitHostKind,
+        GitAccount,
+        GitBinding,
+        GitHostState,
+        GitHostItem,
+        GitHostPage,
+        GitMutation,
+        GitFile,
+        GitCommit,
+        GitBranch,
+        GitState,
+        GitAction,
+        GitOperation,
+        AgentMode,
+        SessionOptions,
+        ItemKind,
+        ProjectItem,
+        CodeProjectInfo,
+        WorkbenchState,
+        TerminalCommand,
+        TerminalSession,
+        TerminalRead,
+        McpServer,
+        McpTool,
+        McpTransport,
         IntegrationReview,
-        Worktree,RunModel,RunEntry,MultiRun,
-        Goal,GoalAudit,Schedule,ScheduledRun,
+        Worktree,
+        RunModel,
+        RunEntry,
+        MultiRun,
+        Goal,
+        GoalAudit,
+        Schedule,
+        ScheduledRun,
         CodeState,
         CodeFile,
         Proposal,

@@ -9,7 +9,7 @@ import {
 import { Layers } from "lucide-solid";
 import { errorMessage } from "./api";
 import { validateStudioPlan, type StudioDesignPlan } from "./design-plan";
-import type { StudioBridge } from "./design-studio-bridge";
+import type { StudioBridge } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 import {
   componentFile,
   libraryChange,

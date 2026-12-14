@@ -252,26 +252,29 @@ impl Provider for Codex {
         let binary = runner::codex_binary()
             .ok_or_else(|| AppError::new("CLI_MISSING", "Codex is not installed."))?;
         let parser = std::sync::Mutex::new(CodexParser::default());
-        let mut args=arguments_with_window(session,self.model.as_deref(),self.effort.as_deref(),self.context_window);
-        let images=crate::core::attachments::materialize(cwd).await?;
-        for path in images {let index=args.len()-1;args.splice(index..index,["--image".into(),path.to_string_lossy().into_owned()]);}
-        let output = runner::run(
-            &binary,
-            &args,
-            cwd,
-            prompt,
-            timeout,
-            cancel,
-            |line| {
-                let mut p = parser
-                    .lock()
-                    .map_err(|_| AppError::new("STATE", "Parser state unavailable."))?;
-                if p.line(&line)? {
-                    on_text(p.content.clone());
-                }
-                Ok(())
-            },
-        )
+        let mut args = arguments_with_window(
+            session,
+            self.model.as_deref(),
+            self.effort.as_deref(),
+            self.context_window,
+        );
+        let images = crate::core::attachments::materialize(cwd).await?;
+        for path in images {
+            let index = args.len() - 1;
+            args.splice(
+                index..index,
+                ["--image".into(), path.to_string_lossy().into_owned()],
+            );
+        }
+        let output = runner::run(&binary, &args, cwd, prompt, timeout, cancel, |line| {
+            let mut p = parser
+                .lock()
+                .map_err(|_| AppError::new("STATE", "Parser state unavailable."))?;
+            if p.line(&line)? {
+                on_text(p.content.clone());
+            }
+            Ok(())
+        })
         .await?;
         if !output.success {
             return Err(normalize(&output.stderr));

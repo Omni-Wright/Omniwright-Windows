@@ -8,7 +8,7 @@ import {
 } from "@solidjs/testing-library";
 import { Data } from "../src/ui/memory-data";
 const mock = vi.hoisted(() => ({ call: vi.fn() }));
-vi.mock("../src/ui/api", () => ({ call: mock.call, errorMessage: String }));
+vi.mock("../src/ui/api.ts", () => ({ call: mock.call, errorMessage: String }));
 afterEach(cleanup);
 
 it("previews replacement, protects unsaved work and reloads only after a confirmed restore succeeds", async () => {

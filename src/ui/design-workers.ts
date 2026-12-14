@@ -1,4 +1,4 @@
-import type { DesignMessage } from "./design-document";
+import type { DesignMessage } from "@omniwright/uiux/src/ui/design-document.ts";
 
 export type DesignWorkerEvent = {
   jobId: string;

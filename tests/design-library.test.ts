@@ -1,10 +1,13 @@
 import { expect, it } from "vitest";
-import { validateDesign, type DesignDocument } from "../src/ui/design-document";
+import {
+  validateDesign,
+  type DesignDocument,
+} from "@omniwright/uiux/src/ui/design-document.ts";
 import { newDesignNode } from "./design-fixtures";
 import {
   readDesignCommands,
   designResponseTracker,
-} from "../src/ui/design-commands";
+} from "@omniwright/uiux/src/ui/design-commands.ts";
 const initial = (): DesignDocument => ({
   version: 1,
   screens: [],

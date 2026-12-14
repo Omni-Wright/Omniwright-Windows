@@ -5,7 +5,7 @@ import {
   validateStudioPlan,
   type PlanDocument,
 } from "../src/ui/design-plan";
-import { validateDesign } from "../src/ui/design-document";
+import { validateDesign } from "@omniwright/uiux/src/ui/design-document.ts";
 import { designPlanFixture as plan } from "./design-plan-fixture";
 
 it("requires depth, visual direction, real shared tokens and relevant state flows for detailed UX", () => {

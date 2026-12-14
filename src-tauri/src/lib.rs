@@ -1,8 +1,12 @@
+#[path = "../../../Omniwright-Code/src-tauri/src/android/mod.rs"]
 mod android;
+#[path = "../../../Omniwright-Code/src-tauri/src/checks.rs"]
 mod checks;
+#[path = "../../../Omniwright-Code/src-tauri/src/code_preview.rs"]
 mod code_preview;
 pub mod commands;
 mod documents;
+#[path = "../../../Omniwright-Code/src-tauri/src/lan.rs"]
 mod lan;
 mod lifecycle;
 mod provider_commands;

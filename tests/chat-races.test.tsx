@@ -9,7 +9,7 @@ import {
 import { createSignal, For } from "solid-js";
 import { Chat, type ChatProps } from "../src/ui/chat";
 import { documentContext } from "../src/ui/document-input";
-import { studioPrompt } from "../src/ui/design-studio-bridge";
+import { studioPrompt } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 import { accountFixture } from "./account-fixtures";
 import type {
   ConversationDetail,
@@ -22,11 +22,11 @@ const mocks = vi.hoisted(() => ({
   stream: vi.fn(),
   resumeStream: vi.fn(),
 }));
-vi.mock("../src/ui/api", () => ({
+vi.mock("../src/ui/api.ts", () => ({
   ...mocks,
   errorMessage: (error: unknown) => String(error),
 }));
-vi.mock("../src/ui/virtual-messages", () => ({
+vi.mock("../src/ui/virtual-messages.tsx", () => ({
   VirtualMessages: (props: any) => (
     <div>
       <For each={props.messages}>
@@ -35,7 +35,7 @@ vi.mock("../src/ui/virtual-messages", () => ({
     </div>
   ),
 }));
-vi.mock("../src/ui/message", () => ({
+vi.mock("../src/ui/message.tsx", () => ({
   MessageView: (props: any) => (
     <article data-block-count={props.message.blocks?.length ?? 0}>
       {props.message.content}

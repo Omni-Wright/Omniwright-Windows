@@ -78,7 +78,11 @@ fn inspect(connection: &Connection, path: &Path) -> Result<ImportPreview> {
             "The database failed its integrity check.",
         ));
     }
-    if connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversations')", [], |r| r.get::<_, bool>(0))? {
+    if connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversations')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
         return super::backup::inspect(connection, path);
     }
     for (table, required) in [
@@ -169,11 +173,12 @@ pub async fn preview(db: &Database, path: &Path) -> Result<ImportPreview> {
     db.call(move |c| {
         let legacy = source(&path)?;
         let mut p = inspect(&legacy, &path)?;
-        p.already_imported = !p.restore && c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM imports WHERE fingerprint=?)",
-            [&p.fingerprint],
-            |r| r.get(0),
-        )?;
+        p.already_imported = !p.restore
+            && c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM imports WHERE fingerprint=?)",
+                [&p.fingerprint],
+                |r| r.get(0),
+            )?;
         Ok(p)
     })
     .await
