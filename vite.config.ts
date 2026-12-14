@@ -84,47 +84,73 @@ export default defineConfig(({ command }) => ({
   optimizeDeps: { entries: ["index.html"] },
   resolve: {
     dedupe: ["solid-js"],
-    alias: {
-      "solid-js/web": fileURLToPath(
-        new URL(
-          command === "build"
-            ? "./node_modules/solid-js/web/dist/web.js"
-            : "./node_modules/solid-js/web/dist/dev.js",
-          import.meta.url,
+    alias: [
+      {
+        find: /^solid\-js\/web$/,
+        replacement: fileURLToPath(
+          new URL(
+            command === "build"
+              ? "./node_modules/solid-js/web/dist/web.js"
+              : "./node_modules/solid-js/web/dist/dev.js",
+            import.meta.url,
+          ),
         ),
-      ),
-      "solid-js/store": fileURLToPath(
-        new URL(
-          command === "build"
-            ? "./node_modules/solid-js/store/dist/store.js"
-            : "./node_modules/solid-js/store/dist/dev.js",
-          import.meta.url,
+      },
+      {
+        find: /^solid\-js\/store$/,
+        replacement: fileURLToPath(
+          new URL(
+            command === "build"
+              ? "./node_modules/solid-js/store/dist/store.js"
+              : "./node_modules/solid-js/store/dist/dev.js",
+            import.meta.url,
+          ),
         ),
-      ),
-      "solid-js": fileURLToPath(
-        new URL(
-          command === "build"
-            ? "./node_modules/solid-js/dist/solid.js"
-            : "./node_modules/solid-js/dist/dev.js",
-          import.meta.url,
+      },
+      {
+        find: /^solid\-js$/,
+        replacement: fileURLToPath(
+          new URL(
+            command === "build"
+              ? "./node_modules/solid-js/dist/solid.js"
+              : "./node_modules/solid-js/dist/dev.js",
+            import.meta.url,
+          ),
         ),
-      ),
-
-      "@omniwright/core": fileURLToPath(new URL("./", import.meta.url)),
-      "@omniwright/code": fileURLToPath(
-        new URL("../Omniwright-Code/", import.meta.url),
-      ),
-      "@omniwright/uiux": fileURLToPath(
-        new URL("../Omniwright-UIUX/", import.meta.url),
-      ),
-      "@omniwright/image": fileURLToPath(
-        new URL("../Omniwright-Image/", import.meta.url),
-      ),
-      "@omniwright/video": fileURLToPath(
-        new URL("../Omniwright-Video/", import.meta.url),
-      ),
-      "@": fileURLToPath(new URL("./src", import.meta.url)),
-    },
+      },
+      {
+        find: "@omniwright/core",
+        replacement: fileURLToPath(new URL("./", import.meta.url)),
+      },
+      {
+        find: "@omniwright/code",
+        replacement: fileURLToPath(
+          new URL("../Omniwright-Code/", import.meta.url),
+        ),
+      },
+      {
+        find: "@omniwright/uiux",
+        replacement: fileURLToPath(
+          new URL("../Omniwright-UIUX/", import.meta.url),
+        ),
+      },
+      {
+        find: "@omniwright/image",
+        replacement: fileURLToPath(
+          new URL("../Omniwright-Image/", import.meta.url),
+        ),
+      },
+      {
+        find: "@omniwright/video",
+        replacement: fileURLToPath(
+          new URL("../Omniwright-Video/", import.meta.url),
+        ),
+      },
+      {
+        find: "@",
+        replacement: fileURLToPath(new URL("./src", import.meta.url)),
+      },
+    ],
   },
   server: {
     fs: { allow: [fileURLToPath(new URL("..", import.meta.url))] },
