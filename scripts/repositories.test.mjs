@@ -30,3 +30,23 @@ test("feature sources live in four sibling repositories", () => {
   assert.equal(script.includes('git("fetch"'), false);
   assert.ok(script.includes("../engine"));
 });
+
+test("installer keeps the Video notices from their source repository", () => {
+  const config = JSON.parse(
+    readFileSync(resolve(root, "src-tauri/tauri.conf.json"), "utf8"),
+  );
+  assert.equal(
+    config.bundle.resources[
+      "../../Omniwright-Video/src-tauri/resources/licenses/filmcraft/"
+    ],
+    "licenses/filmcraft/",
+  );
+  assert.ok(
+    existsSync(
+      resolve(
+        root,
+        "../Omniwright-Video/src-tauri/resources/licenses/filmcraft/NOTICE",
+      ),
+    ),
+  );
+});

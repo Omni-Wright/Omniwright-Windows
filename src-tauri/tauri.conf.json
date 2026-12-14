@@ -52,7 +52,8 @@
     "resources": {
       "resources/licenses/": "licenses/",
       "resources/THIRD_PARTY_NOTICES.txt": "THIRD_PARTY_NOTICES.txt",
-      "resources/provider-catalog.json": "provider-catalog.json"
+      "resources/provider-catalog.json": "provider-catalog.json",
+      "../../Omniwright-Video/src-tauri/resources/licenses/filmcraft/": "licenses/filmcraft/"
     },
     "licenseFile": "resources/THIRD_PARTY_NOTICES.txt"
   }
