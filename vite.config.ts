@@ -6,6 +6,12 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { relative, resolve, sep } from "node:path";
 const publicRoot = fileURLToPath(new URL("./public", import.meta.url));
+const product = process.env.CI_PRODUCT;
+const editorRoots: Record<string, string> = {
+  "design-engine": "uiux",
+  "graphics-engines": "image",
+  "video-engine": "video",
+};
 const engines = Object.keys(
   JSON.parse(
     readFileSync(
@@ -49,6 +55,13 @@ export default defineConfig(({ command }) => ({
           filter(source) {
             const parts = relative(publicRoot, source).split(sep);
             if (
+              product &&
+              product !== "all" &&
+              editorRoots[parts[0]] &&
+              editorRoots[parts[0]] !== product
+            )
+              return false;
+            if (
               parts[0] === "graphics-engines" &&
               parts[2] === "editor_bg.wasm"
             )
@@ -60,6 +73,7 @@ export default defineConfig(({ command }) => ({
             );
           },
         });
+        if (product && product !== "image") return;
         for (const engine of engines) {
           const dir = resolve(output.dir!, "graphics-engines", engine);
           const manifest = resolve(dir, "manifest.json");

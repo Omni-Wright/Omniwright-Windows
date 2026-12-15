@@ -14,7 +14,7 @@ import { resolve, join } from "node:path";
 import { ids, safePath } from "./module-packs.mjs";
 import { fileURLToPath } from "node:url";
 
-const products = {
+export const products = {
   all: "Omniwright-Windows",
   code: "Omniwright-Code",
   uiux: "Omniwright-UIUX",
@@ -46,18 +46,20 @@ function identity(env) {
     runAttempt: env.BUILD_RUN_ATTEMPT,
   };
 }
-function catalogCheck(catalog, selected, ref) {
+export function catalogCheck(catalog, selected, ref) {
+  const count = selected === "all" ? ids.length : 1;
   if (
     catalog.schema !== 1 ||
     catalog.target !== "windows-x64" ||
     !version.test(catalog.host) ||
     !/^[a-f0-9]{64}$/.test(catalog.build) ||
     !Array.isArray(catalog.modules) ||
-    catalog.modules.length !== 4 ||
-    new Set(catalog.modules.map((m) => m.id)).size !== 4 ||
+    catalog.modules.length !== count ||
+    new Set(catalog.modules.map((m) => m.id)).size !== count ||
     !catalog.modules.every(
       (m) =>
         ids.includes(m.id) &&
+        (selected === "all" || selected === m.id) &&
         version.test(m.version) &&
         m.archive === `${m.id}-${m.version}.tar.gz` &&
         safePath(m.archive) &&
@@ -121,27 +123,37 @@ export function prepareBuild({
       throw Error(`Damaged module ${module.id}`);
     files.push(path);
   }
-  const release = join(root, "src-tauri/target/x86_64-pc-windows-msvc/release");
-  files.push(copy(join(release, "omniwright.exe"), "desktop/omniwright.exe"));
-  const installers = readdirSync(join(release, "bundle/nsis")).filter((file) =>
-    file.endsWith(".exe"),
-  );
-  if (installers.length !== 1)
-    throw Error("Build exactly one fresh NSIS installer before publishing");
-  files.push(
-    copy(join(release, "bundle/nsis", installers[0]), "desktop/installer.exe"),
-  );
-  nativeBinary(directory, "desktop/omniwright.exe");
-  nativeBinary(directory, "desktop/installer.exe");
-  const result = json(join(root, "artifacts/module-native/result.json"));
-  if (result.passed !== true || result.build !== catalog.build)
-    throw Error("Native module verification must pass for this exact harness");
-  files.push(
-    copy(
-      join(root, "artifacts/module-native/result.json"),
-      "checks/native.json",
-    ),
-  );
+  if (source.module === "all") {
+    const release = join(
+      root,
+      "src-tauri/target/x86_64-pc-windows-msvc/release",
+    );
+    files.push(copy(join(release, "omniwright.exe"), "desktop/omniwright.exe"));
+    const installers = readdirSync(join(release, "bundle/nsis")).filter(
+      (file) => file.endsWith(".exe"),
+    );
+    if (installers.length !== 1)
+      throw Error("Build exactly one fresh NSIS installer before publishing");
+    files.push(
+      copy(
+        join(release, "bundle/nsis", installers[0]),
+        "desktop/installer.exe",
+      ),
+    );
+    nativeBinary(directory, "desktop/omniwright.exe");
+    nativeBinary(directory, "desktop/installer.exe");
+    const result = json(join(root, "artifacts/module-native/result.json"));
+    if (result.passed !== true || result.build !== catalog.build)
+      throw Error(
+        "Native module verification must pass for this exact harness",
+      );
+    files.push(
+      copy(
+        join(root, "artifacts/module-native/result.json"),
+        "checks/native.json",
+      ),
+    );
+  }
   const manifest = {
     schema: 1,
     ...source,
@@ -161,6 +173,30 @@ export function prepareBuild({
       .join("\n") + "\n",
   );
   return manifest;
+}
+export function r2Options(env) {
+  for (const name of [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "R2_ACCOUNT_ID",
+    "R2_BUCKET",
+  ])
+    if (!env[name])
+      throw Error(
+        `Configure ${name} in this repository's r2-release environment`,
+      );
+  if (
+    !/^[a-f0-9]{32}$/.test(env.R2_ACCOUNT_ID) ||
+    !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(env.R2_BUCKET)
+  )
+    throw Error("Invalid R2 account or bucket");
+  return [
+    "--endpoint-url",
+    `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
+    "--region",
+    "auto",
+    "--no-cli-pager",
+  ];
 }
 export function publishModules({
   directory = resolve("artifacts/r2-release"),
@@ -183,9 +219,13 @@ export function publishModules({
     throw Error("Build artifact does not match this CI run");
   const expected = [
     "catalog.json",
-    "desktop/omniwright.exe",
-    "desktop/installer.exe",
-    "checks/native.json",
+    ...(source.module === "all"
+      ? [
+          "desktop/omniwright.exe",
+          "desktop/installer.exe",
+          "checks/native.json",
+        ]
+      : []),
     ...selectedModules(catalog, source.module).map((m) => `packs/${m.archive}`),
   ].sort();
   if (
@@ -205,11 +245,13 @@ export function publishModules({
     if (file.bytes !== module.bytes || file.sha256 !== module.sha256)
       throw Error(`Damaged module ${module.id}`);
   }
-  nativeBinary(directory, "desktop/omniwright.exe");
-  nativeBinary(directory, "desktop/installer.exe");
-  const result = json(join(directory, "checks/native.json"));
-  if (!result.passed || result.build !== catalog.build)
-    throw Error("Native module verification is missing");
+  if (source.module === "all") {
+    nativeBinary(directory, "desktop/omniwright.exe");
+    nativeBinary(directory, "desktop/installer.exe");
+    const result = json(join(directory, "checks/native.json"));
+    if (!result.passed || result.build !== catalog.build)
+      throw Error("Native module verification is missing");
+  }
   const buildFile = fingerprint(directory, "build.json");
   const checksums =
     [...files, buildFile]
@@ -217,24 +259,8 @@ export function publishModules({
       .join("\n") + "\n";
   if (readFileSync(join(directory, "SHA256SUMS.txt"), "utf8") !== checksums)
     throw Error("Build checksums do not match");
-  for (const name of [
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "R2_ACCOUNT_ID",
-    "R2_BUCKET",
-  ])
-    if (!env[name])
-      throw Error(
-        `Configure ${name} in this repository's r2-release environment`,
-      );
-  if (
-    !/^[a-f0-9]{32}$/.test(env.R2_ACCOUNT_ID) ||
-    !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(env.R2_BUCKET)
-  )
-    throw Error("Invalid R2 account or bucket");
-  const endpoint = `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-    common = ["--endpoint-url", endpoint, "--region", "auto", "--no-cli-pager"],
-    options = { env: { ...process.env, ...env }, encoding: "utf8" },
+  const common = r2Options(env);
+  const options = { env: { ...process.env, ...env }, encoding: "utf8" },
     prefix = `builds/${products[source.module]}/${source.sha}/${source.runId}-${source.runAttempt}/${catalog.target}`;
   function head(key) {
     const previous = inspect(

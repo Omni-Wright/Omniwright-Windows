@@ -37,12 +37,15 @@ const excluded = new Set([
 const violations = [];
 function hasRemovedEditor(name, path) {
   const bytes = readFileSync(path);
-  const text = (name.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("latin1");
+  const text = (name.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString(
+    "latin1",
+  );
   if (!/^(public|dist)\/video-engine\/editor_bg\.wasm\.gz$/.test(name))
     return removedNames.test(text);
   // FilmCraft's format readers, ICC profiles and shared theme registry embed compatibility names.
   const metadata = new RegExp(
-    "(?:photo|vector)" + "craft" +
+    "(?:photo|vector)" +
+      "craft" +
       "(?=\\.rs| file[:']| composite color| full-size composite| project has no| and import the PNG|\\)|, | or Effect|ecproj|-cms\\.| Coated CMYK|\": \\{|[- ]modern)",
     "gi",
   );
@@ -119,7 +122,12 @@ function walk(directory) {
 walk(root);
 for (const engine of ["vector", "pixel"]) {
   assert(
-    !existsSync(join(root, `../Omniwright-Image/engines/${engine}-engine/assets/app-icon`)),
+    !existsSync(
+      join(
+        root,
+        `../Omniwright-Image/engines/${engine}-engine/assets/app-icon`,
+      ),
+    ),
     `${engine} logo assets must be deleted.`,
   );
   const source = `../Omniwright-Image/engines/${engine}-engine/crates/ui-egui/src/${engine === "vector" ? "brand.rs" : "panels/brand.rs"}`;
@@ -131,20 +139,38 @@ for (const engine of ["vector", "pixel"]) {
   );
 }
 if (process.argv.includes("--bundle")) {
-  for (const asset of ["index.html", "editor.js", "editor_bg.wasm.gz", "audio-worklet.js", "snippets"]) {
-    assert(existsSync(join(root, "dist/video-engine", asset)), "Video bundle is missing " + asset);
-  }
+  const product = process.env.CI_PRODUCT;
+  const includes = (name) => !product || product === "all" || product === name;
+  if (includes("video"))
+    for (const asset of [
+      "index.html",
+      "editor.js",
+      "editor_bg.wasm.gz",
+      "audio-worklet.js",
+      "snippets",
+    ]) {
+      assert(
+        existsSync(join(root, "dist/video-engine", asset)),
+        "Video bundle is missing " + asset,
+      );
+    }
   const engines = Object.keys(
     JSON.parse(
-      readFileSync(join(root, "../Omniwright-Image/engines/graphics-engines/engines.json"), "utf8"),
+      readFileSync(
+        join(root, "../Omniwright-Image/engines/graphics-engines/engines.json"),
+        "utf8",
+      ),
     ),
   ).sort();
-  assert.deepEqual(
-    readdirSync(join(root, "dist/graphics-engines")).sort(),
-    engines,
-    "Only supported graphics engines may ship in the app.",
-  );
-  for (const directory of ["public/design-engine", "dist"]) {
+  if (includes("image"))
+    assert.deepEqual(
+      readdirSync(join(root, "dist/graphics-engines")).sort(),
+      engines,
+      "Only supported graphics engines may ship in the app.",
+    );
+  for (const directory of includes("uiux")
+    ? ["public/design-engine", "dist"]
+    : ["dist"]) {
     assert(
       existsSync(join(root, directory)),
       `Build ${directory} before checking bundled branding.`,

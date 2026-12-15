@@ -15,9 +15,8 @@ jobs:
     outputs:
       host-sha: ${{ steps.pins.outputs.host }}
       run-attempt: ${{ steps.pins.outputs.attempt }}
-    runs-on: ${{ vars.WINDOWS_BUILD_RUNNER || 'windows-latest' }}
-    # Cold Windows builds compile all editor engines before native verification.
-    timeout-minutes: 360
+    runs-on: omniwright-windows-x64-8core
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: Omniwright
@@ -31,7 +30,7 @@ jobs:
           MODULE: ${{ inputs.module }}
           HOST_REF: ${{ inputs.host-ref }}
         run: |
-          if ($env:MODULE -notin @('all','code','uiux','image','video')) { throw 'Invalid module' }
+          if ($env:MODULE -ne 'all') { throw 'Invalid module' }
           if ($env:HOST_REF -ne 'main' -and $env:HOST_REF -notmatch '^[0-9a-f]{40}$') { throw 'Host source must be main or an immutable commit' }
       - name: Create short-lived read-only source token
         if: vars.CI_APP_ID != ''
@@ -110,45 +109,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: Omniwright/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
-          components: rustfmt
+      - name: Verify Azure Rust toolchain
+        run: |
+          cargo --version
+          cargo fmt --version
+          rustup target list --installed
       - name: Use available build CPU and memory
         run: node scripts/ci-resources.mjs
-      - name: Restore native Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: Omniwright -> src-tauri/target
-          cache-on-failure: true
-          save-if: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - name: Restore prepared UIUX engine
-        id: uiux-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: Omniwright/public/design-engine
-          key: uiux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-UIUX/engine/**', 'Omniwright-UIUX/scripts/prepare-design-studio.mjs', 'Omniwright-Image/engines/image-formats/**', 'Omniwright-Image/engines/vector-engine/crates/geom/**', 'Omniwright-Image/engines/vector-engine/crates/pathops/**', 'Omniwright/scripts/native.mjs', 'Omniwright/assets/fonts/**', 'Omniwright/src-tauri/icons/icon.png') }}
-      - name: Restore prepared Images engine
-        id: image-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: Omniwright/public/graphics-engines
-          key: image-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-Image/engines/**', 'Omniwright-Image/scripts/prepare-graphics-engines.mjs', 'Omniwright-Image/scripts/optimize-graphics.mjs', 'Omniwright/scripts/wasm-bindgen-metadata.mjs', 'Omniwright/scripts/native.mjs', 'Omniwright/assets/fonts/**', 'Omniwright/src-tauri/icons/icon.png') }}
-      - name: Restore prepared Video engine
-        id: video-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: Omniwright/public/video-engine
-          key: video-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-Video/engine/**', 'Omniwright-Video/integration/**', 'Omniwright-Video/src-tauri/resources/licenses/filmcraft/**', 'Omniwright-Video/scripts/prepare-video-engine.mjs', 'Omniwright/scripts/wasm-bindgen-metadata.mjs', 'Omniwright/scripts/native.mjs', 'Omniwright/src-tauri/icons/icon.png') }}
-      - name: Restore versioned WASM tools
-        id: tools-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            Omniwright/.tools/wasm-bindgen-*/bin
-            Omniwright/.tools/binaryen
-          key: wasm-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-UIUX/engine/Cargo.lock', 'Omniwright-Image/engines/**/Cargo.lock', 'Omniwright-Video/engine/Cargo.lock', 'Omniwright-*/scripts/prepare-*.mjs', 'Omniwright-Image/scripts/optimize-graphics.mjs') }}
-          restore-keys: wasm-tools-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Install locked JavaScript dependencies
         run: node scripts/ci-install.mjs
       - run: npm run version:check:all
@@ -158,37 +125,27 @@ jobs:
       - run: npm test
       - run: npm run test:schema
       - run: cargo fmt --all --check
-      # Preparation checks source fingerprints even after a cache hit.
-      - name: Prepare changed source engines
-        run: npm run design:prepare
-      - name: Save prepared UIUX engine
-        if: steps.uiux-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/cache/save@v5
+      # BEGIN desktop build
+      - name: Restore compiled desktop dependencies
+        uses: actions/cache@v5
         with:
-          path: Omniwright/public/design-engine
-          key: ${{ steps.uiux-cache.outputs.cache-primary-key }}
-      - name: Save prepared Images engine
-        if: steps.image-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/cache/save@v5
-        with:
-          path: Omniwright/public/graphics-engines
-          key: ${{ steps.image-cache.outputs.cache-primary-key }}
-      - name: Save prepared Video engine
-        if: steps.video-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/cache/save@v5
-        with:
-          path: Omniwright/public/video-engine
-          key: ${{ steps.video-cache.outputs.cache-primary-key }}
-      - name: Save versioned WASM tools
-        if: steps.tools-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-        uses: actions/cache/save@v5
-        with:
-          path: |
-            Omniwright/.tools/wasm-bindgen-*/bin
-            Omniwright/.tools/binaryen
-          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
-      - name: Build all source engines, optional packs and desktop installer
-        run: npm run desktop:build
+          path: Omniwright/src-tauri/target
+          key: azure-desktop-v1-${{ hashFiles('Omniwright/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: azure-desktop-v1-${{ hashFiles('Omniwright/Cargo.lock') }}-
+      - name: Locate Azure AWS CLI
+        run: |
+          'C:\Program Files\Amazon\AWSCLIV2' >> $env:GITHUB_PATH
+      - name: Fetch four completed main builds pinned by repositories.lock.json
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID || '45077f9e2f021d9b2e3335096b3fe5fc' }}
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
+        run: node scripts/fetch-modules.mjs
+      - name: Build the desktop installer with verified R2 packs
+        env:
+          CI_PRODUCT: all
+        run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
       - name: Exercise built UIUX engine
         run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
       - name: Exercise parallel design workers
@@ -201,6 +158,7 @@ jobs:
         run: cargo test --workspace --features developer-tools --locked -- --test-threads=1
       - name: Verify optional modules in the release desktop
         run: node scripts/verify-modules-native.mjs --release --software-gpu
+      # END desktop build
       - name: Prepare verified R2 build payload
         env:
           RELEASE_MODULE: ${{ inputs.module }}
@@ -219,15 +177,14 @@ jobs:
           retention-days: 30
           compression-level: 0
           path: Omniwright/artifacts/r2-release/
-      - name: Retain installer and native verification evidence
+      # BEGIN desktop evidence
+      - name: Retain native verification evidence
         uses: actions/upload-artifact@v7
         with:
-          name: desktop-${{ inputs.module }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: native-${{ github.sha }}-${{ github.run_attempt }}
           if-no-files-found: error
-          path: |
-            Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe
-            Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-            Omniwright/artifacts/module-native/*
+          path: Omniwright/artifacts/module-native/*
+      # END desktop evidence
   publish:
     needs: build
     if: >-
@@ -235,8 +192,12 @@ jobs:
         (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) ||
       (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     environment: r2-release
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: omniwright-windows-x64-8core
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: Omniwright
     steps:
       - name: Create short-lived read-only source token
         if: vars.CI_APP_ID != ''
@@ -257,6 +218,7 @@ jobs:
         with:
           repository: Omni-Wright/Omniwright-Windows
           ref: ${{ needs.build.outputs.host-sha }}
+          path: Omniwright
           token: ${{ steps.ci-token.outputs.token || github.token }}
           ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.HOST_DEPLOY_KEY || '' }}
           persist-credentials: false
@@ -268,13 +230,13 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: |
-          test -n "$R2_ACCESS_KEY_ID" || { echo 'Set R2_ACCESS_KEY_ID in this repository r2-release environment'; exit 1; }
-          test -n "$R2_SECRET_ACCESS_KEY" || { echo 'Set R2_SECRET_ACCESS_KEY in this repository r2-release environment'; exit 1; }
-          aws --version
+          if (!$env:R2_ACCESS_KEY_ID -or !$env:R2_SECRET_ACCESS_KEY) { throw 'Missing R2 publishing credentials' }
+          'C:\Program Files\Amazon\AWSCLIV2' >> $env:GITHUB_PATH
+          & 'C:\Program Files\Amazon\AWSCLIV2\aws.exe' --version
       - uses: actions/download-artifact@v8
         with:
           name: r2-build-${{ inputs.module }}-${{ github.run_id }}-${{ needs.build.outputs.run-attempt }}
-          path: artifacts/r2-release
+          path: Omniwright/artifacts/r2-release
       - name: Automatically save verified binaries and module packs in R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

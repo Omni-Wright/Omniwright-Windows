@@ -22,7 +22,7 @@ This is a first-party distribution mechanism. Modules requiring changed host beh
 
 Editor HTML styles are emitted as verified local CSS files during packaging. This preserves Tauri's CSP nonce rules when an installed page is served from disk, rather than relying on inline styles that the native policy would reject. The release smoke test opens every editor and checks bounded canvas dimensions.
 
-Normal `npm run build` and the existing desktop workflow keep all modules included, preserving current installations and checks. Included modules can be disabled and enabled offline. Build the smaller optional distribution with PowerShell:
+Normal `npm run build` and the manual Windows verification workflow keep all modules included, preserving current installations and checks. Included modules can be disabled and enabled offline. Build the smaller optional distribution with PowerShell:
 
 ```powershell
 $env:OMNIWRIGHT_OPTIONAL_MODULES = '1'
@@ -35,13 +35,15 @@ The build compiles actual sibling sources/engines, checks branding, creates four
 
 ## Repository CI/CD
 
-Each feature repo owns a complete `.github/workflows/module.yml` with its own Windows build job and Linux R2 publish job. They do not invoke a private workflow from another repository. The host uses `plugins-release.yml` and its local reusable `module-ci.yml`. Keep their build steps consistent by editing the host template and running `node scripts/module-workflows.mjs --write`; `npm run modules:test` checks for drift.
+Each feature repo owns a complete `.github/workflows/module.yml` with an Azure Windows build job and an Azure Windows R2 publish job. They do not invoke a private workflow from another repository. The host uses `plugins-release.yml` and its local reusable `module-ci.yml`. Keep their build steps consistent by editing the host template and running `node scripts/module-workflows.mjs --write`; `npm run modules:test` checks for drift.
 
 The repositories live in the `Omni-Wright` organization; the desktop host is `Omniwright-Windows` on GitHub and keeps its local `Omniwright` directory. The selected feature uses the actual pushed/PR commit. The host uses `OMNIWRIGHT_HOST_REF` when set, or resolves `main` once and records the exact commit for both jobs. Other features use `repositories.lock.json`. A publish job checks out the exact host commit used by its build, even if `main` advances while it is running.
 
-Checks cover locked dependency installation, independent versions, repository structure, TypeScript, frontend/native tests, archive and Worker checks, source-built engines, actual UI/UX/Images/Video engine fixtures, Windows installer generation and release desktop verification. Publication starts automatically after all checks pass on a push to the repository's default branch, a matching `vMAJOR.FEATURE.FIX` tag, or a workflow dispatch on the default branch. PRs and other branches test/build without receiving R2 credentials or uploading. Default-branch builds do not need a new tag or version bump.
+All five run common version, repository, TypeScript, frontend, schema, formatting and pack checks against the shared source graph. Each feature prepares only its own binary pack and runs its product checks. Only the desktop release builds the installer and exercises all four installed modules together. Main pushes, matching version tags and main dispatches publish after checks pass. Pull requests never publish.
 
-Each successful publishing run saves its feature's pack, matching native desktop executable, NSIS installer, catalog, native verification result, checksums and build identity in the private bucket:
+Promote a module by updating its commit in `repositories.lock.json` after the corresponding main build has published. Desktop CI retrieves the newest complete main run for each pin. It checks repository, commit, version, archive, files and hashes before packaging. The Code chunk must match the desktop Vite graph. If the graph changes, publish a compatible Code build before promoting it. A missing or damaged input fails the build.
+
+Each module saves one binary archive, catalog, checksums and build identity. Desktop releases save all four archives and add the desktop and checks directories.
 
 ```text
 builds/<repository>/<source-commit>/<run-id>-<attempt>/windows-x64/
@@ -73,9 +75,9 @@ One-time configuration in **each of the five repositories**:
 
 Create a private GitHub App named **Omniwright CI Checkout**, owned by `Omni-Wright`, with **Contents: Read-only** and the required **Metadata: Read-only** permission. Disable webhooks; no callback or user authorization is needed. Install it only on `Omniwright-Windows`, `Omniwright-Code`, `Omniwright-UIUX`, `Omniwright-Image` and `Omniwright-Video`. Store its numeric ID as `CI_APP_ID` and its PEM private key as `CI_APP_PRIVATE_KEY`, available only to those five repositories. Each job mints a short-lived token restricted to those repositories and Contents read access, and revokes it afterward. This avoids a personal access token and works when deploy-key creation is disabled. Existing read-only deploy keys remain a fallback when no App is configured.
 
-Create the `r2-release` environment and add its two R2 secrets using a key scoped to object read/write on `omniwright-modules`. Restrict the environment to the default branch and release tags. Leave required reviewers disabled if publishing should run without a manual approval. The workflows check these secrets explicitly and fail instead of reporting a skipped upload as success. R2 credentials are available only to the publish job and never enter the desktop or module archives. Keep archives available while any supported desktop catalog references them.
+Create the `r2-release` environment and add its two R2 secrets using a key scoped to object read/write on `omniwright-modules`. Restrict the environment to the default branch and release tags. Leave required reviewers disabled if publishing should run without a manual approval. The workflows check these secrets explicitly and fail instead of reporting a skipped upload as success. The desktop fetch step also needs repository R2 secrets. Keep credentials out of archives. Keep archives available while any supported desktop catalog references them.
 
-Push the implementation and generated workflows to their owning repositories, promote compatible sibling commits in `repositories.lock.json`, and allow the Actions workflows to run. This source set must be published together before qualification can succeed; existing remote commits do not contain the new publisher or workflow checks. There is no local folder picker, dashboard archive upload or developer-machine upload step in this release flow.
+Use the same pinned sources and rerun a failed publish to recover an interrupted upload.
 
 ## Cloudflare configuration
 

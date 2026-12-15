@@ -1,9 +1,8 @@
 name: Optional desktop distribution
 on:
   push:
-    branches: ["**"]
+    branches: [main]
     tags: ["v*"]
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,6 +11,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   modules:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/module-ci.yml
     with:
       module: all

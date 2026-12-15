@@ -18,7 +18,7 @@ import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 export const ids = ["code", "uiux", "image", "video"];
 const repos = { code: "Code", uiux: "UIUX", image: "Image", video: "Video" };
-const roots = {
+export const roots = {
   uiux: "design-engine/",
   image: "graphics-engines/",
   video: "video-engine/",
@@ -64,7 +64,7 @@ function walk(root, base = root) {
         : [relative(base, path).split(sep).join("/")];
     });
 }
-export function chooseFiles(manifest, files) {
+export function chooseFiles(manifest, files, wanted = ids) {
   const closure = (key, seen = new Set()) => {
     if (seen.has(key)) return seen;
     const row = manifest[key];
@@ -100,7 +100,7 @@ export function chooseFiles(manifest, files) {
     ...files.filter((path) => path.startsWith("module-notices/code/")),
   );
   const seen = new Set();
-  for (const id of ids) {
+  for (const id of wanted) {
     if (!selected[id].length) throw Error(`Missing build assets for ${id}`);
     for (const path of selected[id]) {
       if (!safePath(path) || !files.includes(path) || seen.has(path))
@@ -111,7 +111,7 @@ export function chooseFiles(manifest, files) {
   }
   return selected;
 }
-function header(path, bytes) {
+export function header(path, bytes) {
   let name = path,
     prefix = "";
   if (Buffer.byteLength(path) > 100) {
@@ -155,7 +155,11 @@ async function archive(dist, files, path) {
   gzip.end(Buffer.alloc(1024));
   await done;
 }
-export async function packModules(root, { optional = false } = {}) {
+export async function packModules(root, { optional = false, product } = {}) {
+  if (product && product !== "all" && !ids.includes(product))
+    throw Error("Unknown CI product");
+  const desktop = product === "all";
+  const wanted = product && !desktop ? [product] : ids;
   root = resolve(root);
   const dist = join(root, "dist"),
     output = join(root, "artifacts/module-packs");
@@ -182,7 +186,7 @@ export async function packModules(root, { optional = false } = {}) {
       readFileSync(join(dist, ".vite/manifest.json"), "utf8"),
     ),
     files = walk(dist),
-    selected = chooseFiles(manifest, files);
+    selected = chooseFiles(manifest, files, wanted);
   const nativeHash = createHash("sha256");
   for (const path of [
     "Cargo.lock",
@@ -205,7 +209,7 @@ export async function packModules(root, { optional = false } = {}) {
         .update(readFileSync(join(base, path)));
     }
   const modules = [];
-  for (const id of ids) {
+  for (const id of wanted) {
     const version = JSON.parse(
       readFileSync(
         join(root, `../Omniwright-${repos[id]}/package.json`),
@@ -241,7 +245,26 @@ export async function packModules(root, { optional = false } = {}) {
   for (const module of modules) {
     module.archive = `${module.id}-${module.version}.tar.gz`;
     const path = join(output, module.archive);
-    await archive(dist, selected[module.id], path);
+    if (desktop) {
+      const input = join(root, "artifacts/r2-inputs");
+      const remote = JSON.parse(
+        readFileSync(join(input, module.id + ".json"), "utf8"),
+      );
+      if (
+        remote.id !== module.id ||
+        remote.version !== module.version ||
+        remote.archive !== module.archive ||
+        JSON.stringify(remote.files) !== JSON.stringify(module.files)
+      ) {
+        throw Error(
+          "The R2 pack does not match this desktop build: " + module.id,
+        );
+      }
+      const data = readFileSync(join(input, module.archive));
+      if (data.length !== remote.bytes || digest(data) !== remote.sha256)
+        throw Error("Damaged R2 input: " + module.id);
+      writeFileSync(path, data);
+    } else await archive(dist, selected[module.id], path);
     const bytes = readFileSync(path);
     module.bytes = bytes.length;
     module.sha256 = digest(bytes);
@@ -267,6 +290,7 @@ export async function packModules(root, { optional = false } = {}) {
   };
   const json = JSON.stringify(catalog, null, 2) + "\n";
   writeFileSync(join(output, "catalog.json"), json);
+  if (wanted.length === 1) return catalog;
   mkdirSync(join(root, "src-tauri/resources"), { recursive: true });
   writeFileSync(join(root, "src-tauri/resources/module-catalog.json"), json);
   if (optional)
@@ -287,5 +311,6 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 )
   await packModules(resolve(import.meta.dirname, ".."), {
+    product: process.env.CI_PRODUCT,
     optional: process.env.OMNIWRIGHT_OPTIONAL_MODULES === "1",
   });

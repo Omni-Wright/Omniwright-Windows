@@ -1,6 +1,6 @@
 {
   "name": "omniwright-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,9 +8,10 @@
     "predev": "npm run version:check && npm run design:prepare",
     "prebuild": "npm run version:check && npm run design:prepare",
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
-    "build": "tsc --noEmit && vite build && node scripts/verify-design-branding.mjs --bundle && node scripts/verify-product-branding.mjs && node scripts/module-packs.mjs",
+    "build": "tsc --noEmit && npm run build:prepared",
+    "build:prepared": "vite build && node scripts/verify-design-branding.mjs --bundle && node scripts/verify-product-branding.mjs && node scripts/module-packs.mjs",
     "modules:pack": "node scripts/module-packs.mjs",
-    "modules:test": "node --test scripts/module-packs.test.mjs scripts/module-worker.test.mjs scripts/publish-modules.test.mjs scripts/module-workflows.test.mjs scripts/ci-resources.test.mjs scripts/ci-install.test.mjs",
+    "modules:test": "node --test scripts/module-packs.test.mjs scripts/fetch-modules.test.mjs scripts/module-worker.test.mjs scripts/publish-modules.test.mjs scripts/module-workflows.test.mjs scripts/ci-resources.test.mjs scripts/ci-install.test.mjs",
     "desktop:dev": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs dev",
     "desktop:build": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs build --target x86_64-pc-windows-msvc --bundles nsis",
     "native:test": "node scripts/native.mjs cargo test --workspace --features developer-tools",

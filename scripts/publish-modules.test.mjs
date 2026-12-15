@@ -26,7 +26,10 @@ function fixture(module = "code") {
     target: "windows-x64",
     host: "0.2.0",
     build: "a".repeat(64),
-    modules: ["code", "uiux", "image", "video"].map((id) => ({
+    modules: (module === "all"
+      ? ["code", "uiux", "image", "video"]
+      : [module]
+    ).map((id) => ({
       id,
       version: "0.1.0",
       archive: `${id}-0.1.0.tar.gz`,
@@ -37,17 +40,22 @@ function fixture(module = "code") {
   put("artifacts/module-packs/catalog.json", JSON.stringify(catalog));
   for (const m of catalog.modules)
     put("artifacts/module-packs/" + m.archive, data);
-  const native = Buffer.alloc(128);
-  native.write("MZ");
-  put("src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe", native);
-  put(
-    "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/fixture-setup.exe",
-    native,
-  );
-  put(
-    "artifacts/module-native/result.json",
-    JSON.stringify({ passed: true, build: catalog.build }),
-  );
+  if (module === "all") {
+    const native = Buffer.alloc(128);
+    native.write("MZ");
+    put(
+      "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe",
+      native,
+    );
+    put(
+      "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/fixture-setup.exe",
+      native,
+    );
+    put(
+      "artifacts/module-native/result.json",
+      JSON.stringify({ passed: true, build: catalog.build }),
+    );
+  }
   const repo = {
     all: "Omniwright-Windows",
     code: "Omniwright-Code",
@@ -104,7 +112,7 @@ function fixture(module = "code") {
     clean: () => rmSync(root, { recursive: true, force: true }),
   };
 }
-test("all five independent products automatically save their tested pack, native binaries and completion manifest", () => {
+test("all five independent products automatically save their tested packs and only the desktop publishes installers", () => {
   for (const module of ["all", "code", "uiux", "image", "video"]) {
     const f = fixture(module);
     try {
@@ -116,8 +124,14 @@ test("all five independent products automatically save their tested pack, native
           `builds/${f.env.SOURCE_REPOSITORY.split("/")[1]}/${f.env.SOURCE_SHA}/12345-1/`,
         ),
       );
-      assert(f.objects.has(`${prefix}/desktop/omniwright.exe`));
-      assert(f.objects.has(`${prefix}/desktop/installer.exe`));
+      assert.equal(
+        f.objects.has(`${prefix}/desktop/omniwright.exe`),
+        module === "all",
+      );
+      assert.equal(
+        f.objects.has(`${prefix}/desktop/installer.exe`),
+        module === "all",
+      );
       assert(f.objects.has(`${prefix}/catalog.json`));
       assert(f.objects.has(`${prefix}/SHA256SUMS.txt`));
       assert.equal(
@@ -157,6 +171,13 @@ test("wrong product tags, corrupt files and missing native qualification fail be
     f.env.SOURCE_SHA = "e".repeat(40);
     assert.throws(() => publishModules(f), /does not match this CI run/);
     assert.equal(f.uploads.length, 0);
+  } finally {
+    f.clean();
+  }
+});
+test("desktop needs native verification", () => {
+  const f = fixture("all");
+  try {
     writeFileSync(
       join(f.root, "artifacts/module-native/result.json"),
       JSON.stringify({ passed: false, build: f.catalog.build }),
@@ -225,7 +246,7 @@ test("an existing different object or failed remote verification never publishes
   }
 });
 test("unexpected files, traversal, missing installer and mismatched build evidence are rejected", () => {
-  const f = fixture();
+  const f = fixture("all");
   try {
     f.prepare();
     const file = join(f.directory, "build.json"),

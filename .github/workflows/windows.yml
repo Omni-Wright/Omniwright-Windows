@@ -1,5 +1,5 @@
 name: Windows native verification
-on: [workflow_dispatch]
+on: [workflow_dispatch, pull_request]
 permissions:
   contents: read
 defaults:
@@ -7,7 +7,7 @@ defaults:
     working-directory: Omniwright
 jobs:
   windows:
-    runs-on: ${{ vars.WINDOWS_BUILD_RUNNER || 'windows-latest' }}
+    runs-on: omniwright-windows-x64-8core
     steps:
       - name: Create short-lived read-only source token
         if: vars.CI_APP_ID != ''
@@ -79,25 +79,16 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: Omniwright/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
-          components: rustfmt
+      - name: Verify Azure Rust toolchain
+        run: |
+          cargo --version
+          cargo fmt --version
+          rustup target list --installed
       - name: Use available build CPU and memory
         run: node scripts/ci-resources.mjs
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: Omniwright -> src-tauri/target
-          cache-on-failure: true
       - run: npm run version:check:all
       - run: npm run repos:check
-      - run: |
-          npm ci
-          foreach ($name in "Code","UIUX","Image","Video") {
-            npm --prefix "../Omniwright-$name" ci
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
-        shell: pwsh
+      - run: node scripts/ci-install.mjs
       - run: npm test
       - run: npm run test:schema
       - run: npm run build

@@ -1,0 +1,159 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
+import { ids, header, roots, safePath } from "./module-packs.mjs";
+import { catalogCheck, products, r2Options } from "./publish-modules.mjs";
+
+const digest = (data) => createHash("sha256").update(data).digest("hex");
+const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+const limit = 512_000_000;
+
+// Accept only the regular files and exact ustar headers produced by module-packs.
+export function unpack(module, data, destination) {
+  if (
+    !ids.includes(module.id) ||
+    data.length !== module.bytes ||
+    data.length > limit ||
+    digest(data) !== module.sha256 ||
+    !Array.isArray(module.files) ||
+    !module.files.length ||
+    module.files.length > 10000
+  )
+    throw Error("Invalid module archive");
+  const bytes = gunzipSync(data, { maxOutputLength: limit });
+  let offset = 0;
+  const paths = new Set();
+  for (const file of module.files) {
+    const path = file.path;
+    if (
+      !safePath(path) ||
+      paths.has(path.toLowerCase()) ||
+      !(module.id === "code"
+        ? /^(assets\/|module-notices\/code\/)/.test(path)
+        : path.startsWith(roots[module.id])) ||
+      !Number.isSafeInteger(file.bytes) ||
+      file.bytes < 0 ||
+      file.bytes > limit ||
+      !bytes.subarray(offset, offset + 512).equals(header(path, file.bytes))
+    )
+      throw Error("Unexpected archive entry");
+    paths.add(path.toLowerCase());
+    offset += 512;
+    const body = bytes.subarray(offset, offset + file.bytes);
+    if (body.length !== file.bytes || digest(body) !== file.sha256)
+      throw Error("Damaged module file");
+    // Vite links Code into the host graph. packModules compares its exact files before accepting the downloaded archive.
+    if (module.id !== "code") {
+      const target = join(destination, path);
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, body, { flag: "wx" });
+    }
+    offset += Math.ceil(file.bytes / 512) * 512;
+  }
+  if (!bytes.subarray(offset).equals(Buffer.alloc(1024)))
+    throw Error("Unexpected trailing archive data");
+}
+
+export function fetchModules(root, env = process.env, run = execFileSync) {
+  const options = r2Options(env);
+  const pins = json(join(root, "repositories.lock.json"));
+  const input = join(root, "artifacts/r2-inputs");
+  const publicDir = join(root, "public");
+  if (
+    existsSync(input) ||
+    Object.values(roots).some((prefix) => existsSync(join(publicDir, prefix)))
+  )
+    throw Error("Restore R2 inputs into a clean checkout");
+  mkdirSync(input, { recursive: true });
+  const aws = (op, ...args) =>
+    run(
+      "aws",
+      [
+        ...options,
+        "s3api",
+        op,
+        "--bucket",
+        env.R2_BUCKET,
+        ...args,
+        "--output",
+        "json",
+      ],
+      { encoding: "utf8", env },
+    );
+  for (const id of ids) {
+    const sha = pins[id],
+      repo = products[id];
+    if (!/^[a-f0-9]{40}$/.test(sha)) throw Error("Invalid pin for " + id);
+    const prefix = "builds/" + repo + "/" + sha + "/";
+    const results = JSON.parse(aws("list-objects-v2", "--prefix", prefix));
+    const keys = (results.Contents ?? [])
+      .map((row) => row.Key)
+      .filter(
+        (key) =>
+          key.startsWith(prefix) &&
+          /^[1-9]\d*-[1-9]\d*\/windows-x64\/build\.json$/.test(
+            key.slice(prefix.length),
+          ),
+      )
+      .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+    const get = (key, name) => {
+      const path = join(input, name);
+      aws("get-object", "--key", key, path);
+      return readFileSync(path);
+    };
+    let accepted = false;
+    for (const key of keys) {
+      const manifest = JSON.parse(get(key, id + "-build.json"));
+      if (manifest.ref !== "refs/heads/main") continue;
+      const base =
+        prefix + manifest.runId + "-" + manifest.runAttempt + "/windows-x64/";
+      if (
+        manifest.schema !== 1 ||
+        manifest.repository !== "Omni-Wright/" + repo ||
+        manifest.module !== id ||
+        manifest.sha !== sha ||
+        manifest.target !== "windows-x64" ||
+        base + "build.json" !== key ||
+        !/^[a-f0-9]{40}$/.test(manifest.hostSha)
+      )
+        throw Error("Wrong R2 build identity for " + id);
+      const checked = (path, name) => {
+        const entry = manifest.files.find((f) => f.path === path);
+        if (!entry || entry.bytes > limit)
+          throw Error("Missing or oversized " + path);
+        const data = get(base + path, name);
+        if (entry.bytes !== data.length || entry.sha256 !== digest(data))
+          throw Error("R2 checksum mismatch for " + path);
+        return data;
+      };
+      const catalog = JSON.parse(checked("catalog.json", id + "-catalog.json"));
+      const version = catalogCheck(catalog, id, manifest.ref);
+      if (
+        catalog.build !== manifest.harness ||
+        manifest.version !== version ||
+        version !== json(join(root, "..", repo, "package.json")).version
+      )
+        throw Error("Incompatible R2 release for " + id);
+      const module = catalog.modules[0];
+      unpack(
+        module,
+        checked("packs/" + module.archive, module.archive),
+        publicDir,
+      );
+      writeFileSync(join(input, id + ".json"), JSON.stringify(module));
+      console.log("Verified " + key + " (" + version + ")");
+      accepted = true;
+      break;
+    }
+    if (!accepted)
+      throw Error("No complete main build in R2 for " + repo + " at " + sha);
+  }
+}
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+)
+  fetchModules(resolve(import.meta.dirname, ".."));

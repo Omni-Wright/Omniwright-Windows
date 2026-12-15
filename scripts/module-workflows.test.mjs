@@ -12,9 +12,34 @@ test("each repository owns a complete build and automatic R2 publisher with PR u
     new URL("../.github/workflows/module-ci.yml", import.meta.url),
     "utf8",
   ).replaceAll("\r\n", "\n");
+  assert(
+    template.indexOf("npm test") <
+      template.indexOf("node scripts/fetch-modules.mjs"),
+  );
+  assert(
+    template.indexOf("node scripts/fetch-modules.mjs") <
+      template.indexOf("npm run desktop:build"),
+  );
+  assert.doesNotMatch(
+    template,
+    /design:prepare|rust-cache|windows-latest|ubuntu-latest/,
+  );
   for (const module of Object.keys(modules)) {
     const workflow = renderWorkflow(template, module);
     assert(!workflow.includes("inputs."));
+    assert.deepEqual(
+      [...workflow.matchAll(/runs-on: (.+)/g)].map((m) => m[1]),
+      Array(2).fill("omniwright-windows-x64-8core"),
+    );
+    assert.doesNotMatch(
+      workflow,
+      /fetch-modules|desktop:build|design:prepare|rust-cache/,
+    );
+    assert.match(workflow, new RegExp("CI_PRODUCT: " + module));
+    assert.equal(
+      (workflow.match(/scripts\/prepare-/g) ?? []).length,
+      module === "code" ? 0 : 1,
+    );
     assert(!workflow.includes("secrets: inherit"));
     assert.match(
       workflow,
