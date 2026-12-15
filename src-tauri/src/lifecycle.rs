@@ -7,6 +7,26 @@ use std::{
     time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager};
+
+// The Azure service account starts WebView2 without the environment-supplied test arguments.
+#[cfg(any(windows, test))]
+fn module_qa_args(profile: &std::path::Path, args: &str) -> bool {
+    let Some(id) = profile
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("module-qa-"))
+    else {
+        return false;
+    };
+    uuid::Uuid::try_parse(id).is_ok()
+        && args
+            .strip_prefix(
+                "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu ",
+            )
+            .unwrap_or(args)
+            == "--remote-debugging-address=127.0.0.1 --remote-debugging-port=9397"
+}
+
 #[derive(Clone)]
 pub struct Lifecycle {
     generation: Arc<AtomicU64>,
@@ -58,6 +78,12 @@ impl Lifecycle {
                     });
                     if let Some(profile) = &lifecycle.profile {
                         builder = builder.data_directory(profile.join("webview"));
+                        #[cfg(windows)]
+                        if let Ok(args) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") {
+                            if module_qa_args(profile, &args) {
+                                builder = builder.additional_browser_args(&args);
+                            }
+                        }
                     }
                     if let Ok(Some(monitor)) = app.primary_monitor() {
                         let area = monitor.work_area();
@@ -201,6 +227,21 @@ impl Lifecycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_module_qa_profiles_can_request_the_test_browser_flags() {
+        let profile = PathBuf::from(format!("module-qa-{}", uuid::Uuid::new_v4()));
+        let args = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=9397";
+        assert!(module_qa_args(&profile, args));
+        assert!(module_qa_args(
+            &profile,
+            &format!(
+                "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu {args}"
+            )
+        ));
+        assert!(!module_qa_args(&PathBuf::from("default"), args));
+        assert!(!module_qa_args(&PathBuf::from("module-qa-custom"), args));
+        assert!(!module_qa_args(&profile, &format!("{args} --other")));
+    }
     #[test]
     fn release_requires_a_clean_idle_acknowledgement_for_the_current_hide() {
         let lifecycle = Lifecycle::new(None);
