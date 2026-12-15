@@ -268,9 +268,9 @@ export function planVersions(root, version, repository = "Omniwright") {
     add(file, (text) => {
       const renamed = [];
       let updated = text
-        .split(/(?=^\[\[package\]\])/m)
+        .split(/(?=^\[\[(?:package|patch\.unused)\]\])/m)
         .map((record) => {
-          if (!record.startsWith("[[package]]") || field(record, "source"))
+          if (!record.startsWith("[[") || field(record, "source"))
             return record;
           const name = field(record, "name");
           const previous = field(record, "version");

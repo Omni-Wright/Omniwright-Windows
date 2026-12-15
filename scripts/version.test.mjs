@@ -271,7 +271,7 @@ test("feature bumps retain local Cargo patches without changing unpatched remote
     );
     write(
       "Omniwright-UIUX/engine/Cargo.lock",
-      'version = 4\n[[package]]\nname = "consumer"\nversion = "0.1.0"\n[[package]]\nname = "owned-format"\nversion = "0.1.0"\n',
+      'version = 4\n[[package]]\nname = "consumer"\nversion = "0.1.0"\n[[patch.unused]]\nname = "owned-format"\nversion = "0.1.0"\n',
     );
     const before = snapshot(join(root, "Omniwright-UIUX"));
     bumpVersion("feature", root, "Omniwright-Image");
