@@ -150,13 +150,7 @@ jobs:
           key: wasm-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-UIUX/engine/Cargo.lock', 'Omniwright-Image/engines/**/Cargo.lock', 'Omniwright-Video/engine/Cargo.lock', 'Omniwright-*/scripts/prepare-*.mjs', 'Omniwright-Image/scripts/optimize-graphics.mjs') }}
           restore-keys: wasm-tools-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Install locked JavaScript dependencies
-        run: |
-          npm ci
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($name in 'Code','UIUX','Image','Video') {
-            npm --prefix "../Omniwright-$name" ci
-            if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          }
+        run: node scripts/ci-install.mjs
       - run: npm run version:check:all
       - run: npm run repos:check
       - run: npm run modules:test
