@@ -6,6 +6,8 @@ use tauri_plugin_dialog::DialogExt;
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 type Result<T> = std::result::Result<T, &'static str>;
+#[path = "document_exports.rs"]
+mod exports;
 const INVALID: &str =
     "This document is damaged, encrypted or unsupported. Export an unlocked copy and try again.";
 const LIMIT: &str =
@@ -316,11 +318,15 @@ fn save(path: &std::path::Path, format: &str, text: &str) -> Result<()> {
     let bytes = match format {
         "txt" | "md" => text.as_bytes().to_vec(),
         "docx" => word(text)?,
+        "pdf" => exports::pdf(text)?,
+        "pptx" => exports::presentation(text)?,
+        "xlsx" => exports::workbook(text)?,
+        "csv" => exports::csv(text)?,
         _ => return Err(SAVE),
     };
     save_bytes(path, format, &bytes)
 }
-fn save_bytes(path: &std::path::Path, format: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn save_bytes(path: &std::path::Path, format: &str, bytes: &[u8]) -> Result<()> {
     if !path
         .extension()
         .and_then(|e| e.to_str())
@@ -401,6 +407,10 @@ pub async fn export_response(
     }
     let title = match format.as_str() {
         "docx" => "Word document",
+        "pdf" => "PDF text document",
+        "pptx" => "PowerPoint text slides",
+        "xlsx" => "Excel table",
+        "csv" => "CSV table",
         "md" => "Markdown",
         "txt" => "Text",
         _ => return Err(SAVE),

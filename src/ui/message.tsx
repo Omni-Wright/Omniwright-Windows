@@ -24,7 +24,9 @@ export function MessageView(props: {
     [exportOpen, setExportOpen] = createSignal(false),
     [saving, setSaving] = createSignal(false),
     [saved, setSaved] = createSignal("");
-  async function saveCopy(format: "docx" | "md" | "txt") {
+  async function saveCopy(
+    format: "docx" | "md" | "txt" | "pdf" | "pptx" | "xlsx" | "csv",
+  ) {
     if (saving()) return;
     const id = props.message.id;
     setSaving(true);
@@ -293,7 +295,19 @@ export function MessageView(props: {
                   </button>
                   <Show when={exportOpen()}>
                     <div role="group" aria-label="Save a copy as">
-                      <For each={["docx", "md", "txt"] as const}>
+                      <For
+                        each={
+                          [
+                            "docx",
+                            "pdf",
+                            "pptx",
+                            "xlsx",
+                            "csv",
+                            "md",
+                            "txt",
+                          ] as const
+                        }
+                      >
                         {(format) => (
                           <button
                             type="button"
@@ -303,6 +317,10 @@ export function MessageView(props: {
                             {
                               {
                                 docx: "Word · plain text",
+                                pdf: "PDF · text",
+                                pptx: "PowerPoint · text slides",
+                                xlsx: "Excel · table",
+                                csv: "CSV · table",
                                 md: "Markdown",
                                 txt: "Text",
                               }[format]

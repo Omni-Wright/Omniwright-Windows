@@ -95,4 +95,4 @@ Any data loss, unauthorized action, unintended disclosure, wrong-account request
 
 For each journey capture a release build identifier, input fixture, authorized provider and model when used, expected result, observed result, interruption case, output verification and remaining limitations. Redact account details. Keep local test evidence distinct from live provider requests and real multi-machine tests. Repeat after an adapter, runtime or installer change.
 
-The earlier [Code verification report](code-production-verification.md) records real Windows, emulator and loopback results. Use the [Design Studio guide](design-studio.md) for editable source and export behavior, the [build guide](build-and-test.md) for toolchain checks and the [LAN guide](code-local-network.md) for current peer permissions.
+The earlier [Code verification report](../../Omniwright-Code/docs/code-production-verification.md) records real Windows, emulator and loopback results. Use the [Design Studio guide](design-studio.md) for editable source and export behavior, the [build guide](build-and-test.md) for toolchain checks and the [LAN guide](local-network.md) for current peer permissions.

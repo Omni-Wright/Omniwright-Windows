@@ -1,6 +1,8 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
+import { checkVersions } from "./version.mjs";
+checkVersions();
 const root = resolve(import.meta.dirname, "..");
 const env = { ...process.env };
 // Initialize Microsoft's developer environment when normal Visual Studio

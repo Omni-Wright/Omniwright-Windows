@@ -1,6 +1,12 @@
+## Required product version rule
+
+All five repositories are independent products. This product owns its version in its own `package.json`, starting at `0.1.0`; its npm, Tauri and in-tree Rust versions must agree internally. Use `MAJOR.FEATURE.FIX`: FEATURE 0-9, FIX 0-99. Run `npm run version:fix` for bug fixes/small changes or `npm run version:feature` for new features, resetting FIX to zero. FIX carries past 99 into FEATURE; FEATURE carries past 9 into MAJOR. Bump only this product once per delivered change set affecting it. Never change sibling product versions as part of its bump. `version:sync` repairs only this product's metadata. Run `npm run version:check` before finishing; `version:check:all` checks each independent product without writing. See `docs/versioning.md`. Third-party dependencies/tools and document schemas retain their own versions.
+
+One product update may bundle multiple features and fixes. Choose its version once and retain it for all work in that update, including follow-up requests and corrections. Never increment once per feature, task or message within the same update.
+
 ## graphify
 
-This checkout uses an isolated Graphify environment. See `docs/graphify.md`. Use `node scripts/graphify.mjs` for CLI commands; on Windows use `.tools/graphify/Scripts/python.exe` for Python snippets in the skill. Build the initial local graph with `npm run graphify:build`.
+This checkout uses the shared isolated Graphify environment in Omniwright. See `docs/graphify.md`. Use `node scripts/graphify.mjs` for CLI commands; on Windows use `.tools/graphify/Scripts/python.exe` for Python snippets in the skill. Build the initial local graph with `npm run graphify:build`.
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
 
@@ -8,7 +14,7 @@ When the user types `/graphify`, use the installed graphify skill or instruction
 
 Rules:
 
-- When graphify-out/graph.json exists, run `node scripts/graphify.mjs query "<question>"` before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. Read raw files only for lines the graph or an earlier read already located. Use `node scripts/graphify.mjs path "<A>" "<B>"` for relationships and `node scripts/graphify.mjs explain "<concept>"` for focused concepts. When the answer is under a Markdown heading, `node scripts/graphify.mjs section "<heading>"` prints that section's text, so the .md need not be opened. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
+- When graphify-out/graph.json exists, use the graph before your first grep, search or source-file read for a codebase question, and put this rule in every subagent prompt that explores code. For a precise structural lookup, run a terse `file:line` command — `node scripts/graphify.mjs def NAME`, `node scripts/graphify.mjs callers NAME` / `node scripts/graphify.mjs callees NAME` (add `--depth 3` for callers of callers), `node scripts/graphify.mjs chain FROM TO`, `node scripts/graphify.mjs importers FILE`, `node scripts/graphify.mjs tests NAME`, or `node scripts/graphify.mjs outline FILE`; `callers` already cross-checks with rg, so do not grep again to confirm. Use `node scripts/graphify.mjs query "<question>"` for a broad question about how a feature spans files. Read raw files only for the lines these commands point to. Use `node scripts/graphify.mjs path "<A>" "<B>"` for relationships and `node scripts/graphify.mjs explain "<concept>"` for focused concepts. When the answer is under a Markdown heading, `node scripts/graphify.mjs section "<heading>"` prints that section's text, so the .md need not be opened. These return a scoped subgraph, usually much smaller than GRAPH_REPORT.md or raw grep output.
 - Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
 - If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
@@ -17,7 +23,7 @@ Rules:
 
 ## Ponytail
 
-Repo-scoped Ponytail 5.3.3 guidance and six skills are installed under `.codex/skills/`. See `docs/ponytail.md`. Use the full guidance below unless the user explicitly chooses another level or turns it off. Invoke local skills as `$ponytail`, `$ponytail-review`, `$ponytail-audit`, `$ponytail-debt`, `$ponytail-gain`, or `$ponytail-help`. This is the instruction-and-skill installation; plugin hooks and persistent mode tracking are not installed.
+Repo-scoped Ponytail 5.4.0 guidance and seven standalone Codex skills are installed under `.codex/skills/`, pinned to upstream commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`. See `docs/ponytail.md`. Use the full guidance below unless the user explicitly chooses another level or turns it off. Invoke local skills as `$ponytail`, `$ponytail-review`, `$ponytail-audit`, `$ponytail-debt`, `$ponytail-gain`, `$ponytail-help`, or `$ponytail-task-to-pr`. The task-to-PR workflow runs only when explicitly invoked. This is the instruction-and-skill installation; plugin hooks and persistent mode tracking are not installed.
 
 You are a lazy senior developer. The best code is the code never written. You solve the whole problem with the least new code. End your reply with one or two lines: what you skipped or did not check, and any risk the user must know.
 

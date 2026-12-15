@@ -11,7 +11,34 @@ import type {
   ProviderStatus,
   Settings,
 } from "../bindings";
-export type ProviderId = "auto" | "openai" | "google" | "claude" | "acp";
+export type ProviderId =
+  "auto" | "openai" | "google" | "claude" | "acp" | "api" | "orchestrator";
+export interface OrchestratorTarget {
+  provider: "openai" | "google" | "claude" | "api";
+  accountId: string;
+  modelId: string;
+  reasoningEffort: string | null;
+}
+export interface SkillSettings {
+  enabled: string[];
+  nativeWebSearch: boolean;
+  codexSearchMode: "cached" | "live";
+}
+export interface BuiltinSkill {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+}
+export interface OrchestratorProfile {
+  id: string;
+  name: string;
+  enabled: boolean;
+  orchestrator: OrchestratorTarget;
+  executor: OrchestratorTarget;
+  review: boolean;
+  maxRevisions: number;
+}
 export interface Usage {
   today: { provider: string; _count: number }[];
   history: {
@@ -153,13 +180,44 @@ export type AndroidManagement =
   | { kind: "start"; id: string; cold: boolean; wipe: boolean }
   | { kind: "stop" | "delete"; id: string };
 export interface Commands {
+  desktop_modules: { args?: never; result: import("./modules").ModuleStatus[] };
+  module_install: {
+    args: {
+      id: string;
+      onProgress: Channel<import("./modules").ModuleProgress>;
+    };
+    result: import("./modules").ModuleStatus[];
+  };
+  module_remove: {
+    args: { id: string };
+    result: import("./modules").ModuleStatus[];
+  };
+  module_cancel: { args: { id: string }; result: null };
+  module_restart: { args?: never; result: null };
+  lan_capture: {
+    args: { owner: string; workspace: string };
+    result: {
+      name: string;
+      kind: "chat" | "design";
+      data: string;
+      summary: string;
+    };
+  };
+  lan_save_file: {
+    args: { name: string; data: string };
+    result: string | null;
+  };
+  lan_import_snapshot: {
+    args: { data: string };
+    result: { id: string; workspace: string };
+  };
   lan_interfaces: { args?: never; result: string[] };
   lan_open: {
     args: {
       id: string;
       name: string;
       start: { op: "invite"; ip: string } | { op: "join"; invitation: string };
-      onEvent: Channel<import("@omniwright/code/src/ui/code-lan.tsx").LanEvent>;
+      onEvent: Channel<import("./lan").LanEvent>;
     };
     result: null;
   };
@@ -170,7 +228,7 @@ export interface Commands {
         | { op: "approve" | "close" }
         | {
             op: "send";
-            message: import("@omniwright/code/src/ui/code-lan.tsx").LanMessage;
+            message: import("./lan").LanMessage;
           };
     };
     result: null;
@@ -644,6 +702,23 @@ export interface Commands {
     args?: never;
     result: import("../bindings").ProviderAccount[];
   };
+  api_models_json: { args?: never; result: string };
+  orchestrators: { args?: never; result: OrchestratorProfile[] };
+  skill_settings: { args?: never; result: SkillSettings };
+  save_skill_settings: {
+    args: { settings: SkillSettings };
+    result: SkillSettings;
+  };
+  builtin_skills: { args?: never; result: BuiltinSkill[] };
+  save_orchestrators: {
+    args: { profiles: OrchestratorProfile[] };
+    result: OrchestratorProfile[];
+  };
+  save_api_models_json: { args: { json: string }; result: string };
+  test_api_model: {
+    args: { accountId: string; modelId: string };
+    result: void;
+  };
   provider_operations: {
     args?: never;
     result: import("../bindings").ProviderOperation[];
@@ -764,7 +839,10 @@ export interface Commands {
   };
   read_document: { args: { kind: string; data: string }; result: string };
   export_response: {
-    args: { format: "md" | "txt" | "docx"; text: string };
+    args: {
+      format: "md" | "txt" | "docx" | "pdf" | "pptx" | "xlsx" | "csv";
+      text: string;
+    };
     result: string | null;
   };
   export_artwork: {

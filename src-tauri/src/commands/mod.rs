@@ -557,6 +557,14 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         crate::lan::lan_interfaces,
         crate::lan::lan_open,
         crate::lan::lan_action,
+        crate::modules::desktop_modules,
+        crate::modules::module_install,
+        crate::modules::module_cancel,
+        crate::modules::module_remove,
+        crate::modules::module_restart,
+        crate::lan_shares::lan_capture,
+        crate::lan_shares::lan_save_file,
+        crate::lan_shares::lan_import_snapshot,
         crate::android::debug::android_inspect,
         crate::android::actions::android_stream,
         crate::android::actions::android_end_stream,
@@ -616,6 +624,14 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         crate::workspace::code_agent_discard,
         crate::provider_commands::provider_connections,
         crate::provider_commands::provider_accounts,
+        crate::provider_commands::api_models_json,
+        crate::provider_commands::orchestrators,
+        crate::provider_commands::skill_settings,
+        crate::provider_commands::save_skill_settings,
+        crate::provider_commands::builtin_skills,
+        crate::provider_commands::save_orchestrators,
+        crate::provider_commands::save_api_models_json,
+        crate::provider_commands::test_api_model,
         crate::provider_commands::set_provider_account_email,
         context_status,
         compact_conversation,
@@ -772,7 +788,7 @@ async fn compact_conversation(
         )
         .await?;
         state.db.detail(&conversation_id).await?;
-        if !settings
+        if !matches!(provider.as_str(), "api" | "orchestrator") && !settings
             .providers
             .iter()
             .any(|p| p.provider_id == provider && p.enabled)
@@ -782,7 +798,11 @@ async fn compact_conversation(
                 "Enable this provider before compacting context.",
             ));
         }
-        let adapter: Box<dyn Provider> = if provider == "openai" {
+        let adapter: Box<dyn Provider> = if provider == "orchestrator" {
+            Box::pin(crate::core::chat::chat_provider(&state,&provider,Some(&model_id),reasoning_effort.as_deref())).await?
+        } else if provider == "api" {
+            Box::new(crate::providers::api::Api::for_chat(&state.db,Some(&model_id),reasoning_effort.as_deref()).await?)
+        } else if provider == "openai" {
             Box::new(
                 Codex::for_chat(&state.db, Some(&model_id), reasoning_effort.as_deref()).await?,
             )

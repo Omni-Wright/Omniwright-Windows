@@ -123,6 +123,7 @@ it("flushes the current design before release and retains cold, busy or failed s
 
   const flush = vi.fn(async () => studio.props.onDirty(false));
 
+  await waitFor(() => expect(studio.props).toBeDefined());
   studio.props.onReady(flush);
 
   studio.props.onDirty(true);

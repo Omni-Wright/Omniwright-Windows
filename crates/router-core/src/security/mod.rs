@@ -25,7 +25,7 @@ pub fn id(value: &str) -> Result<()> {
     }
 }
 pub fn provider(value: &str) -> Result<()> {
-    if ["openai", "claude", "google", "acp"].contains(&value) {
+    if ["openai", "claude", "google", "acp", "api", "orchestrator"].contains(&value) {
         Ok(())
     } else {
         Err(AppError::new(

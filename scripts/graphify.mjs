@@ -2,8 +2,23 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
 
-const root = resolve(import.meta.dirname, "..");
-const venv = join(root, ".tools", "graphify");
+const toolingRoot = resolve(import.meta.dirname, "..");
+const args = process.argv.slice(2);
+let root = toolingRoot;
+if (args[0] === "--repo") {
+  if (!args[1]) {
+    console.error("Usage: graphify.mjs --repo <directory> <command>");
+    process.exit(1);
+  }
+  root = resolve(args[1]);
+  args.splice(0, 2);
+}
+const command =
+  root === toolingRoot
+    ? "node scripts/graphify.mjs"
+    : "node ../Omniwright/scripts/graphify.mjs --repo .";
+const toolingPrefix = root === toolingRoot ? "" : "../Omniwright/";
+const venv = join(toolingRoot, ".tools", "graphify");
 const bin = join(venv, process.platform === "win32" ? "Scripts" : "bin");
 const python = join(
   bin,
@@ -28,7 +43,6 @@ function run(executable, args, childEnv = env) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-const args = process.argv.slice(2);
 if (args[0] === "setup") {
   // A leftover launcher can survive deletion of pyvenv.cfg or site-packages.
   const healthy =
@@ -53,7 +67,7 @@ if (args[0] === "setup") {
     "--quiet",
     "--disable-pip-version-check",
     "-r",
-    join(root, "tools/graphify/requirements.txt"),
+    join(toolingRoot, "tools/graphify/requirements.txt"),
   ]);
   run(python, ["-m", "pip", "check"]);
   run(python, [
@@ -69,32 +83,55 @@ if (args[0] === "setup") {
     "codex",
     "--project",
   ]);
+  if (process.platform === "win32") {
+    // Upstream stages references in a private temp directory; restore repository ACL inheritance.
+    run("icacls", [
+      join(root, ".codex/skills/graphify/references"),
+      "/reset",
+      "/T",
+      "/Q",
+    ]);
+  }
 
   // Upstream assumes a global graphify command. Keep committed guidance and
   // hooks usable with this repository's isolated environment on every machine.
   const agentsPath = join(root, "AGENTS.md");
   const agents = readFileSync(agentsPath, "utf8")
-    .replace(/`graphify ([^`]+)`/g, "`node scripts/graphify.mjs $1`")
+    .replace(/`graphify ([^`]+)`/g, "`" + command + " $1`")
     .replace(
       /## graphify\r?\n\r?\n/,
-      "## graphify\n\nThis checkout uses an isolated Graphify environment. See `docs/graphify.md`. " +
-        "Use `node scripts/graphify.mjs` for CLI commands; on Windows use " +
-        "`.tools/graphify/Scripts/python.exe` for Python snippets in the skill. " +
+      "## graphify\n\nThis checkout uses the shared isolated Graphify environment in Omniwright. " +
+        "See `" +
+        toolingPrefix +
+        "docs/graphify.md`. " +
+        "Use `" +
+        command +
+        "` for CLI commands; on Windows use " +
+        "`" +
+        toolingPrefix +
+        ".tools/graphify/Scripts/python.exe` for Python snippets in the skill. " +
         "Build the initial local graph with `npm run graphify:build`.\n\n",
     );
   writeFileSync(agentsPath, agents);
   const hooksPath = join(root, ".codex/hooks.json");
-  const hooks = JSON.parse(readFileSync(hooksPath, "utf8"));
-  for (const entry of hooks.hooks?.PreToolUse ?? []) {
-    for (const hook of entry.hooks ?? []) {
-      if (hook.command === "graphify hook-check")
-        hook.command = "node scripts/graphify.mjs hook-check";
+  if (existsSync(hooksPath)) {
+    const hooks = JSON.parse(readFileSync(hooksPath, "utf8"));
+    for (const entry of hooks.hooks?.PreToolUse ?? []) {
+      for (const hook of entry.hooks ?? []) {
+        if (hook.command === "graphify hook-check")
+          hook.command = command + " hook-check";
+      }
     }
+    writeFileSync(hooksPath, JSON.stringify(hooks, null, 2) + "\n");
   }
-  writeFileSync(hooksPath, JSON.stringify(hooks, null, 2) + "\n");
-  const prettier = join(root, "node_modules/prettier/bin/prettier.cjs");
+  const prettier = join(toolingRoot, "node_modules/prettier/bin/prettier.cjs");
   if (existsSync(prettier)) {
-    run(process.execPath, [prettier, "--write", agentsPath, hooksPath]);
+    run(process.execPath, [
+      prettier,
+      "--write",
+      agentsPath,
+      ...(existsSync(hooksPath) ? [hooksPath] : []),
+    ]);
   }
   console.log(
     "Graphify is ready. Run npm run graphify:build to create the local code graph.",
@@ -114,6 +151,7 @@ if (args[0] === "setup") {
       ".",
       "--code-only",
       "--cargo",
+      "--no-cluster",
       "--max-workers",
       "4",
       ...args.slice(1),

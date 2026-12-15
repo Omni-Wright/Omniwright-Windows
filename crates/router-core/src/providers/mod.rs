@@ -2,6 +2,9 @@ use crate::core::{errors::Result, models::ProviderStatus};
 use std::{path::Path, time::Duration};
 use tokio_util::sync::CancellationToken;
 pub mod accounts;
+pub mod api;
+pub mod orchestrators;
+mod api_keys;
 pub mod acp;
 pub mod agents;
 pub mod catalog;
@@ -132,6 +135,10 @@ pub async fn statuses_with_refresh(
             },
         })
         .collect::<Vec<_>>();
+    let api = api::status(db).await?;
+    if !api.models.is_empty() { all.push(api); }
+    let orchestration = orchestrators::status(db).await?;
+    if !orchestration.models.is_empty() { all.push(orchestration); }
     if acp::configured() {
         all.push(acp::Acp::new(Default::default()).detect().await);
     }

@@ -156,7 +156,7 @@ pub fn validate(input: &ChatInput) -> Result<()> {
         ));
     }
     if let Some(account) = &input.account_id {
-        if !matches!(input.mode.as_str(), "openai" | "google" | "claude") {
+        if !matches!(input.mode.as_str(), "openai" | "google" | "claude" | "api" | "orchestrator") {
             return Err(AppError::new(
                 "ACCOUNT",
                 "Choose a provider for this account.",
@@ -165,7 +165,7 @@ pub fn validate(input: &ChatInput) -> Result<()> {
         accounts::validate_id(account)?;
     }
     if let Some(model) = &input.model_id {
-        if !matches!(input.mode.as_str(), "openai" | "google" | "claude")
+        if !matches!(input.mode.as_str(), "openai" | "google" | "claude" | "api" | "orchestrator")
             || !crate::providers::agents::valid_model(model)
         {
             return Err(AppError::new(
@@ -351,7 +351,7 @@ pub async fn run(
         .is_some_and(|reply| reply.kind == super::interaction::InteractionReplyKind::Cancel)
     {
         None
-    } else if matches!(input.mode.as_str(), "openai" | "google" | "claude") {
+    } else if matches!(input.mode.as_str(), "openai" | "google" | "claude" | "api" | "orchestrator") {
         match accounts::resolve(&state.db, &input.mode, input.account_id.as_deref()).await {
             Ok(account) => Some(account),
             Err(error) => {
@@ -384,17 +384,19 @@ pub async fn run(
         run_inner(state, input, execution_id, emit, token, resumes, target, 0).await;
     }
 }
-pub(super) async fn chat_provider(
+pub async fn chat_provider(
     state: &AppState,
     provider: &str,
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<Box<dyn Provider>> {
+    if provider == "orchestrator" { return Box::pin(providers::orchestrators::adapter(state, model, effort)).await; }
     #[cfg(test)]
     if let Some(fake) = state.test_providers.lock().unwrap().pop_front() {
         return Ok(fake);
     }
     Ok(match provider {
+        "api" => Box::new(providers::api::Api::for_chat(&state.db, model, effort).await?),
         "acp" => Box::new(providers::acp::Acp::new(state.permissions.clone())),
         "google" | "claude" => Box::new(
             providers::agents::NativeAgent::for_chat(
@@ -467,7 +469,7 @@ let routes = if input.mode == "auto" {
     routing::automatic::candidates_for_task(&state.db, &routing_content, previous, &settings,
         {let view=context::compaction::load(&state.db,&conversation_id).await?;view.tail_tokens+context::policy::tokens(&view.checkpoint.summary)+context::policy::tokens(&task_context)+context::policy::tokens(super::interaction::BEHAVIOR)+image_tokens},workload).await?
 } else {
-    let statuses=providers::statuses(&state.db).await?;
+    let statuses=if input.mode=="api" {vec![providers::api::status(&state.db).await?]}else if input.mode=="orchestrator" {vec![providers::orchestrators::status(&state.db).await?]}else{providers::statuses(&state.db).await?};
     let decision=routing::decide(&routing_content,&input.mode,&statuses,&settings,previous)?;
     let account=if decision.provider=="acp" {accounts::AccountRef{provider:"acp".into(),id:"default".into()}} else {match accounts::current(&decision.provider) {Some(account)=>account,None=>accounts::resolve(&state.db,&decision.provider,input.account_id.as_deref()).await?}};
     vec![routing::automatic::Route{decision, account, model:input.model_id.clone(), effort:input.reasoning_effort.clone(), epoch:None}]
@@ -512,10 +514,13 @@ let provider=chat_provider(state,&provider_id,request_model,route.effort.as_dere
 let mut settings=context::policy::settings_for(&state.db,&settings,&provider_id,request_model,Some(&account_scope.id)).await?;
 let memories=memory::retrieve(&state.db,&routing_content,&conversation_id,&settings).await?;
 settings.context_overhead_tokens=memories.iter().map(|memory|context::policy::tokens(&format!("SAVED MEMORY [{}]: {}\n{}",memory.id,memory.title,memory.content))+16).sum();
-settings.context_overhead_tokens+=context::policy::tokens(&task_context)+context::policy::tokens(super::interaction::BEHAVIOR);
+let skill_request=format!("{} {}",input.content.as_deref().unwrap_or(&routing_content),input.documents.iter().map(|document|document.name.as_str()).collect::<Vec<_>>().join(" "));
+let skill_context=super::skills::prompt(&state.db,&skill_request).await?;
+settings.context_overhead_tokens+=context::policy::tokens(&task_context)+context::policy::tokens(super::interaction::BEHAVIOR)+context::policy::tokens(&skill_context);
 settings.context_overhead_tokens+=context::policy::tokens(&design_repair)+image_tokens;
 if context::policy::tokens(&content)>context::policy::input_budget(&settings).saturating_sub(1000) {return Err(AppError::new("CONTEXT_LIMIT","This message exceeds the selected model's supported input. Shorten it or choose a larger-context model."));}
 let (recovery_note,prompt_budget)=context::recovery::budget(&interrupted,context::policy::input_budget(&settings))?;
+let prompt_budget=prompt_budget.saturating_sub(context::policy::tokens(&skill_context));
 settings.context_overhead_tokens+=context::policy::tokens(&recovery_note)+16;
 let compact_workspace=crate::execution::runtime::workspace(&provider_id)?;
 let compact_emit=send.clone();let compact_message=message.id.clone();
@@ -537,7 +542,7 @@ if token.is_cancelled() {return Err(AppError::new("CANCELLED","Generation stoppe
 send("context",serde_json::json!({"messageId":message.id,"memoryIds":package.included_memories,"omittedMessages":package.omitted_messages,"characters":package.text.chars().count()}));for id in &package.included_memories{state.db.link_memory(id,&message.id).await?;}
 
 let latest=detail.messages.iter().rev().find(|m|m.role=="assistant");let stored=state.db.session(&conversation_id).await?;let same_account=accounts::matches_message(&state.db,&account_scope,latest.map(|m|m.id.as_str())).await?;let session=stored.filter(|_|input.workspace.as_deref()!=Some("design")).filter(|_|interaction_state.requests.is_empty()&&interaction_state.receipts.is_empty()).filter(|_|!settings.context_token_mode).filter(|_|same_account).filter(|_|decision.provider=="openai"&&package.omitted_messages==0&&!compacted&&view.checkpoint.summary.is_empty()).filter(|_|request_model.is_none_or(|model|latest.and_then(|m|m.model_id.as_deref())==Some(model))).filter(|(_,last)|latest.map(|m|m.provider_id.as_deref()==Some("openai")&&last==&m.id).unwrap_or(false)).map(|(session,_)|session);
-let prompt=if session.is_some(){let current=detail.messages.iter().rev().find(|m|m.role=="user").cloned().into_iter().collect::<Vec<_>>();context::build(&current,&memories,&settings.project_context,settings.context_chars).text}else{format!("{}{}{}",package.text,recovery_note,design_repair)};let workspace=state.db.path.parent().ok_or_else(||AppError::new("WORKSPACE","Application data unavailable."))?.join("workspaces").join(&account_scope.provider).join(&account_scope.id).join(&conversation_id);tokio::fs::create_dir_all(&workspace).await?;
+let prompt=if session.is_some(){let current=detail.messages.iter().rev().find(|m|m.role=="user").cloned().into_iter().collect::<Vec<_>>();format!("{}{}",context::build(&current,&memories,&settings.project_context,settings.context_chars).text,skill_context)}else{format!("{}{}{}{}",package.text,recovery_note,design_repair,skill_context)};let workspace=state.db.path.parent().ok_or_else(||AppError::new("WORKSPACE","Application data unavailable."))?.join("workspaces").join(&account_scope.provider).join(&account_scope.id).join(&conversation_id);tokio::fs::create_dir_all(&workspace).await?;
 
 let log=state.db.start_log(&provider_id,Some(&message.id)).await?;let started=Instant::now();let duration=Duration::from_secs(settings.timeout_seconds);let cancellation=token.clone();let(updates,mut frames)=tokio::sync::watch::channel(String::new());
 
@@ -560,6 +565,11 @@ let mut work = tokio::spawn(async move {
                     tools_seen.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
                 match &event {
+                    crate::transport::acp::AgentEvent::Progress { text } => event_emit(ExecutionEvent {execution_id:event_execution.clone(),conversation_id:event_conversation.clone(),kind:"progress".into(),data:serde_json::json!({"text":text})}),
+                    crate::transport::acp::AgentEvent::TextSnapshot { text } => {
+                        if !text.is_empty() { new_output.store(true, std::sync::atomic::Ordering::SeqCst); }
+                        if let Ok(mut accumulated) = accumulated.lock() { *accumulated=text.clone(); updates.send_replace(text.clone()); }
+                    },
                     crate::transport::acp::AgentEvent::Text { delta } => {
                         if !delta.is_empty() { new_output.store(true, std::sync::atomic::Ordering::SeqCst); }
                         if let Ok(mut text) = accumulated.lock() {
@@ -606,7 +616,7 @@ let response=loop {
                 work.abort(); let _=(&mut work).await;
                 break Err(AppError::new("TIMEOUT","No provider activity for 60 seconds. Incomplete output was not applied; saved screens are kept."));
             }
-        },_ = token.cancelled()=>{work.abort();let _=(&mut work).await;break Err(AppError::new("CANCELLED","Generation stopped."));},finished=&mut work=>break finished.unwrap_or_else(|_|Err(AppError::new("PROVIDER_ERROR","Provider worker stopped."))),control=resumes.recv()=>{if let Some(control)=control{if control.acknowledged.is_closed(){continue;}if let Ok(mut observer)=target.lock(){*observer=control.emit;}let mut snapshot=message.clone();if !rendered.is_empty(){snapshot.content=rendered.clone();snapshot.blocks=document.all_blocks();}send("snapshot",serde_json::to_value(snapshot)?);let _=control.acknowledged.send(());}},changed=frames.changed(),if frames_open=>{if changed.is_err(){frames_open=false;continue;}let due=last_frame+Duration::from_millis(17);if tokio::time::Instant::now()<due{tokio::time::sleep_until(due).await;}let text=frames.borrow_and_update().clone();if text==rendered{continue;}if rendered.is_empty() && !text.is_empty(){message.content.clear();message.blocks.clear();send("snapshot",serde_json::to_value(&message)?);}if !text.starts_with(&rendered){document=IncrementalDocument::default();rendered.clear();}let delta=&text[rendered.len()..];let diff=document.append(delta,false);send("blocks",serde_json::json!({"messageId":message.id,"diff":diff,"textDelta":delta}));rendered=text;last_frame=tokio::time::Instant::now();if last_write.elapsed()>=Duration::from_millis(250){message.content=rendered.clone();state.db.save_message(&message).await?;last_write=Instant::now();}}}};
+        },_ = token.cancelled()=>{work.abort();let _=(&mut work).await;break Err(AppError::new("CANCELLED","Generation stopped."));},finished=&mut work=>break finished.unwrap_or_else(|_|Err(AppError::new("PROVIDER_ERROR","Provider worker stopped."))),control=resumes.recv()=>{if let Some(control)=control{if control.acknowledged.is_closed(){continue;}if let Ok(mut observer)=target.lock(){*observer=control.emit;}let mut snapshot=message.clone();if !rendered.is_empty(){snapshot.content=rendered.clone();snapshot.blocks=document.all_blocks();}send("snapshot",serde_json::to_value(snapshot)?);let _=control.acknowledged.send(());}},changed=frames.changed(),if frames_open=>{if changed.is_err(){frames_open=false;continue;}let due=last_frame+Duration::from_millis(17);if tokio::time::Instant::now()<due{tokio::time::sleep_until(due).await;}let text=frames.borrow_and_update().clone();if text==rendered{continue;}if rendered.is_empty() && !text.is_empty(){message.content.clear();message.blocks.clear();send("snapshot",serde_json::to_value(&message)?);}if !text.starts_with(&rendered){document=IncrementalDocument::default();rendered.clear();message.content.clear();message.blocks.clear();send("snapshot",serde_json::to_value(&message)?);}let delta=&text[rendered.len()..];let diff=document.append(delta,false);send("blocks",serde_json::json!({"messageId":message.id,"diff":diff,"textDelta":delta}));rendered=text;last_frame=tokio::time::Instant::now();if last_write.elapsed()>=Duration::from_millis(250){message.content=rendered.clone();state.db.save_message(&message).await?;last_write=Instant::now();}}}};
 match response{Ok(result)=>{if !result.content.starts_with(&rendered){document=IncrementalDocument::default();rendered.clear();}let diff=document.append(&result.content[rendered.len()..],true);send("blocks",serde_json::json!({"messageId":message.id,"diff":diff}));message.content=result.content;message.blocks=document.all_blocks();
 // Keep the actual final output even when a provider did not stream it or validation fails.
 if !message.content.is_empty() { output_seen.store(true,std::sync::atomic::Ordering::SeqCst); }
@@ -802,10 +812,10 @@ async fn continue_code(
     );
     let result = match &request.tool {
         ApplicationTool::ListSkills { query } => {
-            super::code_skills::search(&state.db, &input.conversation_id, query).await
+            super::skills::search(&state.db, &input.conversation_id, query).await
         }
         ApplicationTool::ReadSkill { id, path, offset } => {
-            super::code_skills::read(
+            super::skills::read(
                 &state.db,
                 &input.conversation_id,
                 id,

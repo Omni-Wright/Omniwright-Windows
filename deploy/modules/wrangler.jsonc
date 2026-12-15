@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "omniwright-modules",
+  "account_id": "45077f9e2f021d9b2e3335096b3fe5fc",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-15",
+  "workers_dev": false,
+  "send_metrics": false,
+  "routes": [
+    { "pattern": "omniwright.in/modules/*", "zone_name": "omniwright.in" },
+  ],
+  "r2_buckets": [{ "binding": "MODULES", "bucket_name": "omniwright-modules" }],
+}

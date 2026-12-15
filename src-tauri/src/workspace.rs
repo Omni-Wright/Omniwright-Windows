@@ -719,7 +719,7 @@ pub async fn code_skills(
     state: tauri::State<'_, crate::core::state::AppState>,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_skills::SkillInfo>> {
-    router_core::core::code_skills::catalog(&state.db, &conversation_id).await
+    router_core::core::skills::code_catalog(&state.db, &conversation_id).await
 }
 
 #[tauri::command]

@@ -322,20 +322,19 @@ pub async fn maintain_until(
         let started = std::time::Instant::now();
         // Compaction never grants tool permission, even if a runtime asks.
         let reject = broker.clone();
-        let result = provider
-            .stream(
-                &prompt,
-                None,
-                cwd,
-                Duration::from_secs(settings.timeout_seconds),
-                cancel.clone(),
-                Arc::new(move |event| {
-                    if let AgentEvent::Permission { request } = event {
-                        let _ = reject.respond(&request.ticket, None);
-                    }
-                }),
-            )
-            .await;
+        let result = crate::core::skills::without_native_tools(provider.stream(
+            &prompt,
+            None,
+            cwd,
+            Duration::from_secs(settings.timeout_seconds),
+            cancel.clone(),
+            Arc::new(move |event| {
+                if let AgentEvent::Permission { request } = event {
+                    let _ = reject.respond(&request.ticket, None);
+                }
+            }),
+        ))
+        .await;
         let ProviderReply { content, usage, .. } = match result {
             Ok(reply) => reply,
             Err(error) => {

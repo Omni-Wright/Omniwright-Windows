@@ -1,0 +1,152 @@
+.api-models {
+  margin-top: 20px;
+}
+.skill-instructions {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font:
+    12px/1.6 Consolas,
+    monospace;
+}
+.api-models-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.api-models-heading h2,
+.api-models-heading h3 {
+  margin: 0 0 6px;
+}
+.api-models-heading p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.api-models .button-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.api-model-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 20px;
+}
+.api-model-form label,
+.api-json-editor label {
+  display: grid;
+  gap: 7px;
+  font-size: 12px;
+}
+.api-field-wide {
+  grid-column: 1 / -1;
+}
+.orchestrator-role {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 14px;
+}
+.orchestrators {
+  overflow-wrap: anywhere;
+}
+.orchestrator-role legend {
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0 5px;
+}
+.api-models input:not([type="checkbox"]),
+.api-models textarea,
+.api-models select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 9px 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.api-models textarea {
+  resize: vertical;
+  line-height: 1.6;
+}
+.api-models input:focus-visible,
+.api-models textarea:focus-visible,
+.api-models select:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+.api-json-editor {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+.api-json-editor textarea {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  tab-size: 2;
+  min-height: 240px;
+}
+.api-json-editor p {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.api-connections {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+}
+.api-connection {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  min-width: 0;
+}
+.api-endpoint {
+  overflow-wrap: anywhere;
+}
+.api-model-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 0;
+}
+.api-model-row > div:first-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.api-model-row strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.api-model-row small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.api-enabled {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.api-models-empty {
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .api-models-heading,
+  .api-model-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .api-model-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

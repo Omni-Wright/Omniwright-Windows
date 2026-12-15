@@ -1,0 +1,310 @@
+// Production asset protocol, one isolated QA profile. No remote credentials or provider requests.
+import { chromium, expect } from "@playwright/test";
+import { spawn, execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  rmSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import assert from "node:assert/strict";
+const catalog = JSON.parse(
+  readFileSync("artifacts/module-packs/catalog.json", "utf8"),
+);
+assert.equal(
+  catalog.bundled,
+  false,
+  "Build optional assets with OMNIWRIGHT_OPTIONAL_MODULES=1 first",
+);
+const artifact = resolve("artifacts/module-native");
+mkdirSync(artifact, { recursive: true });
+rmSync(join(artifact, "result.json"), { force: true });
+const binary = resolve(
+  process.argv.includes("--release")
+    ? "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe"
+    : "src-tauri/target/debug/omniwright.exe",
+);
+const profile = "module-qa-" + randomUUID(),
+  port = 9397,
+  errors = [];
+let child, browser, page;
+async function start() {
+  child = spawn(binary, [], {
+    env: {
+      ...process.env,
+      OMNIWRIGHT_PROFILE: profile,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${process.argv.includes("--software-gpu") ? "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu " : ""}--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+    },
+    windowsHide: true,
+    stdio: "inherit",
+  });
+  await expect
+    .poll(
+      async () => {
+        if (child.exitCode !== null) throw Error("QA desktop exited");
+        try {
+          return (
+            await (await fetch(`http://127.0.0.1:${port}/json`)).json()
+          ).some((t) => t.url.includes("tauri.localhost"));
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 60000 },
+    )
+    .toBe(true);
+  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+  page = browser
+    .contexts()
+    .flatMap((c) => c.pages())
+    .find((p) => p.url().includes("tauri.localhost"));
+  assert(page);
+  page.setDefaultTimeout(30000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page
+    .getByRole("button", { name: /Hide sidebar|Show sidebar/ })
+    .waitFor();
+  return page.evaluate(async () => ({
+    path: (await window.__TAURI_INTERNALS__.invoke("data_info")).path,
+    modules: await window.__TAURI_INTERNALS__.invoke("desktop_modules"),
+  }));
+}
+async function stop() {
+  await browser?.close();
+  browser = undefined;
+  if (child && child.exitCode === null) {
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.kill();
+    await exited;
+  }
+  child = undefined;
+  await expect
+    .poll(
+      async () => {
+        try {
+          await fetch(`http://127.0.0.1:${port}/json`);
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      { timeout: 15000 },
+    )
+    .toBe(true);
+}
+try {
+  const first = await start();
+  console.log("Opened production base desktop");
+  assert(first.path.includes(profile));
+  assert(first.modules.every((row) => !row.available && !row.installed));
+  await page.getByRole("link", { name: "Code", exact: true }).click();
+  await page.getByRole("link", { name: "Manage plugins" }).waitFor();
+  assert.equal(await page.locator(".code-workspace").count(), 0);
+  await page.getByRole("link", { name: "Manage plugins" }).click();
+  await page.getByRole("heading", { name: "Desktop plugins" }).waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Download and install", exact: true })
+      .count(),
+    4,
+  );
+  await page.screenshot({ path: join(artifact, "base-desktop.png") });
+  await stop();
+  const root = join(dirname(first.path), "modules", catalog.build);
+  for (const module of catalog.modules) {
+    const archive = resolve("artifacts/module-packs", module.archive),
+      bytes = readFileSync(archive);
+    assert.equal(
+      createHash("sha256").update(bytes).digest("hex"),
+      module.sha256,
+    );
+    const destination = join(root, module.id);
+    mkdirSync(destination, { recursive: true });
+    execFileSync("tar", ["-xzf", archive, "-C", destination], {
+      windowsHide: true,
+    });
+    for (const file of module.files) {
+      const data = readFileSync(join(destination, file.path));
+      assert.equal(data.length, file.bytes);
+      assert.equal(
+        createHash("sha256").update(data).digest("hex"),
+        file.sha256,
+      );
+    }
+    writeFileSync(join(destination, ".verified"), module.sha256);
+  }
+  const second = await start();
+  console.log("Opened desktop with verified local packs");
+  assert(second.modules.every((row) => row.available && row.installed));
+  const status = await page.evaluate(async (catalog) => {
+    const results = [];
+    for (const module of catalog.modules) {
+      const file =
+        module.files.find((row) => row.path.endsWith(".wasm.gz")) ??
+        module.files.find((row) => row.path.endsWith(".wasm")) ??
+        module.files.find((row) => row.path.endsWith(".js"));
+      const response = await fetch("/" + file.path);
+      const data = new Uint8Array(await response.arrayBuffer());
+      const hash = Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", data)),
+      )
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
+      results.push({
+        id: module.id,
+        status: response.status,
+        sha256: hash,
+        expected: file.sha256,
+      });
+    }
+    return results;
+  }, catalog);
+  for (const row of status) {
+    assert.equal(row.status, 200);
+    assert.equal(row.sha256, row.expected);
+  }
+  console.log("Verified module assets through the native resource protocol");
+  await page.getByRole("link", { name: "Code", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Open folder", exact: true })
+    .waitFor();
+  assert.equal(await page.locator(".code-workspace").count(), 1);
+  await page.screenshot({ path: join(artifact, "installed-code.png") });
+  const projects = await page.evaluate(
+    async (kinds) => {
+      const items = [];
+      for (const kind of kinds)
+        items.push(
+          await window.__TAURI_INTERNALS__.invoke("create_design_project", {
+            name: "Plugin " + kind,
+            description: "Isolated module QA",
+            kind,
+          }),
+        );
+      return items;
+    },
+    ["ui-ux", "images", "video"],
+  );
+  await page
+    .getByRole("navigation", { name: "Workspace" })
+    .getByRole("link", { name: "Design", exact: true })
+    .click();
+  for (const project of projects) {
+    console.log("Opening native editor", project.kind);
+    await page
+      .getByRole("button", { name: "Open " + project.name, exact: true })
+      .click();
+    await expect(
+      page.locator(
+        `.design-studio-surface[data-project-ready="${project.id}"]`,
+      ),
+    ).toHaveCount(1, { timeout: 90000 });
+    for (const frame of page.frames())
+      for (const canvas of await frame.locator("canvas").all())
+        assert(
+          await canvas.evaluate(
+            (element) => element.width < 6000 && element.height < 6000,
+          ),
+          "Editor canvas must remain bounded to the viewport",
+        );
+    await page.screenshot({
+      path: join(artifact, "installed-" + project.kind + ".png"),
+    });
+    console.log("Opened native editor", project.kind);
+    await page
+      .getByRole("button", { name: "Back to design projects", exact: true })
+      .click();
+  }
+  // Only module assets are scheduled for deletion; the session and its storage remain native.
+  const kept = await page.evaluate(async () => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const conversation = await invoke("create_conversation", {
+      title: "Plugin removal keeps this chat",
+      workspace: "chat",
+      projectRoot: null,
+    });
+    await invoke("module_remove", { id: "code" });
+    return conversation.id;
+  });
+  const pending = await page.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke("desktop_modules"),
+  );
+  assert(pending.find((row) => row.id === "code").available);
+  assert(pending.find((row) => row.id === "code").pendingRestart);
+  await stop();
+  const third = await start();
+  assert(!third.modules.find((row) => row.id === "code").available);
+  assert(
+    third.modules
+      .filter((row) => row.id !== "code")
+      .every((row) => row.available),
+  );
+  const stored = await page.evaluate(
+    (id) => window.__TAURI_INTERNALS__.invoke("get_conversation", { id }),
+    kept,
+  );
+  assert.equal(stored.title, "Plugin removal keeps this chat");
+  assert(!existsSync(join(root, "code")));
+  assert.deepEqual(errors, []);
+  writeFileSync(
+    join(artifact, "result.json"),
+    JSON.stringify(
+      {
+        profile,
+        graphics: process.argv.includes("--software-gpu")
+          ? "software"
+          : "default",
+        editorOrder: projects.map((project) => project.kind),
+        build: catalog.build,
+        passed: true,
+        assetChecks: status,
+        verified:
+          "base desktop, missing module gates, exact local WASM hashes, native Code/UIUX/Images/Video workspaces, restart removal and preserved chat",
+        notVerified: "live R2 download or deployed GitHub Actions",
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(
+    "PASS optional base desktop, installed asset protocol, native Code workspace and safe removal",
+  );
+} catch (error) {
+  if (page) {
+    console.log(
+      await page
+        .evaluate(() => ({
+          secure: isSecureContext,
+          visibility: document.visibilityState,
+          gpu: !!navigator.gpu,
+          canvases: Array.from(document.querySelectorAll("canvas")).map(
+            (canvas) => ({
+              connected: canvas.isConnected,
+              width: canvas.width,
+              height: canvas.height,
+              rect: canvas.getBoundingClientRect().toJSON(),
+            }),
+          ),
+        }))
+        .catch(() => ({})),
+    );
+    console.log(
+      (
+        await page
+          .locator("body")
+          .innerText()
+          .catch(() => "")
+      ).slice(0, 2500),
+    );
+    await page
+      .screenshot({ path: join(artifact, "failure.png") })
+      .catch(() => {});
+  }
+  console.log(errors);
+  throw error;
+} finally {
+  await stop();
+}

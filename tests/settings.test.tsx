@@ -35,7 +35,11 @@ const settings = (): Settings => ({
 function setup(page: string) {
   mocks.call.mockReset();
   mocks.call.mockImplementation(async (command, args) =>
-    command === "save_settings" ? args.settings : [],
+    command === "save_settings"
+      ? args.settings
+      : command === "api_models_json"
+        ? JSON.stringify({ schemaVersion: 1, connections: [] })
+        : [],
   );
   return render(() => {
     const [value, setValue] = createSignal(settings());
@@ -58,6 +62,25 @@ function setup(page: string) {
   });
 }
 describe("automatic settings", () => {
+  it("exposes the API models page from the provider hub", async () => {
+    setup("/settings/providers");
+    expect(screen.getByRole("link", { name: /API models/ })).toHaveAttribute(
+      "href",
+      "#/settings/providers/api",
+    );
+  });
+  it("loads the API connection editor on its dedicated provider route", async () => {
+    setup("/settings/providers/api");
+    expect(
+      screen.getByRole("heading", { name: "Connect API models" }),
+    ).toBeVisible();
+    const add = await screen.findByRole("button", {
+      name: "Add API connection",
+    });
+    await waitFor(() => expect(add).not.toBeDisabled());
+    fireEvent.click(add);
+    expect(screen.getByLabelText("Endpoint URL")).toBeVisible();
+  });
   it("starts a fresh provider page when navigating between all three providers", async () => {
     const accounts = ["openai", "google", "claude"].map((id) =>
       accountFixture(id),

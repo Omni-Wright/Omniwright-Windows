@@ -1,4 +1,12 @@
-# Official agent connections
+# Provider connections
+
+## Direct API connections
+
+Omniwright 0.2.0 adds user-configured API endpoints alongside the account-backed agents below. Users explicitly supply their own API keys or environment references and select the connection and model. API billing and access are governed by that endpoint's provider. These requests do not consume, decode or reuse CLI subscription credentials. Auto routing and account-backed fallback do not switch to API connections.
+
+The direct adapters support OpenAI-compatible Chat Completions, OpenAI Responses, Anthropic Messages and Gemini content generation. Windows-stored API keys use per-user DPAPI protection and appear only as references in the editable JSON. Endpoint-host changes require new credentials or an environment reference. Local protocol fixtures validate the implementation; real paid API requests are not part of automated verification. See [configuration and limits](docs/api-models.md).
+
+## Account-backed agent implementation
 
 Implementation references checked on 14 November 2026. Version 1.5.6 downloads requested precompiled, unmodified official Windows x64 agent distributions after installation. No provider binaries are bundled in the installer. It uses app-owned provider profiles and each user's own official sign-in. It does not collect, synchronize, decode, export, or proxy account tokens. It does not implement a separately branded OAuth client, private service endpoints, account rotation, resold usage, or API-key connections. Optional versions, official download URLs, and digests are pinned in `runtime-lock.json`; license material ships with the installer.
 

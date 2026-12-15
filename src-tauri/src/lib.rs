@@ -6,8 +6,9 @@ mod checks;
 mod code_preview;
 pub mod commands;
 mod documents;
-#[path = "../../../Omniwright-Code/src-tauri/src/lan.rs"]
 mod lan;
+mod lan_shares;
+mod modules;
 mod lifecycle;
 mod provider_commands;
 mod updates;
@@ -105,6 +106,7 @@ pub fn run() {
             );
             app.manage(android);
             app.manage(lan::Hub::default());
+            app.manage(std::sync::Arc::new(modules::Modules::open(directory.join("modules"))?));
             let lifecycle = lifecycle::Lifecycle::new(profile);
             app.manage(lifecycle.clone());
             let open = MenuItem::with_id(app, "open", "Open Omniwright", true, None::<&str>)?;

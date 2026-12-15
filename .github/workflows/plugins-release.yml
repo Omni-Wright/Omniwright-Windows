@@ -1,0 +1,19 @@
+name: Optional desktop distribution
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: optional-desktop-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  modules:
+    uses: ./.github/workflows/module-ci.yml
+    with:
+      module: all
+      host-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+    secrets: inherit

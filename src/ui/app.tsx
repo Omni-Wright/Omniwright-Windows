@@ -28,6 +28,7 @@ import {
   ListFilter,
   Folder,
   Eye,
+  Users,
 } from "lucide-solid";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
@@ -42,10 +43,18 @@ import type {
 } from "../bindings";
 import { Chat } from "./chat";
 import { Design } from "./design";
-import {
-  TaskWorkspace,
-  type CodeLayout,
+import type {
+  CodeLayout,
+  CodeCollaboration,
 } from "@omniwright/code/src/ui/task-workspace.tsx";
+import { ModuleGate, refreshModules } from "./modules";
+const TaskWorkspace = lazy(() =>
+  import("@omniwright/code/src/ui/task-workspace.tsx").then((module) => ({
+    default: module.TaskWorkspace,
+  })),
+);
+import { LanRoom } from "./lan";
+import type { ShareContext } from "./lan-sharing";
 const Panels = lazy(() => import("./panels"));
 type ThemePreference = "system" | "light" | "dark";
 type Persisted = {
@@ -84,6 +93,7 @@ function stored(): Persisted {
 export function App() {
   const initial = stored();
   onMount(() => {
+    void refreshModules().catch((error) => setNotice(errorMessage(error)));
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<import("./api").NativeEvent>(
@@ -225,6 +235,44 @@ export function App() {
     setMobile(false);
   };
   const [settingsReturn, setSettingsReturn] = createSignal("/");
+  const [lanVisible, setLanVisible] = createSignal(false);
+  const [lanStatus, setLanStatus] = createSignal({ online: 0, unread: 0 });
+  const [lanCode, setLanCode] = createSignal<CodeCollaboration>();
+  const [lanImports, setLanImports] = createSignal(0);
+  let lanDialog!: HTMLDialogElement;
+  const lanPage = () =>
+    page().startsWith("/settings") ? settingsReturn() : page();
+  const lanContext = (): ShareContext | undefined => {
+    const workspace =
+      lanPage() === "/design"
+        ? "design"
+        : lanPage() === "/code"
+          ? "code"
+          : "chat";
+    const owner =
+      workspace === "design"
+        ? designSelected()
+        : workspace === "code"
+          ? codeSelected()
+          : selected();
+    return owner
+      ? {
+          owner,
+          workspace,
+          label:
+            workspace === "design"
+              ? "design snapshot"
+              : workspace === "code"
+                ? "Code conversation"
+                : "conversation",
+        }
+      : undefined;
+  };
+  createEffect(() => {
+    if (lanVisible()) {
+      if (!lanDialog.open) lanDialog.showModal();
+    } else if (lanDialog.open) lanDialog.close();
+  });
   const isChatPage = () => ["/", "/code", "/design"].includes(page());
   createEffect(() => {
     if (page() === "/code") setCodeVisited(true);
@@ -266,8 +314,24 @@ export function App() {
     const version = ++snapshotVersion;
     const rows = await call("provider_accounts");
     if (version !== snapshotVersion) return;
+    const custom = ["api", "orchestrator"].flatMap((id) => {
+      const matches = rows.filter((row) => row.provider === id);
+      const first = matches.find((row) => row.status.eligible) ?? matches[0];
+      return first
+        ? [
+            {
+              ...first.status,
+              enabled: true,
+              eligible: matches.some((row) => row.status.eligible),
+              models: matches.flatMap((row) => row.status.models),
+            },
+          ]
+        : [];
+    });
     const cached = rows
-      .filter((a) => a.selected)
+      .filter(
+        (a) => a.selected && !["api", "orchestrator"].includes(a.provider),
+      )
       .map((account) => {
         const enabled =
           settings()?.providers.find((p) => p.providerId === account.provider)
@@ -286,6 +350,7 @@ export function App() {
       setAccounts(rows);
       setProviders([
         ...cached,
+        ...custom,
         ...(runtimeStatuses ?? providers()).filter((p) => p.id === "acp"),
       ]);
     });
@@ -316,6 +381,8 @@ export function App() {
     if (
       mode() !== "auto" &&
       mode() !== "acp" &&
+      mode() !== "api" &&
+      mode() !== "orchestrator" &&
       !value.providers.some((p) => p.providerId === mode() && p.enabled)
     )
       setNotice(
@@ -746,6 +813,17 @@ export function App() {
           <Paintbrush size={20} />
           <span class="rail-label">Design</span>
         </a>
+        <button
+          class="rail-control"
+          aria-label="App-wide local collaboration"
+          title={`Local collaboration · ${lanStatus().online} connected · ${lanStatus().unread} unread`}
+          onClick={() => setLanVisible(true)}
+        >
+          <Users size={20} />
+          <span class="rail-label">
+            Collaborate{lanStatus().unread ? ` (${lanStatus().unread})` : ""}
+          </span>
+        </button>
         <a
           class="rail-control rail-settings"
           classList={{ active: page().startsWith("/settings") }}
@@ -994,6 +1072,7 @@ export function App() {
                 each={[
                   ["/settings", "Providers"],
                   ["/settings/theme", "Theme"],
+                  ["/settings/plugins", "Plugins"],
                   ["/settings/memory", "Memory"],
                   ["/settings/preferences", "Preferences"],
                   ["/settings/data", "Data & backups"],
@@ -1061,51 +1140,64 @@ export function App() {
               <div
                 class={`task-surface ${page() !== `/${kind}` ? "is-hidden" : ""}`}
               >
-                <TaskWorkspace
-                  initialLayout={initial.codeLayout}
-                  onLayoutChange={setCodeLayout}
-                  onProjectChange={setCodeProject}
-                  onDirty={setCodeDirty}
-                  onNavigationBlocked={setCodeNavigationBlocked}
-                  onToggleNavigation={() => {
-                    if (window.innerWidth < 1000) setMobile(!mobile());
-                    else setCodeSidebarCollapsed(!codeSidebarCollapsed());
-                  }}
-                  chat={{
-                    onDraftChange: setCodeDraft,
-                    get selected() {
-                      return codeSelected();
-                    },
-                    select: (id) => selectTask(kind, id),
-                    get mode() {
-                      return mode();
-                    },
-                    setMode: (value) => {
-                      setMode(value);
-                      setChatAccount(null);
-                      setChatModel(null);
-                    },
-                    get modelId() {
-                      return chatModel();
-                    },
-                    setModelId: setChatModel,
-                    get settings() {
-                      return settings();
-                    },
-                    get accountId() {
-                      return chatAccount();
-                    },
-                    setAccountId: setChatAccount,
-                    get accounts() {
-                      return accounts();
-                    },
-                    get providers() {
-                      return providers();
-                    },
-                    refreshChats,
-                    refreshProviders,
-                  }}
-                />
+                <ModuleGate id="code">
+                  <Suspense
+                    fallback={
+                      <div class="panel-loading" role="status">
+                        Loading Code…
+                      </div>
+                    }
+                  >
+                    <TaskWorkspace
+                      initialLayout={initial.codeLayout}
+                      onLayoutChange={setCodeLayout}
+                      onProjectChange={setCodeProject}
+                      onOpenCollaboration={() => setLanVisible(true)}
+                      onCollaborationContext={(value) => setLanCode(value)}
+                      collaborationStatus={lanStatus()}
+                      onDirty={setCodeDirty}
+                      onNavigationBlocked={setCodeNavigationBlocked}
+                      onToggleNavigation={() => {
+                        if (window.innerWidth < 1000) setMobile(!mobile());
+                        else setCodeSidebarCollapsed(!codeSidebarCollapsed());
+                      }}
+                      chat={{
+                        onDraftChange: setCodeDraft,
+                        get selected() {
+                          return codeSelected();
+                        },
+                        select: (id) => selectTask(kind, id),
+                        get mode() {
+                          return mode();
+                        },
+                        setMode: (value) => {
+                          setMode(value);
+                          setChatAccount(null);
+                          setChatModel(null);
+                        },
+                        get modelId() {
+                          return chatModel();
+                        },
+                        setModelId: setChatModel,
+                        get settings() {
+                          return settings();
+                        },
+                        get accountId() {
+                          return chatAccount();
+                        },
+                        setAccountId: setChatAccount,
+                        get accounts() {
+                          return accounts();
+                        },
+                        get providers() {
+                          return providers();
+                        },
+                        refreshChats,
+                        refreshProviders,
+                      }}
+                    />
+                  </Suspense>
+                </ModuleGate>
               </div>
             )}
           </For>
@@ -1121,6 +1213,7 @@ export function App() {
               checkDesignRelease = check;
             }}
             createRequest={designReset()}
+            importedRequest={lanImports()}
             active={page() === "/design"}
             mode={mode()}
             setMode={(value) => {
@@ -1162,6 +1255,7 @@ export function App() {
               refreshProviders={(force = true) =>
                 refreshProviders(force, false)
               }
+              onApiModelsChanged={() => publishProviderSnapshot()}
               onUseProvider={(id, accountId, modelId) => {
                 setMode(id);
                 setChatAccount(accountId ?? null);
@@ -1172,7 +1266,7 @@ export function App() {
                     settings: {
                       ...value,
                       onboardingComplete: true,
-                      ...(id !== "acp"
+                      ...(!["acp", "api", "orchestrator"].includes(id)
                         ? { defaultMode: id, defaultProvider: id }
                         : {}),
                     },
@@ -1235,6 +1329,36 @@ export function App() {
           )}
         </Show>
       </main>
+      <dialog
+        class="lan-dialog"
+        ref={lanDialog}
+        aria-label="Local collaboration room"
+        onCancel={(event) => {
+          event.preventDefault();
+          setLanVisible(false);
+        }}
+      >
+        <LanRoom
+          active={lanVisible()}
+          back={() => setLanVisible(false)}
+          context={lanContext()}
+          project={lanPage() === "/code" ? lanCode()?.project : undefined}
+          busy={
+            lanPage() === "/code"
+              ? (lanCode()?.busy ?? false)
+              : lanPage() === "/design"
+                ? designDirty() ||
+                  activeChats().includes(designSelected() ?? "")
+                : activeChats().includes(selected() ?? "")
+          }
+          changed={() => lanCode()?.changed()}
+          status={(online, unread) => setLanStatus({ online, unread })}
+          imported={(_id, workspace) => {
+            void refreshChats();
+            if (workspace === "design") setLanImports((n) => n + 1);
+          }}
+        />
+      </dialog>
     </div>
   );
 }

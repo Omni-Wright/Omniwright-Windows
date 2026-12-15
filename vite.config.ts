@@ -80,7 +80,7 @@ export default defineConfig(({ command }) => ({
       },
     },
   ],
-  build: { copyPublicDir: false },
+  build: { copyPublicDir: false, manifest: true },
   optimizeDeps: { entries: ["index.html"] },
   resolve: {
     dedupe: ["solid-js"],

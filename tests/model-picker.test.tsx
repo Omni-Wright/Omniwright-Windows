@@ -4,6 +4,72 @@ import { ModelPicker } from "../src/ui/model-picker";
 import { accountFixture, antigravityFixture } from "./account-fixtures";
 beforeEach(() => localStorage.clear());
 describe("chat model picker", () => {
+  it("selects the named orchestrator profile without changing its pinned executor model", () => {
+    const pick = vi.fn();
+    const row = accountFixture("orchestrator", "profile-id", "My team");
+    row.connection.models = [
+      {
+        id: "executor-model",
+        name: "My team",
+        reasoningEfforts: [],
+        recommendedEffort: null,
+      },
+    ];
+    render(() => (
+      <ModelPicker
+        accounts={[row]}
+        value={null}
+        effort={null}
+        disabled={false}
+        onPick={pick}
+      />
+    ));
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Orchestrators" }));
+    expect(
+      screen.getByRole("link", { name: "Manage orchestrators" }),
+    ).toHaveAttribute("href", "#/settings/orchestrators");
+    fireEvent.click(screen.getByRole("option", { name: /My team/ }));
+    expect(pick).toHaveBeenCalledWith(
+      {
+        provider: "orchestrator",
+        accountId: "profile-id",
+        modelId: "executor-model",
+      },
+      undefined,
+    );
+  });
+  it("selects a custom API model from the correct connection", () => {
+    const pick = vi.fn();
+    const account = accountFixture("api", "api-account", "Private API");
+    account.connection.models = [
+      {
+        id: "vendor/model",
+        name: "Custom model",
+        reasoningEfforts: [],
+        recommendedEffort: null,
+        contextWindowTokens: 32768,
+      },
+    ];
+    render(() => (
+      <ModelPicker
+        accounts={[account]}
+        value={null}
+        effort={null}
+        disabled={false}
+        onPick={pick}
+      />
+    ));
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
+    fireEvent.click(screen.getByRole("button", { name: "API models" }));
+    fireEvent.click(screen.getByRole("option", { name: /Custom model/ }));
+    expect(pick).toHaveBeenCalledWith(
+      { provider: "api", accountId: "api-account", modelId: "vendor/model" },
+      undefined,
+    );
+  });
   it("shows only Auto and Advanced first and changes mode without opening model details", () => {
     const auto = vi.fn(),
       pick = vi.fn();

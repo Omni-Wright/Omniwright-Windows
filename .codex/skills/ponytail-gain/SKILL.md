@@ -17,7 +17,7 @@ React repo, bug fixes, security and privacy cases, small apps), 5 runs each,
 against the same agent without the skill. 18 of the tasks have hidden checks
 for correctness and safety. Each figure is the geometric mean of the per-task
 medians. They are measured, not computed from the current repo.
-Source: [upstream benchmark](https://github.com/DietrichGebert/ponytail/blob/96608e078b2d5ea607c5c3b8b5a54d1c1fba6846/benchmarks/results/2026-10-07-agentic.md). This file belongs to the upstream Ponytail repo, not this project.
+Source: [upstream benchmark](https://github.com/DietrichGebert/ponytail/blob/c01848810e995f356b91dfcf5d1d24fa8c5dda67/benchmarks/results/2026-10-07-agentic.md). This benchmark belongs to upstream Ponytail, not this workspace.
 
 ## Scoreboard
 

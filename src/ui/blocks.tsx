@@ -15,6 +15,8 @@ const names: Record<string, string> = {
   google: "Antigravity",
   claude: "Claude Code",
   acp: "Local ACP agent",
+  api: "API models",
+  orchestrator: "Orchestrators",
 };
 export const providerName = (id: string | null | undefined) =>
   names[id || ""] || "Omniwright";

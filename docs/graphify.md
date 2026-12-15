@@ -1,6 +1,6 @@
 # Repository knowledge graph
 
-[Graphify](https://github.com/Graphify-Labs/graphify) is a development tool for exploring the Rust backend, SolidJS frontend, tests and configuration. The official package is `graphifyy`; this repo pins version 0.9.112 in `tools/graphify/requirements.txt`.
+[Graphify](https://github.com/Graphify-Labs/graphify) is a development tool for exploring the Rust backend, SolidJS frontend, tests and configuration across the five Omniwright repositories. The official package is `graphifyy`; this repo pins version 0.9.130 with SQL and Terraform support in `tools/graphify/requirements.txt`.
 
 ## Setup
 
@@ -11,7 +11,11 @@ npm run graphify:setup
 npm run graphify:build
 ```
 
-Setup creates an isolated Python environment under `.tools/graphify/`, installs the project-scoped Codex skill under `.codex/skills/graphify/`, and registers graph guidance in `AGENTS.md` and `.codex/hooks.json`. It does not change your user-level Codex configuration or system PATH. Set `GRAPHIFY_SETUP_PYTHON` to a Python executable path before setup if necessary.
+Run these commands inside any of `Omniwright`, `Omniwright-Code`, `Omniwright-UIUX`, `Omniwright-Image`, or `Omniwright-Video`. All five share the isolated Python environment at `Omniwright/.tools/graphify/`. Setup installs the project-scoped Codex skill and its references under each repository's `.codex/skills/graphify/`, and registers graph guidance in its `AGENTS.md`. It does not change your user-level Codex configuration or system PATH. Set `GRAPHIFY_SETUP_PYTHON` to a Python executable path before setup if necessary. Use Python 3.11.5 or newer within the supported range.
+
+On Windows, setup restores the installed reference folder's inherited repository permissions because upstream stages it in a private temporary directory. This lets sandboxed agents read the skill references.
+
+Each repository has its own `graphify-out/` directory. Queries and updates use the repository where you run the npm command; for a question spanning repositories, query each relevant graph. From the workspace root, use `npm --prefix Omniwright-UIUX run graphify:build`, for example.
 
 To repair a damaged environment without reinstalling the skill or rewriting project instructions, run `npm run graphify:setup -- --repair`. Setup verifies the environment configuration and interpreter, restores missing packages, and checks the SQL and Terraform parsers and dependency consistency.
 
@@ -31,6 +35,6 @@ Names in `explain` and `path` must match graph nodes; an ambiguous name returns 
 
 `graphify-out/` contains `graph.json`, `GRAPH_REPORT.md`, `graph.html` and local caches. These generated files are ignored by Git; each checkout builds its own graph. Run `graphify:update` after source changes. To repeat a complete source scan, use `npm run graphify:build -- --force`.
 
-In a new Codex session, invoke `$graphify` to use the installed skill. On Windows, use `node scripts/graphify.mjs` wherever upstream instructions show the bare `graphify` command. For upstream Python snippets use `.tools/graphify/Scripts/python.exe`; Bash examples need adaptation to PowerShell. The ordinary CLI build and query commands above work without a session reload or parallel agent extraction.
+In a new Codex session, invoke `$graphify` to use the installed skill. Use `npm run graphify -- <command>` wherever upstream instructions show the bare `graphify` command. The equivalent wrapper is `node scripts/graphify.mjs` inside Omniwright, or `node ../Omniwright/scripts/graphify.mjs --repo .` inside a sibling repository. For upstream Python snippets use `Omniwright/.tools/graphify/Scripts/python.exe` with a path relative to your current repository; Bash examples need adaptation to PowerShell. The ordinary CLI build and query commands above work without a session reload or parallel agent extraction.
 
-The Codex PreToolUse hook is intentionally a no-op in this Graphify version; `AGENTS.md` supplies the graph guidance. No Git hooks or background watcher are installed. Graphify remains a developer tool and is not included in the desktop installer.
+`AGENTS.md` supplies the graph guidance. Setup adapts any existing Codex `graphify hook-check` commands to the local wrapper. No Git hooks or background watcher are installed. Graphify remains a developer tool and is not included in the desktop installer.

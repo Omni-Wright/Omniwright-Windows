@@ -66,6 +66,7 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
           components: rustfmt
+      - run: npm run version:check:all
       - run: npm run repos:check
       - run: |
           npm ci

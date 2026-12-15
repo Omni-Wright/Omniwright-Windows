@@ -52,6 +52,10 @@ impl Lifecycle {
                                     && url.port() == Some(1420))
                         })
                         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny);
+                    let modules_app = app.clone();
+                    builder = builder.on_web_resource_request(move |request, response| {
+                        crate::modules::serve(&modules_app, request, response)
+                    });
                     if let Some(profile) = &lifecycle.profile {
                         builder = builder.data_directory(profile.join("webview"));
                     }

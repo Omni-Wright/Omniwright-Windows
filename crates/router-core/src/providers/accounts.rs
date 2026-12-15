@@ -143,6 +143,8 @@ fn empty(provider: &str, id: &str, label: &str, selected: bool) -> ProviderAccou
     }
 }
 pub async fn resolve(db: &Database, provider: &str, id: Option<&str>) -> Result<AccountRef> {
+    if provider == "orchestrator" { return super::orchestrators::resolve(db, id).await; }
+    if provider == "api" { return super::api::resolve(db, id).await; }
     agents::validate_provider(provider)?;
     if let Some(id) = id {
         validate_id(id)?;
@@ -177,8 +179,13 @@ pub async fn resolve(db: &Database, provider: &str, id: Option<&str>) -> Result<
     .await
 }
 pub async fn list(db: &Database) -> Result<Vec<ProviderAccount>> {
-    db.call(|c| {
-        let mut query=c.prepare("SELECT provider,id,label,selected,snapshot FROM provider_accounts ORDER BY provider,created_at,id")?;
+    let mut rows = list_direct(db).await?;
+    rows.extend(super::orchestrators::accounts(db).await?);
+    Ok(rows)
+}
+pub(super) async fn list_direct(db: &Database) -> Result<Vec<ProviderAccount>> {
+    let mut rows = db.call(|c| {
+        let mut query=c.prepare("SELECT provider,id,label,selected,snapshot FROM provider_accounts WHERE provider NOT IN ('api','orchestrator') ORDER BY provider,created_at,id")?;
         let rows=query.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?,r.get::<_,bool>(3)?,r.get::<_,Option<String>>(4)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let mut out=Vec::new();
         for (provider,id,label,selected,snapshot) in rows {
@@ -210,7 +217,9 @@ pub async fn list(db: &Database) -> Result<Vec<ProviderAccount>> {
             out.push(account);
         }
         Ok(out)
-    }).await
+    }).await?;
+    rows.extend(super::api::accounts(db).await?);
+    Ok(rows)
 }
 fn label(value: &str) -> Result<String> {
     let value = value.trim();
@@ -283,6 +292,8 @@ async fn store(db: &Database, account: &ProviderAccount) -> Result<()> {
     store_at_epoch(db, account, None).await.map(|_| ())
 }
 pub async fn inspect(db: &Database, account: AccountRef, refresh: bool) -> Result<ProviderAccount> {
+    if account.provider == "orchestrator" { return super::orchestrators::accounts(db).await?.into_iter().find(|row|row.id==account.id).ok_or_else(||AppError::new("ORCHESTRATOR","Orchestrator not found.")); }
+    if account.provider == "api" { return super::api::accounts(db).await?.into_iter().find(|row|row.id==account.id).ok_or_else(||AppError::new("API_ACCOUNT","API connection not found.")); }
     let requested = time::OffsetDateTime::now_utc();
     let lock = inspection_lock(db, &account, "metadata");
     let mut coalesced = false;

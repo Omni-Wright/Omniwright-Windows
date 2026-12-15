@@ -8,6 +8,7 @@ pub struct Codex {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub context_window: Option<usize>,
+    pub web_search: String,
 }
 impl Codex {
     pub async fn for_chat(
@@ -17,6 +18,7 @@ impl Codex {
     ) -> Result<Self> {
         let config = super::agents::request_connection(db, "openai", model).await?;
         super::agents::validate_effort(&config, model, effort)?;
+        let skills = crate::core::skills::settings(db).await?;
         Ok(Self {
             context_window: Some(crate::context::policy::window(
                 "openai",
@@ -27,6 +29,11 @@ impl Codex {
             )),
             effort: effort.map(str::to_owned),
             model: config.model,
+            web_search: if skills.native_web_search && crate::core::skills::native_tools_allowed() {
+                skills.codex_search_mode
+            } else {
+                "disabled".into()
+            },
         })
     }
     pub async fn configured(db: &crate::database::Database) -> Result<Self> {
@@ -34,6 +41,7 @@ impl Codex {
             context_window: None,
             effort: None,
             model: super::agents::connection(db, "openai").await?.model,
+            web_search: "disabled".into(),
         })
     }
 }
@@ -258,6 +266,9 @@ impl Provider for Codex {
             self.effort.as_deref(),
             self.context_window,
         );
+        if crate::core::skills::native_tools_allowed() {
+            enable_search(&mut args, &self.web_search);
+        }
         let images = crate::core::attachments::materialize(cwd).await?;
         for path in images {
             let index = args.len() - 1;
@@ -310,5 +321,22 @@ mod tests {
         assert!(args.contains(&"forced_login_method=\"chatgpt\"".into()));
         assert!(!args.iter().any(|a| a.contains("dangerously")));
         assert_eq!(args.last().map(String::as_str), Some("-"));
+        let mut enabled = args.clone();
+        enable_search(&mut enabled, "live");
+        assert!(enabled.contains(&"web_search=\"live\"".into()));
+        assert!(enabled.contains(&"read-only".into()));
+        let mut invalid = args.clone();
+        enable_search(&mut invalid, "arbitrary");
+        assert_eq!(args, invalid);
+    }
+}
+fn enable_search(args: &mut [String], mode: &str) {
+    if matches!(mode, "cached" | "live") {
+        if let Some(option) = args
+            .iter_mut()
+            .find(|option| option.as_str() == "web_search=\"disabled\"")
+        {
+            *option = format!("web_search=\"{mode}\"");
+        }
     }
 }

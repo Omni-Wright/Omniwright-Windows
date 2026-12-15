@@ -1,0 +1,194 @@
+name: Native module test, build and R2 release
+on:
+  workflow_call:
+    inputs:
+      module:
+        required: true
+        type: string
+      host-ref:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    outputs:
+      host-sha: ${{ steps.pins.outputs.host }}
+      run-attempt: ${{ steps.pins.outputs.attempt }}
+    runs-on: windows-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: Omniwright
+        shell: pwsh
+    env:
+      CARGO_BUILD_JOBS: 2
+      OMNIWRIGHT_OPTIONAL_MODULES: "1"
+    steps:
+      - name: Validate source selections
+        working-directory: ${{ github.workspace }}
+        env:
+          MODULE: ${{ inputs.module }}
+          HOST_REF: ${{ inputs.host-ref }}
+        run: |
+          if ($env:MODULE -notin @('all','code','uiux','image','video')) { throw 'Invalid module' }
+          if ($env:HOST_REF -ne 'main' -and $env:HOST_REF -notmatch '^[0-9a-f]{40}$') { throw 'Host source must be main or an immutable commit' }
+      - uses: actions/checkout@v7
+        with:
+          repository: Shubhodippal/Omniwright
+          ref: ${{ inputs.host-ref }}
+          path: Omniwright
+          ssh-key: ${{ secrets.HOST_DEPLOY_KEY }}
+          persist-credentials: false
+      - name: Select exact sibling revisions
+        id: pins
+        env:
+          MODULE: ${{ inputs.module }}
+          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          BUILD_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          $hostCommit = git rev-parse HEAD
+          if ($LASTEXITCODE -or $hostCommit -notmatch '^[0-9a-f]{40}$') { throw 'Cannot resolve host commit' }
+          "host=$hostCommit" >> $env:GITHUB_OUTPUT
+          "attempt=$env:BUILD_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+          $lock = Get-Content repositories.lock.json -Raw | ConvertFrom-Json
+          foreach ($name in 'code','uiux','image','video') {
+            $commit = if ($env:MODULE -eq $name) { $env:SOURCE_REF } else { $lock.$name }
+            if ($commit -notmatch '^[0-9a-f]{40}$') { throw "Invalid revision for $name" }
+            "$name=$commit" >> $env:GITHUB_OUTPUT
+          }
+      - uses: actions/checkout@v7
+        with:
+          repository: Shubhodippal/Omniwright-Code
+          ref: ${{ steps.pins.outputs.code }}
+          path: Omniwright-Code
+          ssh-key: ${{ secrets.CODE_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Shubhodippal/Omniwright-UIUX
+          ref: ${{ steps.pins.outputs.uiux }}
+          path: Omniwright-UIUX
+          ssh-key: ${{ secrets.UIUX_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Shubhodippal/Omniwright-Image
+          ref: ${{ steps.pins.outputs.image }}
+          path: Omniwright-Image
+          ssh-key: ${{ secrets.IMAGE_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Shubhodippal/Omniwright-Video
+          ref: ${{ steps.pins.outputs.video }}
+          path: Omniwright-Video
+          ssh-key: ${{ secrets.VIDEO_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: Omniwright/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
+      - name: Install locked JavaScript dependencies
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($name in 'Code','UIUX','Image','Video') {
+            npm --prefix "../Omniwright-$name" ci
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - run: npm run version:check:all
+      - run: npm run repos:check
+      - run: npm run modules:test
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run test:schema
+      - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
+      - name: Build all source engines, optional packs and desktop installer
+        run: npm run desktop:build
+      - name: Exercise built UIUX engine
+        run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
+      - name: Exercise built Images engine
+        run: node ../Omniwright-Image/scripts/verify-graphics-engines.mjs
+      - name: Exercise built Video engine
+        run: node ../Omniwright-Video/scripts/verify-video-native.mjs
+      - name: Native harness and archive verification
+        run: cargo test --workspace --features developer-tools --locked -- --test-threads=1
+      - name: Verify optional modules in the release desktop
+        run: node scripts/verify-modules-native.mjs --release --software-gpu
+      - name: Prepare verified R2 build payload
+        env:
+          RELEASE_MODULE: ${{ inputs.module }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          HOST_SHA: ${{ steps.pins.outputs.host }}
+          BUILD_RUN_ID: ${{ github.run_id }}
+          BUILD_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: node scripts/publish-modules.mjs --prepare
+      - name: Retain tested R2 payload
+        uses: actions/upload-artifact@v7
+        with:
+          name: r2-build-${{ inputs.module }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+          path: Omniwright/artifacts/r2-release/
+      - name: Retain installer and native verification evidence
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-${{ inputs.module }}-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe
+            Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+            Omniwright/artifacts/module-native/*
+  publish:
+    needs: build
+    if: >-
+      (github.event_name == 'push' &&
+        (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    environment: r2-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Shubhodippal/Omniwright
+          ref: ${{ needs.build.outputs.host-sha }}
+          ssh-key: ${{ secrets.HOST_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Check R2 publishing configuration
+        env:
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          test -n "$R2_ACCESS_KEY_ID" || { echo 'Set R2_ACCESS_KEY_ID in this repository r2-release environment'; exit 1; }
+          test -n "$R2_SECRET_ACCESS_KEY" || { echo 'Set R2_SECRET_ACCESS_KEY in this repository r2-release environment'; exit 1; }
+          aws --version
+      - uses: actions/download-artifact@v8
+        with:
+          name: r2-build-${{ inputs.module }}-${{ github.run_id }}-${{ needs.build.outputs.run-attempt }}
+          path: artifacts/r2-release
+      - name: Automatically save verified binaries and module packs in R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID || '45077f9e2f021d9b2e3335096b3fe5fc' }}
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
+          RELEASE_MODULE: ${{ inputs.module }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref }}
+          HOST_SHA: ${{ needs.build.outputs.host-sha }}
+          BUILD_RUN_ID: ${{ github.run_id }}
+          BUILD_RUN_ATTEMPT: ${{ needs.build.outputs.run-attempt }}
+        run: node scripts/publish-modules.mjs

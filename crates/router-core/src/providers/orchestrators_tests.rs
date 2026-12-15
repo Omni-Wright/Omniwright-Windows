@@ -1,0 +1,531 @@
+use super::*;
+use serde_json::json;
+use std::collections::VecDeque;
+
+struct Fake {
+    db: Database,
+    label: &'static str,
+    replies: Mutex<VecDeque<&'static str>>,
+    calls: Arc<Mutex<Vec<(String, String, String)>>>,
+}
+#[async_trait::async_trait]
+impl Provider for Fake {
+    async fn detect(&self) -> ProviderStatus {
+        panic!("No runtime metadata probe should be needed")
+    }
+    async fn execute(
+        &self,
+        prompt: &str,
+        _: Option<&str>,
+        _: &Path,
+        _: Duration,
+        cancel: CancellationToken,
+        on_text: Box<dyn Fn(String) + Send + Sync>,
+    ) -> Result<ProviderReply> {
+        if cancel.is_cancelled() {
+            return Err(AppError::new("CANCELLED", "Stopped"));
+        }
+        let account =
+            accounts::current("api").expect("A direct API account must scope every stage");
+        self.calls
+            .lock()
+            .unwrap()
+            .push((self.label.into(), account.id, prompt.into()));
+        let answer = self
+            .replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("Unexpected extra inference call");
+        if answer == "DISABLE_EXECUTOR" {
+            let profile = list(&self.db).await.unwrap().remove(0);
+            let mut config = super::super::api::config(&self.db).await.unwrap();
+            config
+                .connections
+                .iter_mut()
+                .find(|row| row.id == profile.executor.account_id)
+                .unwrap()
+                .enabled = false;
+            super::super::api::save(&self.db, &serde_json::to_string(&config).unwrap())
+                .await
+                .unwrap();
+        }
+        if answer == "FAIL" {
+            return Err(AppError::new("API_ERROR", "Fixture error"));
+        }
+        if answer == "STALL" {
+            on_text("Partial executor draft".into());
+            cancel.cancelled().await;
+            return Err(AppError::new("CANCELLED", "Stopped"));
+        }
+        on_text(answer.into());
+        Ok(ProviderReply {
+            content: answer.into(),
+            usage: Some(json!({"input_tokens":10,"output_tokens":20})),
+            ..Default::default()
+        })
+    }
+}
+async fn setup() -> (tempfile::TempDir, AppState, Profile) {
+    let temp = tempfile::tempdir().unwrap();
+    let db = Database::open(&temp.path().join("app.db")).await.unwrap();
+    let planner = uuid::Uuid::new_v4().to_string();
+    let executor = uuid::Uuid::new_v4().to_string();
+    super::super::api::save(&db,&json!({"schemaVersion":1,"connections":[
+        {"id":planner,"name":"Planner account","format":"openai-chat","url":"http://localhost:1234/v1/chat/completions","models":[{"id":"planner-model","contextWindow":32768}]},
+        {"id":executor,"name":"Executor account","format":"openai-chat","url":"http://localhost:1235/v1/chat/completions","models":[{"id":"executor-model","contextWindow":65536}]}
+    ]}).to_string()).await.unwrap();
+    let profile = Profile {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: "My team".into(),
+        enabled: true,
+        orchestrator: Target {
+            provider: "api".into(),
+            account_id: planner,
+            model_id: "planner-model".into(),
+            reasoning_effort: None,
+        },
+        executor: Target {
+            provider: "api".into(),
+            account_id: executor,
+            model_id: "executor-model".into(),
+            reasoning_effort: None,
+        },
+        review: true,
+        max_revisions: 2,
+    };
+    save(&db, vec![profile.clone()]).await.unwrap();
+    (temp, AppState::new(db), profile)
+}
+fn fakes(
+    state: &AppState,
+    planner: &[&'static str],
+    executor: &[&'static str],
+) -> Arc<Mutex<Vec<(String, String, String)>>> {
+    let calls = Arc::new(Mutex::new(vec![]));
+    state.test_providers.lock().unwrap().extend([
+        Box::new(Fake {
+            db: state.db.clone(),
+            label: "planner",
+            replies: Mutex::new(planner.iter().copied().collect()),
+            calls: calls.clone(),
+        }) as Box<dyn Provider>,
+        Box::new(Fake {
+            db: state.db.clone(),
+            label: "executor",
+            replies: Mutex::new(executor.iter().copied().collect()),
+            calls: calls.clone(),
+        }) as Box<dyn Provider>,
+    ]);
+    calls
+}
+async fn chat(
+    state: &AppState,
+    profile: &Profile,
+) -> (
+    String,
+    Vec<crate::core::models::Message>,
+    Arc<Mutex<Vec<crate::core::models::ExecutionEvent>>>,
+) {
+    let conversation = state.db.create_conversation(None).await.unwrap();
+    state
+        .db
+        .append(&conversation.id, "user", "Earlier context", "complete")
+        .await
+        .unwrap();
+    let input=serde_json::from_value(json!({"conversationId":conversation.id,"mode":"orchestrator","accountId":profile.id,"modelId":profile.executor.model_id,"content":"Complete the task","workspace":"chat"})).unwrap();
+    let events = Arc::new(Mutex::new(vec![]));
+    let copy = events.clone();
+    let emit: crate::core::chat::Emit = Arc::new(move |event| copy.lock().unwrap().push(event));
+    let (_tx, rx) = tokio::sync::mpsc::channel(1);
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        crate::core::chat::run(
+            state,
+            input,
+            "orchestrator-fixture",
+            emit.clone(),
+            CancellationToken::new(),
+            rx,
+            Arc::new(Mutex::new(emit)),
+        ),
+    )
+    .await
+    .unwrap();
+    let messages = state.db.detail(&conversation.id).await.unwrap().messages;
+    (conversation.id, messages, events)
+}
+#[tokio::test]
+async fn named_profiles_persist_and_invalid_changes_are_atomic_and_manual_only() {
+    let (_root, state, profile) = setup().await;
+    let before = list(&state.db).await.unwrap();
+    assert_eq!(before[0].name, "My team");
+    let mut second = profile.clone();
+    second.id = uuid::Uuid::new_v4().to_string();
+    second.name = "Second team".into();
+    save(&state.db, vec![profile.clone(), second.clone()])
+        .await
+        .unwrap();
+    assert_eq!(accounts(&state.db).await.unwrap().len(), 2);
+    second.name = "  MY TEAM  ".into();
+    assert!(save(&state.db, vec![profile.clone(), second])
+        .await
+        .is_err());
+    assert_eq!(list(&state.db).await.unwrap().len(), 2);
+    let mut invalid = profile.clone();
+    invalid.executor.provider = "orchestrator".into();
+    assert!(save(&state.db, vec![invalid]).await.is_err());
+    let mut invalid = profile.clone();
+    invalid.max_revisions = 3;
+    assert!(save(&state.db, vec![invalid]).await.is_err());
+    assert!(crate::routing::automatic::rank(
+        "hello",
+        None,
+        &super::super::accounts::list(&state.db).await.unwrap(),
+        &Default::default(),
+        0
+    )
+    .is_empty());
+    let mut disabled = profile;
+    disabled.enabled = false;
+    save(&state.db, vec![disabled.clone()]).await.unwrap();
+    assert!(resolve(&state.db, Some(&disabled.id)).await.is_err());
+    state.db.close().await;
+}
+#[tokio::test]
+async fn real_chat_plans_executes_reviews_and_revises_with_exact_scoped_accounts() {
+    let (_root, state, profile) = setup().await;
+    let calls = fakes(
+        &state,
+        &[
+            "Execution plan",
+            r#"{"approved":false,"feedback":"Fix the missing step"}"#,
+            r#"{"approved":true,"feedback":""}"#,
+        ],
+        &["First draft", "Final corrected answer"],
+    );
+    let (_id, messages, events) = chat(&state, &profile).await;
+    let last = messages.last().unwrap();
+    assert_eq!(
+        last.status,
+        "complete",
+        "{:?}",
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == "error")
+            .map(|e| &e.data)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(last.content, "Final corrected answer");
+    assert_eq!(last.model_id.as_deref(), Some("executor-model"));
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 5);
+    assert!(calls[0].2.contains("Earlier context"));
+    assert!(calls[1].2.contains("Execution plan"));
+    assert!(calls[3].2.contains("Fix the missing step"));
+    for (role, id, _) in calls.iter() {
+        assert_eq!(
+            id,
+            if role == "planner" {
+                &profile.orchestrator.account_id
+            } else {
+                &profile.executor.account_id
+            }
+        );
+    }
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| event.kind == "progress"
+            && event.data["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("reviewing")));
+    let counts = state
+        .db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM execution_logs WHERE provider='api' AND outcome='complete'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(counts, 5);
+    state.db.close().await;
+}
+#[tokio::test]
+async fn review_limits_and_malformed_reviews_preserve_drafts_without_false_completion() {
+    for review in [
+        r#"{"approved":false,"feedback":"Missing requirement"}"#,
+        "not valid JSON",
+    ] {
+        let (_root, state, mut profile) = setup().await;
+        profile.max_revisions = 0;
+        save(&state.db, vec![profile.clone()]).await.unwrap();
+        let calls = fakes(&state, &["Plan", review], &["Preserved executor draft"]);
+        let (_id, messages, _events) = chat(&state, &profile).await;
+        let last = messages.last().unwrap();
+        assert_eq!(last.status, "error");
+        assert_eq!(last.content, "Preserved executor draft");
+        assert_eq!(calls.lock().unwrap().len(), 3);
+        state.db.close().await;
+    }
+}
+#[tokio::test]
+async fn plan_only_skips_review_and_missing_models_never_substitute() {
+    let (_root, state, mut profile) = setup().await;
+    profile.review = false;
+    save(&state.db, vec![profile.clone()]).await.unwrap();
+    let calls = fakes(&state, &["Plan"], &["Executed"]);
+    let (_, messages, _) = chat(&state, &profile).await;
+    assert_eq!(messages.last().unwrap().content, "Executed");
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    profile.executor.model_id = "not-the-selected-model".into();
+    save(&state.db, vec![profile.clone()]).await.unwrap();
+    assert!(resolve(&state.db, Some(&profile.id)).await.is_err());
+    let (_, _, events) = chat(&state, &profile).await;
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| event.kind == "error"));
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    state.db.close().await;
+}
+#[tokio::test]
+async fn planner_failure_and_cancellation_do_not_start_the_executor() {
+    for cancelled in [false, true] {
+        let (_root, state, profile) = setup().await;
+        let calls = fakes(&state, &["FAIL"], &[]);
+        let account = resolve(&state.db, Some(&profile.id)).await.unwrap();
+        accounts::within(account, async {
+            let adapter = adapter(&state, Some("executor-model"), None).await.unwrap();
+            let token = CancellationToken::new();
+            if cancelled {
+                token.cancel();
+            }
+            assert!(adapter
+                .stream(
+                    "Task",
+                    None,
+                    Path::new("."),
+                    Duration::from_secs(5),
+                    token,
+                    Arc::new(|_| {})
+                )
+                .await
+                .is_err());
+        })
+        .await;
+        assert!(calls
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(role, _, _)| role == "planner"));
+        state.db.close().await;
+    }
+}
+
+#[tokio::test]
+async fn an_account_disabled_during_planning_stops_before_executor_inference() {
+    let (_root, state, profile) = setup().await;
+    let calls = fakes(&state, &["DISABLE_EXECUTOR"], &[]);
+    let (_, messages, events) = chat(&state, &profile).await;
+    assert_eq!(messages.last().unwrap().status, "error");
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    assert!(events
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|event| event.kind == "error"
+            && event.data["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("disabled")));
+    state.db.close().await;
+}
+
+#[tokio::test]
+async fn compaction_scope_uses_the_executor_without_planning_or_reviewing() {
+    let (_root, state, profile) = setup().await;
+    let calls = fakes(&state, &[], &["Compact checkpoint"]);
+    let account = resolve(&state.db, Some(&profile.id)).await.unwrap();
+    accounts::within(account, async {
+        let adapter = adapter(&state, Some("executor-model"), None).await.unwrap();
+        let result = crate::core::skills::without_native_tools(adapter.stream(
+            "Summarize prior turns",
+            None,
+            Path::new("."),
+            Duration::from_secs(5),
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(result.content, "Compact checkpoint");
+    })
+    .await;
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    assert_eq!(calls.lock().unwrap()[0].0, "executor");
+    state.db.close().await;
+}
+
+#[tokio::test]
+async fn aborted_stages_close_their_account_logs_and_preserve_streamed_drafts() {
+    let (_root, state, profile) = setup().await;
+    fakes(&state, &["Plan"], &["STALL"]);
+    let account = resolve(&state.db, Some(&profile.id)).await.unwrap();
+    let adapter = accounts::within(
+        account.clone(),
+        adapter(&state, Some("executor-model"), None),
+    )
+    .await
+    .unwrap();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let notice = started.clone();
+    let work = tokio::spawn(accounts::within(account, async move {
+        adapter
+            .stream(
+                "Task",
+                None,
+                Path::new("."),
+                Duration::from_secs(5),
+                CancellationToken::new(),
+                Arc::new(move |event| {
+                    if let AgentEvent::TextSnapshot { text } = event {
+                        if text == "Partial executor draft" {
+                            notice.notify_one();
+                        }
+                    }
+                }),
+            )
+            .await
+    }));
+    tokio::time::timeout(Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    work.abort();
+    let _ = work.await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let running = state
+                .db
+                .call(|c| {
+                    Ok(c.query_row(
+                        "SELECT COUNT(*) FROM execution_logs WHERE outcome='running'",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )?)
+                })
+                .await
+                .unwrap();
+            if running == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    state.db.close().await;
+}
+
+#[tokio::test]
+async fn real_http_adapters_keep_planner_and_executor_models_credentials_and_usage_separate() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (_root, state, profile) = setup().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut config = super::super::api::config(&state.db).await.unwrap();
+    for row in &mut config.connections {
+        let role = if row.id == profile.orchestrator.account_id {
+            "planner"
+        } else {
+            "executor"
+        };
+        row.url = format!("http://{address}/{role}");
+        #[cfg(windows)]
+        {
+            row.api_key = format!("fixture-{role}-key");
+        }
+    }
+    super::super::api::save(&state.db, &serde_json::to_string(&config).unwrap())
+        .await
+        .unwrap();
+    let server = tokio::spawn(async move {
+        for (role, answer) in [
+            ("planner", "Plan"),
+            ("executor", "First draft"),
+            (
+                "planner",
+                r#"{"approved":false,"feedback":"Include the correction"}"#,
+            ),
+            ("executor", "Corrected live fixture answer"),
+            ("planner", r#"{"approved":true,"feedback":""}"#),
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = vec![];
+            let mut chunk = [0; 4096];
+            loop {
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert!(n > 0);
+                bytes.extend_from_slice(&chunk[..n]);
+                if let Some(end) = bytes.windows(4).position(|p| p == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
+                    let count = headers
+                        .lines()
+                        .find_map(|line| {
+                            line.strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap();
+                    if bytes.len() >= end + 4 + count {
+                        assert!(headers.starts_with(&format!("post /{role} ")));
+                        #[cfg(windows)]
+                        assert!(
+                            headers.contains(&format!("authorization: bearer fixture-{role}-key"))
+                        );
+                        let body: serde_json::Value =
+                            serde_json::from_slice(&bytes[end + 4..]).unwrap();
+                        assert_eq!(body["model"], format!("{role}-model"));
+                        assert!(body.to_string().contains("Earlier context"));
+                        break;
+                    }
+                }
+                assert!(bytes.len() < 200_000);
+            }
+            let body=json!({"choices":[{"message":{"content":answer},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}).to_string();
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+        }
+    });
+    let (_, messages, events) = chat(&state, &profile).await;
+    assert_eq!(
+        messages.last().unwrap().status,
+        "complete",
+        "{:?}",
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == "error")
+            .map(|e| &e.data)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        messages.last().unwrap().content,
+        "Corrected live fixture answer"
+    );
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+    let (logs,tokens)=state.db.call(|c|Ok(c.query_row("SELECT COUNT(*),SUM(json_extract(token_usage,'$.input_tokens')) FROM execution_logs WHERE provider='api' AND outcome='complete'",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?)).await.unwrap();
+    assert_eq!(logs, 5);
+    assert_eq!(tokens, 50);
+    state.db.close().await;
+}

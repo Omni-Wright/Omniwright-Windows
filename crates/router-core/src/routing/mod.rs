@@ -94,6 +94,14 @@ pub fn decide(
         .filter(|p| p.enabled)
         .map(|p| p.id.clone())
         .collect::<Vec<_>>();
+    if !automatic && desired == "api" {
+        if !available.iter().any(|p|p.id=="api" && p.enabled && p.eligible) { return Err(AppError::new("API_ACCOUNT","Add an enabled API connection and configure its credentials in Providers.")); }
+        return Ok(Decision {provider:"api".into(),category,reason:"You selected a direct API model. This request uses your API provider's billing.".into(),fallbacks:vec![],automatic:false,confirmation_required:false,alternatives,model:None});
+    }
+    if !automatic && desired == "orchestrator" {
+        if !available.iter().any(|p|p.id=="orchestrator" && p.enabled && p.eligible) {return Err(AppError::new("ORCHESTRATOR","Choose an enabled orchestrator whose exact models are available."));}
+        return Ok(Decision {provider:"orchestrator".into(),category,reason:"You selected a named orchestrator. Its exact orchestrator and executor models are fixed in Settings; each stage uses its selected account's billing.".into(),fallbacks:vec![],automatic:false,confirmation_required:false,alternatives,model:None});
+    }
     if !automatic && desired == "acp" {
         if !available
             .iter()

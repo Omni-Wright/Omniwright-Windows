@@ -168,7 +168,7 @@ try {
   await page.screenshot({ path: "artifacts/settings-native-context.png" });
   assert.deepEqual(errors, []);
   const report = {
-    version: "1.7.4",
+    version: await invoke("plugin:app|version"),
     realReleaseWindow: page.url().includes("tauri.localhost"),
     realNativeWindow: true,
     isolatedQaProfile: true,

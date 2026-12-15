@@ -109,7 +109,7 @@ export function ModelPicker(props: {
   const activeFilter = createMemo(
     () =>
       filter() ||
-      ["openai", "claude", "google"].find((provider) =>
+      ["openai", "claude", "google", "api", "orchestrator"].find((provider) =>
         entries().some((entry) => entry.provider === provider),
       ) ||
       "openai",
@@ -332,6 +332,8 @@ export function ModelPicker(props: {
                     ["openai", "OpenAI Codex"],
                     ["claude", "Claude Code"],
                     ["google", "Antigravity"],
+                    ["api", "API models"],
+                    ["orchestrator", "Orchestrators"],
                   ]}
                 >
                   {([value, label]) => (
@@ -394,6 +396,16 @@ export function ModelPicker(props: {
                     </button>
                   </Show>
                 </div>
+                <Show when={activeFilter() === "api"}>
+                  <a class="api-models-link" href="#/settings/providers/api">
+                    Manage API models
+                  </a>
+                </Show>
+                <Show when={activeFilter() === "orchestrator"}>
+                  <a class="api-models-link" href="#/settings/orchestrators">
+                    Manage orchestrators
+                  </a>
+                </Show>
                 <div class="model-results" role="listbox" aria-label="Models">
                   <For each={results().slice(0, 100)}>
                     {(entry) => (

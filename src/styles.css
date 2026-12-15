@@ -2288,6 +2288,18 @@ kbd {
   background-color: currentColor;
   mask: url("/providers/codex.svg") center / contain no-repeat;
 }
+.provider-logo-api::after {
+  content: "API";
+  font-size: 9px;
+  font-weight: 700;
+}
+.provider-logo-orchestrator::after { content: "O"; font-size: 12px; font-weight: 700; }
+.api-models-link {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 8px 12px;
+  text-decoration: underline;
+}
 .provider-logo-claude {
   background-image: url("/providers/claude.svg");
 }

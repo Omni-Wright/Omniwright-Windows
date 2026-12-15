@@ -1,6 +1,7 @@
 // Synthetic IPC and model responses; the bundled Rust editor runs its actual compiled code.
 import { render } from "solid-js/web";
 import { Design } from "@omniwright/core/src/ui/design.tsx";
+import { refreshModules } from "@omniwright/core/src/ui/modules.tsx";
 import { accountFixture } from "@omniwright/core/tests/account-fixtures.ts";
 import { designPlanFixture } from "@omniwright/core/tests/design-plan-fixture.ts";
 import "@omniwright/core/src/styles.css";
@@ -29,6 +30,16 @@ win.__TAURI_INTERNALS__ = {
   transformCallback: () => 1,
   unregisterCallback: () => {},
   invoke: async (command: string, args: any = {}) => {
+    if (command === "desktop_modules")
+      return ["code", "uiux", "image", "video"].map((id) => ({
+        id,
+        version: "0.1.0",
+        available: true,
+        installed: true,
+        bundled: true,
+        bytes: 0,
+        pendingRestart: false,
+      }));
     if (command === "export_artwork") {
       if (win.cancelExport) return null;
       const link = document.createElement("a");
@@ -244,6 +255,7 @@ document.body.style.margin = "0";
 document.body.style.height = "100vh";
 document.body.style.fontFamily = "system-ui, sans-serif";
 document.documentElement.dataset.theme = "dark";
+await refreshModules();
 render(
   () => (
     <div

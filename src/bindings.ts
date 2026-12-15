@@ -552,6 +552,8 @@ export type PermissionRequest = {
   options: Array<PermissionOption>;
 };
 export type AgentEvent =
+  | { kind: "progress"; text: string }
+  | { kind: "text_snapshot"; text: string }
   | { kind: "text"; delta: string }
   | { kind: "reasoning"; delta: string }
   | { kind: "tool"; id: string; title: string; status: string }

@@ -1,0 +1,53 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import worker from "../deploy/modules/worker.mjs";
+test("R2 route serves only immutable module keys and handles missing modules without caching failures", async () => {
+  const key = "modules/windows-x64/" + "a".repeat(64) + "/code-0.1.0.tar.gz";
+  const seen = [];
+  const env = {
+    MODULES: {
+      get: async (path) => {
+        seen.push(path);
+        return { body: "module bytes", size: 12, httpEtag: '"test"' };
+      },
+    },
+  };
+  const result = await worker.fetch(
+    new Request("https://omniwright.in/" + key),
+    env,
+  );
+  assert.equal(result.status, 200);
+  assert.equal(await result.text(), "module bytes");
+  assert.equal(
+    result.headers.get("cache-control"),
+    "public, max-age=31536000, immutable",
+  );
+  assert.deepEqual(seen, [key]);
+  const head = await worker.fetch(
+    new Request("https://omniwright.in/" + key, { method: "HEAD" }),
+    env,
+  );
+  assert.equal(await head.text(), "");
+  assert.equal(head.headers.get("content-length"), "12");
+  for (const url of [
+    "https://omniwright.in/private.db",
+    "https://other.invalid/" + key,
+    "https://omniwright.in/modules/windows-x64/latest/code.tar.gz",
+  ])
+    assert.equal((await worker.fetch(new Request(url), env)).status, 404);
+  assert.equal(
+    (
+      await worker.fetch(
+        new Request("https://omniwright.in/" + key, { method: "PUT" }),
+        env,
+      )
+    ).status,
+    404,
+  );
+  const missing = await worker.fetch(
+    new Request("https://omniwright.in/" + key),
+    { MODULES: { get: async () => null } },
+  );
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get("cache-control"), "no-store");
+});

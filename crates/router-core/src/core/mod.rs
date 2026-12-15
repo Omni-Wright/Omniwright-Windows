@@ -32,6 +32,7 @@ pub mod git_hosts;
 pub mod interaction;
 pub mod models;
 pub mod state;
+pub mod skills;
 
 #[path = "../../../../../Omniwright-Code/crates/router-core/src/core/git_identities.rs"]
 pub mod git_identities;

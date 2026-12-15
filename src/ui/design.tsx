@@ -7,6 +7,9 @@ import {
   on,
   onCleanup,
   Show,
+  lazy,
+  Suspense,
+  ErrorBoundary,
 } from "solid-js";
 import {
   ArrowLeft,
@@ -20,8 +23,17 @@ import {
 import type { ChatProps } from "./chat";
 import { call, errorMessage } from "./api";
 
-import { DesignStudio } from "@omniwright/uiux/src/ui/design-studio.tsx";
-import { copyVideoMedia } from "@omniwright/video/src/ui/video-editor.tsx";
+import { moduleAvailable, moduleForKind } from "./modules";
+const DesignStudio = lazy(() =>
+  import("@omniwright/uiux/src/ui/design-studio.tsx").then((module) => ({
+    default: module.DesignStudio,
+  })),
+);
+const copyVideoMedia = async (source: string, target: string) =>
+  (await import("@omniwright/video/src/ui/video-editor.tsx")).copyVideoMedia(
+    source,
+    target,
+  );
 import { DesignReview } from "./design-review";
 import type { StudioBridge } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 import { loadGraphicsCore } from "@omniwright/image/src/ui/graphics-runtime.ts";
@@ -63,6 +75,7 @@ export function Design(
   props: Omit<ChatProps, "selected" | "select"> & {
     active: boolean;
     createRequest: number;
+    importedRequest?: number;
     onDirty?: (dirty: boolean) => void;
     onReleaseCheck?: (check: () => Promise<boolean>) => void;
     onSelected?: (id: string | null) => void;
@@ -139,7 +152,7 @@ export function Design(
   let flushStudio: (() => Promise<void>) | undefined;
   const [activeStudio, setActiveStudio] = createSignal<StudioBridge>();
   createEffect(() => {
-    if (creating() && kind() === "images")
+    if (creating() && kind() === "images" && moduleAvailable("image"))
       void loadGraphicsCore("images").catch(() => {});
   });
 
@@ -168,9 +181,14 @@ export function Design(
         setProjects(result);
         // Warm only the most recently used editor. Starting both competes for WebAssembly compilation.
         if (props.active && !studioLoaded() && !project()) {
-          if (result[0] && designEngine(result[0].kind) === "images")
+          if (
+            result[0] &&
+            designEngine(result[0].kind) === "images" &&
+            moduleAvailable("image")
+          )
             void loadGraphicsCore("images").catch(() => {});
-          else if (result[0]?.kind !== "video") setStudioLoaded(true);
+          else if (result[0]?.kind !== "video" && moduleAvailable("uiux"))
+            setStudioLoaded(true);
         }
       }
     } catch (error) {
@@ -192,6 +210,15 @@ export function Design(
       () => props.createRequest,
       () => {
         if (props.active && !locked() && !removing()) setCreating(true);
+      },
+      { defer: true },
+    ),
+  );
+  createEffect(
+    on(
+      () => props.importedRequest,
+      () => {
+        void list();
       },
       { defer: true },
     ),
@@ -233,6 +260,12 @@ export function Design(
     setNotice("");
     try {
       const value = await call("get_design_project", { id });
+      if (!moduleAvailable(moduleForKind(value.kind))) {
+        setNotice(
+          "Install or enable this editor in Settings → Plugins, then restart Omniwright.",
+        );
+        return;
+      }
       if (version === openVersion) {
         if (discard) setDiscardSession(studioVersion() + 1);
         useProject(value);
@@ -247,6 +280,10 @@ export function Design(
     event.preventDefault();
     const form = new FormData(event.currentTarget as HTMLFormElement);
     if (!name().trim() || locked()) return;
+    if (!moduleAvailable(moduleForKind(kind()))) {
+      setNotice("Install or enable this editor in Settings → Plugins.");
+      return;
+    }
     setLoading(true);
     try {
       await flushStudio?.();
@@ -420,7 +457,10 @@ export function Design(
                     <button
                       class="design-project-open"
                       onPointerEnter={() => {
-                        if (designEngine(item.kind) === "images")
+                        if (
+                          designEngine(item.kind) === "images" &&
+                          moduleAvailable("image")
+                        )
                           void loadGraphicsCore("images").catch(() => {});
                       }}
                       aria-label={`Open ${item.name}`}
@@ -594,43 +634,55 @@ export function Design(
           aria-hidden={!project()}
           inert={!project()}
         >
-          <DesignStudio
-            project={project()}
-            session={studioVersion()}
-            initialImage={initialImage()}
-            discardSession={discardSession()}
-            onSaveError={() => setFailed(true)}
-            chat={props}
-            showAgent={showAgent()}
-            save={async (next) => {
-              const id = project()!.id;
-              setPending((value) => value + 1);
-              try {
-                const result = await call("save_design_project", {
-                  id,
-                  revision: serverRevision,
-                  document: next,
-                });
-                serverRevision = result.revision;
-                if (initialImage()?.id === id) setInitialImage(undefined);
-                setProject(result);
-                setDocument(result.document);
-                setFailed(false);
-              } catch (error) {
-                setFailed(true);
-                throw error;
-              } finally {
-                setPending((value) => value - 1);
-              }
-            }}
-            onBusy={setBusy}
-            onDirty={setDraftActive}
-            onNotice={setNotice}
-            onReady={(flush, current) => {
-              flushStudio = flush;
-              setActiveStudio(current);
-            }}
-          />
+          <ErrorBoundary
+            fallback={
+              <div role="alert">
+                The editor could not load. Restart Omniwright or reinstall it in{" "}
+                <a href="#/settings/plugins">Plugins</a>. Saved projects remain
+                on this device.
+              </div>
+            }
+          >
+            <Suspense fallback={<div role="status">Loading editor…</div>}>
+              <DesignStudio
+                project={project()}
+                session={studioVersion()}
+                initialImage={initialImage()}
+                discardSession={discardSession()}
+                onSaveError={() => setFailed(true)}
+                chat={props}
+                showAgent={showAgent()}
+                save={async (next) => {
+                  const id = project()!.id;
+                  setPending((value) => value + 1);
+                  try {
+                    const result = await call("save_design_project", {
+                      id,
+                      revision: serverRevision,
+                      document: next,
+                    });
+                    serverRevision = result.revision;
+                    if (initialImage()?.id === id) setInitialImage(undefined);
+                    setProject(result);
+                    setDocument(result.document);
+                    setFailed(false);
+                  } catch (error) {
+                    setFailed(true);
+                    throw error;
+                  } finally {
+                    setPending((value) => value - 1);
+                  }
+                }}
+                onBusy={setBusy}
+                onDirty={setDraftActive}
+                onNotice={setNotice}
+                onReady={(flush, current) => {
+                  flushStudio = flush;
+                  setActiveStudio(current);
+                }}
+              />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </Show>
       <Show when={notice()}>
@@ -729,7 +781,17 @@ export function Design(
                 }
               >
                 <For each={Object.entries(designProjectTypes)}>
-                  {([value, label]) => <option value={value}>{label}</option>}
+                  {([value, label]) => (
+                    <option
+                      value={value}
+                      disabled={!moduleAvailable(moduleForKind(value))}
+                    >
+                      {label}
+                      {!moduleAvailable(moduleForKind(value))
+                        ? " · Install plugin"
+                        : ""}
+                    </option>
+                  )}
                 </For>
               </select>
             </label>

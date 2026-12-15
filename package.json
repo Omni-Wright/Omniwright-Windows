@@ -1,14 +1,16 @@
 {
   "name": "omniwright-desktop",
-  "version": "1.7.4",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "design:prepare": "node ../Omniwright-UIUX/scripts/prepare-design-studio.mjs && node ../Omniwright-Image/scripts/prepare-graphics-engines.mjs && node ../Omniwright-Video/scripts/prepare-video-engine.mjs",
-    "predev": "npm run design:prepare",
-    "prebuild": "npm run design:prepare",
+    "predev": "npm run version:check && npm run design:prepare",
+    "prebuild": "npm run version:check && npm run design:prepare",
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
-    "build": "tsc --noEmit && vite build && node scripts/verify-design-branding.mjs --bundle && node scripts/verify-product-branding.mjs",
+    "build": "tsc --noEmit && vite build && node scripts/verify-design-branding.mjs --bundle && node scripts/verify-product-branding.mjs && node scripts/module-packs.mjs",
+    "modules:pack": "node scripts/module-packs.mjs",
+    "modules:test": "node --test scripts/module-packs.test.mjs scripts/module-worker.test.mjs scripts/publish-modules.test.mjs scripts/module-workflows.test.mjs",
     "desktop:dev": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs dev",
     "desktop:build": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs build --target x86_64-pc-windows-msvc --bundles nsis",
     "native:test": "node scripts/native.mjs cargo test --workspace --features developer-tools",
@@ -29,7 +31,12 @@
     "graphify": "node scripts/graphify.mjs",
     "graphify:build": "node scripts/graphify.mjs build",
     "graphify:update": "node scripts/graphify.mjs update .",
-    "repos:check": "node --test scripts/repositories.test.mjs"
+    "repos:check": "node --test scripts/repositories.test.mjs scripts/version.test.mjs",
+    "version:check": "node scripts/version.mjs check --repo Omniwright",
+    "version:check:all": "node scripts/version.mjs check --all",
+    "version:sync": "node scripts/version.mjs sync --repo Omniwright",
+    "version:fix": "node scripts/version.mjs fix --repo Omniwright",
+    "version:feature": "node scripts/version.mjs feature --repo Omniwright"
   },
   "dependencies": {
     "@tanstack/solid-virtual": "3.13.53",
