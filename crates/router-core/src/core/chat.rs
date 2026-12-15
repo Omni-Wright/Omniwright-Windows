@@ -156,7 +156,10 @@ pub fn validate(input: &ChatInput) -> Result<()> {
         ));
     }
     if let Some(account) = &input.account_id {
-        if !matches!(input.mode.as_str(), "openai" | "google" | "claude" | "api" | "orchestrator") {
+        if !matches!(
+            input.mode.as_str(),
+            "openai" | "google" | "claude" | "api" | "orchestrator"
+        ) {
             return Err(AppError::new(
                 "ACCOUNT",
                 "Choose a provider for this account.",
@@ -165,8 +168,10 @@ pub fn validate(input: &ChatInput) -> Result<()> {
         accounts::validate_id(account)?;
     }
     if let Some(model) = &input.model_id {
-        if !matches!(input.mode.as_str(), "openai" | "google" | "claude" | "api" | "orchestrator")
-            || !crate::providers::agents::valid_model(model)
+        if !matches!(
+            input.mode.as_str(),
+            "openai" | "google" | "claude" | "api" | "orchestrator"
+        ) || !crate::providers::agents::valid_model(model)
         {
             return Err(AppError::new(
                 "VALIDATION",
@@ -351,7 +356,10 @@ pub async fn run(
         .is_some_and(|reply| reply.kind == super::interaction::InteractionReplyKind::Cancel)
     {
         None
-    } else if matches!(input.mode.as_str(), "openai" | "google" | "claude" | "api" | "orchestrator") {
+    } else if matches!(
+        input.mode.as_str(),
+        "openai" | "google" | "claude" | "api" | "orchestrator"
+    ) {
         match accounts::resolve(&state.db, &input.mode, input.account_id.as_deref()).await {
             Ok(account) => Some(account),
             Err(error) => {
@@ -390,7 +398,9 @@ pub async fn chat_provider(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<Box<dyn Provider>> {
-    if provider == "orchestrator" { return Box::pin(providers::orchestrators::adapter(state, model, effort)).await; }
+    if provider == "orchestrator" {
+        return Box::pin(providers::orchestrators::adapter(state, model, effort)).await;
+    }
     #[cfg(test)]
     if let Some(fake) = state.test_providers.lock().unwrap().pop_front() {
         return Ok(fake);

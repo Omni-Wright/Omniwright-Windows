@@ -30,6 +30,17 @@ test("each repository owns a complete build and automatic R2 publisher with PR u
     assert.match(workflow, new RegExp(`RELEASE_MODULE: ${module}`));
     assert.match(workflow, /node scripts\/publish-modules.mjs --prepare/);
     assert.match(workflow, /secrets.R2_SECRET_ACCESS_KEY/);
+    assert.match(workflow, /repository: Omni-Wright\/Omniwright-Windows/);
+    assert.match(workflow, /uses: actions\/create-github-app-token@v3/);
+    assert.match(workflow, /permission-contents: read/);
+    assert.match(
+      workflow,
+      /token: \$\{\{ steps.ci-token.outputs.token \|\| github.token \}\}/,
+    );
+    assert(
+      !workflow.includes("Shubhodippal/"),
+      "Transferred repositories must use the current organization",
+    );
     assert.match(
       workflow,
       /BUILD_RUN_ATTEMPT: \$\{\{ needs.build.outputs.run-attempt \}\}/,

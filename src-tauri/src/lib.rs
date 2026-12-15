@@ -8,8 +8,8 @@ pub mod commands;
 mod documents;
 mod lan;
 mod lan_shares;
-mod modules;
 mod lifecycle;
+mod modules;
 mod provider_commands;
 mod updates;
 mod workspace;
@@ -106,7 +106,9 @@ pub fn run() {
             );
             app.manage(android);
             app.manage(lan::Hub::default());
-            app.manage(std::sync::Arc::new(modules::Modules::open(directory.join("modules"))?));
+            app.manage(std::sync::Arc::new(modules::Modules::open(
+                directory.join("modules"),
+            )?));
             let lifecycle = lifecycle::Lifecycle::new(profile);
             app.manage(lifecycle.clone());
             let open = MenuItem::with_id(app, "open", "Open Omniwright", true, None::<&str>)?;

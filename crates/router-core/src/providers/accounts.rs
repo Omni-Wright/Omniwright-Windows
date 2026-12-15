@@ -143,8 +143,12 @@ fn empty(provider: &str, id: &str, label: &str, selected: bool) -> ProviderAccou
     }
 }
 pub async fn resolve(db: &Database, provider: &str, id: Option<&str>) -> Result<AccountRef> {
-    if provider == "orchestrator" { return super::orchestrators::resolve(db, id).await; }
-    if provider == "api" { return super::api::resolve(db, id).await; }
+    if provider == "orchestrator" {
+        return super::orchestrators::resolve(db, id).await;
+    }
+    if provider == "api" {
+        return super::api::resolve(db, id).await;
+    }
     agents::validate_provider(provider)?;
     if let Some(id) = id {
         validate_id(id)?;
@@ -292,8 +296,20 @@ async fn store(db: &Database, account: &ProviderAccount) -> Result<()> {
     store_at_epoch(db, account, None).await.map(|_| ())
 }
 pub async fn inspect(db: &Database, account: AccountRef, refresh: bool) -> Result<ProviderAccount> {
-    if account.provider == "orchestrator" { return super::orchestrators::accounts(db).await?.into_iter().find(|row|row.id==account.id).ok_or_else(||AppError::new("ORCHESTRATOR","Orchestrator not found.")); }
-    if account.provider == "api" { return super::api::accounts(db).await?.into_iter().find(|row|row.id==account.id).ok_or_else(||AppError::new("API_ACCOUNT","API connection not found.")); }
+    if account.provider == "orchestrator" {
+        return super::orchestrators::accounts(db)
+            .await?
+            .into_iter()
+            .find(|row| row.id == account.id)
+            .ok_or_else(|| AppError::new("ORCHESTRATOR", "Orchestrator not found."));
+    }
+    if account.provider == "api" {
+        return super::api::accounts(db)
+            .await?
+            .into_iter()
+            .find(|row| row.id == account.id)
+            .ok_or_else(|| AppError::new("API_ACCOUNT", "API connection not found."));
+    }
     let requested = time::OffsetDateTime::now_utc();
     let lock = inspection_lock(db, &account, "metadata");
     let mut coalesced = false;

@@ -49,7 +49,7 @@ function fixture(module = "code") {
     JSON.stringify({ passed: true, build: catalog.build }),
   );
   const repo = {
-    all: "Omniwright",
+    all: "Omniwright-Windows",
     code: "Omniwright-Code",
     uiux: "Omniwright-UIUX",
     image: "Omniwright-Image",
@@ -57,7 +57,7 @@ function fixture(module = "code") {
   }[module];
   const env = {
     RELEASE_MODULE: module,
-    SOURCE_REPOSITORY: "Shubhodippal/" + repo,
+    SOURCE_REPOSITORY: "Omni-Wright/" + repo,
     SOURCE_SHA: "b".repeat(40),
     HOST_SHA: "c".repeat(40),
     SOURCE_REF: "refs/heads/main",

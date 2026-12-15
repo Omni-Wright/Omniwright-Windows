@@ -387,7 +387,11 @@ pub fn managed() -> bool {
     MANAGED.get().is_some()
 }
 pub fn workspace(provider: &str) -> Result<tempfile::TempDir> {
-    if matches!(provider, "api" | "orchestrator") { return Ok(tempfile::Builder::new().prefix("model-request-").tempdir()?); }
+    if matches!(provider, "api" | "orchestrator") {
+        return Ok(tempfile::Builder::new()
+            .prefix("model-request-")
+            .tempdir()?);
+    }
     if let Some(layout) = MANAGED.get() {
         crate::providers::agents::validate_provider(provider)?;
         layout.prepare_provider(provider)?;

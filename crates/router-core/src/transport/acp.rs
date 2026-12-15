@@ -36,8 +36,12 @@ pub struct PermissionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentEvent {
-    Progress { text: String },
-    TextSnapshot { text: String },
+    Progress {
+        text: String,
+    },
+    TextSnapshot {
+        text: String,
+    },
     Text {
         delta: String,
     },

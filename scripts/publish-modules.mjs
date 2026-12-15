@@ -15,7 +15,7 @@ import { ids, safePath } from "./module-packs.mjs";
 import { fileURLToPath } from "node:url";
 
 const products = {
-  all: "Omniwright",
+  all: "Omniwright-Windows",
   code: "Omniwright-Code",
   uiux: "Omniwright-UIUX",
   image: "Omniwright-Image",
@@ -28,7 +28,7 @@ function identity(env) {
   const selected = env.RELEASE_MODULE;
   if (
     !products[selected] ||
-    env.SOURCE_REPOSITORY !== `Shubhodippal/${products[selected]}` ||
+    env.SOURCE_REPOSITORY !== `Omni-Wright/${products[selected]}` ||
     !/^[a-f0-9]{40}$/.test(env.SOURCE_SHA ?? "") ||
     !/^[a-f0-9]{40}$/.test(env.HOST_SHA ?? "") ||
     !/^refs\/(heads|tags|pull)\/[A-Za-z0-9_./-]+$/.test(env.SOURCE_REF ?? "") ||

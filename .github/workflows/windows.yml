@@ -11,7 +11,22 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Create short-lived read-only source token
+        if: vars.CI_APP_ID != ''
+        id: ci-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: Omni-Wright
+          repositories: |
+            Omniwright-Windows
+            Omniwright-Code
+            Omniwright-UIUX
+            Omniwright-Image
+            Omniwright-Video
+          permission-contents: read
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           path: Omniwright
@@ -26,38 +41,42 @@ jobs:
             "$module=$commit" >> $env:GITHUB_OUTPUT
           }
       - name: Check out Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          repository: Shubhodippal/Omniwright-Code
+          repository: Omni-Wright/Omniwright-Code
           ref: ${{ steps.pins.outputs.code }}
           path: Omniwright-Code
-          ssh-key: ${{ secrets.CODE_DEPLOY_KEY }}
+          token: ${{ steps.ci-token.outputs.token || github.token }}
+          ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.CODE_DEPLOY_KEY || '' }}
           persist-credentials: false
       - name: Check out UIUX
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          repository: Shubhodippal/Omniwright-UIUX
+          repository: Omni-Wright/Omniwright-UIUX
           ref: ${{ steps.pins.outputs.uiux }}
           path: Omniwright-UIUX
-          ssh-key: ${{ secrets.UIUX_DEPLOY_KEY }}
+          token: ${{ steps.ci-token.outputs.token || github.token }}
+          ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.UIUX_DEPLOY_KEY || '' }}
           persist-credentials: false
       - name: Check out Image
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          repository: Shubhodippal/Omniwright-Image
+          repository: Omni-Wright/Omniwright-Image
           ref: ${{ steps.pins.outputs.image }}
           path: Omniwright-Image
-          ssh-key: ${{ secrets.IMAGE_DEPLOY_KEY }}
+          token: ${{ steps.ci-token.outputs.token || github.token }}
+          ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.IMAGE_DEPLOY_KEY || '' }}
           persist-credentials: false
       - name: Check out Video
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          repository: Shubhodippal/Omniwright-Video
+          repository: Omni-Wright/Omniwright-Video
           ref: ${{ steps.pins.outputs.video }}
           path: Omniwright-Video
-          ssh-key: ${{ secrets.VIDEO_DEPLOY_KEY }}
+          token: ${{ steps.ci-token.outputs.token || github.token }}
+          ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.VIDEO_DEPLOY_KEY || '' }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -85,7 +104,7 @@ jobs:
       - run: node ../Omniwright-Video/scripts/verify-video-native.mjs
       - run: cargo build --locked -p omniwright-desktop --bin omniwright
       - run: node scripts/verify-design-native.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: design-checks-${{ github.sha }}
@@ -101,7 +120,7 @@ jobs:
       - run: cargo test --workspace --features developer-tools --locked
       - run: npm run desktop:build
       - run: node scripts/verify-design-native.mjs --release
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: design-release-checks-${{ github.sha }}
@@ -109,7 +128,7 @@ jobs:
             Omniwright/artifacts/system-repair/ui-ux-*
             Omniwright/artifacts/images-native
             Omniwright/artifacts/video-native
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Omniwright-Windows-x64
           path: |

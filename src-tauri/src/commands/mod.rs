@@ -788,10 +788,11 @@ async fn compact_conversation(
         )
         .await?;
         state.db.detail(&conversation_id).await?;
-        if !matches!(provider.as_str(), "api" | "orchestrator") && !settings
-            .providers
-            .iter()
-            .any(|p| p.provider_id == provider && p.enabled)
+        if !matches!(provider.as_str(), "api" | "orchestrator")
+            && !settings
+                .providers
+                .iter()
+                .any(|p| p.provider_id == provider && p.enabled)
         {
             return Err(AppError::new(
                 "PROVIDER_DISABLED",
@@ -799,9 +800,22 @@ async fn compact_conversation(
             ));
         }
         let adapter: Box<dyn Provider> = if provider == "orchestrator" {
-            Box::pin(crate::core::chat::chat_provider(&state,&provider,Some(&model_id),reasoning_effort.as_deref())).await?
+            Box::pin(crate::core::chat::chat_provider(
+                &state,
+                &provider,
+                Some(&model_id),
+                reasoning_effort.as_deref(),
+            ))
+            .await?
         } else if provider == "api" {
-            Box::new(crate::providers::api::Api::for_chat(&state.db,Some(&model_id),reasoning_effort.as_deref()).await?)
+            Box::new(
+                crate::providers::api::Api::for_chat(
+                    &state.db,
+                    Some(&model_id),
+                    reasoning_effort.as_deref(),
+                )
+                .await?,
+            )
         } else if provider == "openai" {
             Box::new(
                 Codex::for_chat(&state.db, Some(&model_id), reasoning_effort.as_deref()).await?,

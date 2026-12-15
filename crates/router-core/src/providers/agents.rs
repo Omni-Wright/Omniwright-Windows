@@ -126,12 +126,28 @@ pub fn binary(config: &AgentConnection) -> Option<PathBuf> {
 }
 pub async fn connection(db: &Database, provider: &str) -> Result<AgentConnection> {
     if provider == "orchestrator" {
-        let selected = match super::accounts::current(provider) {Some(account)=>account,None=>super::orchestrators::resolve(db,None).await?};
-        return super::orchestrators::accounts(db).await?.into_iter().find(|row|row.id==selected.id).map(|row|row.connection).ok_or_else(||AppError::new("ORCHESTRATOR","Orchestrator not found."));
+        let selected = match super::accounts::current(provider) {
+            Some(account) => account,
+            None => super::orchestrators::resolve(db, None).await?,
+        };
+        return super::orchestrators::accounts(db)
+            .await?
+            .into_iter()
+            .find(|row| row.id == selected.id)
+            .map(|row| row.connection)
+            .ok_or_else(|| AppError::new("ORCHESTRATOR", "Orchestrator not found."));
     }
     if provider == "api" {
-        let selected = match super::accounts::current("api") {Some(account)=>account,None=>super::api::resolve(db,None).await?};
-        return super::api::accounts(db).await?.into_iter().find(|row|row.id==selected.id).map(|row|row.connection).ok_or_else(||AppError::new("API_ACCOUNT","API connection not found."));
+        let selected = match super::accounts::current("api") {
+            Some(account) => account,
+            None => super::api::resolve(db, None).await?,
+        };
+        return super::api::accounts(db)
+            .await?
+            .into_iter()
+            .find(|row| row.id == selected.id)
+            .map(|row| row.connection)
+            .ok_or_else(|| AppError::new("API_ACCOUNT", "API connection not found."));
     }
     validate_provider(provider)?;
     let id = provider.to_owned();

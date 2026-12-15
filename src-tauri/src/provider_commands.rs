@@ -268,19 +268,36 @@ pub async fn api_models_json(state: State<'_, AppState>) -> Result<String> {
     router_core::providers::api::json(&state.db).await
 }
 #[tauri::command]
-pub async fn orchestrators(state: State<'_, AppState>) -> Result<Vec<router_core::providers::orchestrators::Profile>> {
+pub async fn orchestrators(
+    state: State<'_, AppState>,
+) -> Result<Vec<router_core::providers::orchestrators::Profile>> {
     router_core::providers::orchestrators::list(&state.db).await
 }
 #[tauri::command]
-pub async fn skill_settings(state:State<'_,AppState>)->Result<router_core::core::skills::SkillSettings>{router_core::core::skills::settings(&state.db).await}
+pub async fn skill_settings(
+    state: State<'_, AppState>,
+) -> Result<router_core::core::skills::SkillSettings> {
+    router_core::core::skills::settings(&state.db).await
+}
 #[tauri::command]
-pub async fn save_skill_settings(state:State<'_,AppState>,settings:router_core::core::skills::SkillSettings)->Result<router_core::core::skills::SkillSettings>{let _guard=state.reserve_metadata()?;router_core::core::skills::save(&state.db,settings).await}
+pub async fn save_skill_settings(
+    state: State<'_, AppState>,
+    settings: router_core::core::skills::SkillSettings,
+) -> Result<router_core::core::skills::SkillSettings> {
+    let _guard = state.reserve_metadata()?;
+    router_core::core::skills::save(&state.db, settings).await
+}
 #[tauri::command]
-pub fn builtin_skills()->serde_json::Value{serde_json::json!(router_core::core::skills::catalog())}
+pub fn builtin_skills() -> serde_json::Value {
+    serde_json::json!(router_core::core::skills::catalog())
+}
 #[tauri::command]
-pub async fn save_orchestrators(state: State<'_, AppState>, profiles: Vec<router_core::providers::orchestrators::Profile>) -> Result<Vec<router_core::providers::orchestrators::Profile>> {
-    let _guard=state.reserve_metadata()?;
-    router_core::providers::orchestrators::save(&state.db,profiles).await
+pub async fn save_orchestrators(
+    state: State<'_, AppState>,
+    profiles: Vec<router_core::providers::orchestrators::Profile>,
+) -> Result<Vec<router_core::providers::orchestrators::Profile>> {
+    let _guard = state.reserve_metadata()?;
+    router_core::providers::orchestrators::save(&state.db, profiles).await
 }
 #[tauri::command]
 pub async fn save_api_models_json(state: State<'_, AppState>, json: String) -> Result<String> {
@@ -288,17 +305,30 @@ pub async fn save_api_models_json(state: State<'_, AppState>, json: String) -> R
     router_core::providers::api::save(&state.db, &json).await
 }
 #[tauri::command]
-pub async fn test_api_model(state: State<'_, AppState>, account_id: String, model_id: String) -> Result<()> {
+pub async fn test_api_model(
+    state: State<'_, AppState>,
+    account_id: String,
+    model_id: String,
+) -> Result<()> {
     use router_core::providers::{api::Api, Provider};
     let _guard = state.reserve_metadata()?;
-    let account = accounts::resolve(&state.db,"api",Some(&account_id)).await?;
+    let account = accounts::resolve(&state.db, "api", Some(&account_id)).await?;
     accounts::within(account, async {
-        let api = Api::for_chat(&state.db,Some(&model_id),None).await?;
+        let api = Api::for_chat(&state.db, Some(&model_id), None).await?;
         let workspace = tempfile::tempdir()?;
-        api.execute("Reply with OK.",None,workspace.path(),std::time::Duration::from_secs(45),tokio_util::sync::CancellationToken::new(),Box::new(|_|{})).await?;
-        state.db.verify_provider("api","connected").await?;
+        api.execute(
+            "Reply with OK.",
+            None,
+            workspace.path(),
+            std::time::Duration::from_secs(45),
+            tokio_util::sync::CancellationToken::new(),
+            Box::new(|_| {}),
+        )
+        .await?;
+        state.db.verify_provider("api", "connected").await?;
         Ok(())
-    }).await
+    })
+    .await
 }
 #[tauri::command]
 pub async fn add_provider_account(state: State<'_, AppState>, provider: String) -> Result<String> {
