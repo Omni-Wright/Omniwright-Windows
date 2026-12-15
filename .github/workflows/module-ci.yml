@@ -16,7 +16,8 @@ jobs:
       host-sha: ${{ steps.pins.outputs.host }}
       run-attempt: ${{ steps.pins.outputs.attempt }}
     runs-on: windows-latest
-    timeout-minutes: 180
+    # Cold Windows builds compile all editor engines before native verification.
+    timeout-minutes: 360
     defaults:
       run:
         working-directory: Omniwright
