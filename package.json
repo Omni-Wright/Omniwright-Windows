@@ -10,7 +10,7 @@
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && vite build && node scripts/verify-design-branding.mjs --bundle && node scripts/verify-product-branding.mjs && node scripts/module-packs.mjs",
     "modules:pack": "node scripts/module-packs.mjs",
-    "modules:test": "node --test scripts/module-packs.test.mjs scripts/module-worker.test.mjs scripts/publish-modules.test.mjs scripts/module-workflows.test.mjs",
+    "modules:test": "node --test scripts/module-packs.test.mjs scripts/module-worker.test.mjs scripts/publish-modules.test.mjs scripts/module-workflows.test.mjs scripts/ci-resources.test.mjs",
     "desktop:dev": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs dev",
     "desktop:build": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs build --target x86_64-pc-windows-msvc --bundles nsis",
     "native:test": "node scripts/native.mjs cargo test --workspace --features developer-tools",

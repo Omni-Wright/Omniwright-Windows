@@ -1,7 +1,5 @@
 name: Windows native verification
-on: [push, pull_request, workflow_dispatch]
-env:
-  CARGO_BUILD_JOBS: 2
+on: [workflow_dispatch]
 permissions:
   contents: read
 defaults:
@@ -9,7 +7,7 @@ defaults:
     working-directory: Omniwright
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: ${{ vars.WINDOWS_BUILD_RUNNER || 'windows-latest' }}
     steps:
       - name: Create short-lived read-only source token
         if: vars.CI_APP_ID != ''
@@ -85,6 +83,12 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
           components: rustfmt
+      - name: Use available build CPU and memory
+        run: node scripts/ci-resources.mjs
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Omniwright -> src-tauri/target
+          cache-on-failure: true
       - run: npm run version:check:all
       - run: npm run repos:check
       - run: |
@@ -96,7 +100,6 @@ jobs:
         shell: pwsh
       - run: npm test
       - run: npm run test:schema
-      - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
       - run: npm run build
       - run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
       - run: node scripts/verify-design-parallel.mjs

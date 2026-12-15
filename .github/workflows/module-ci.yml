@@ -15,7 +15,7 @@ jobs:
     outputs:
       host-sha: ${{ steps.pins.outputs.host }}
       run-attempt: ${{ steps.pins.outputs.attempt }}
-    runs-on: windows-latest
+    runs-on: ${{ vars.WINDOWS_BUILD_RUNNER || 'windows-latest' }}
     # Cold Windows builds compile all editor engines before native verification.
     timeout-minutes: 360
     defaults:
@@ -23,7 +23,6 @@ jobs:
         working-directory: Omniwright
         shell: pwsh
     env:
-      CARGO_BUILD_JOBS: 2
       OMNIWRIGHT_OPTIONAL_MODULES: "1"
     steps:
       - name: Validate source selections
@@ -114,6 +113,42 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc,wasm32-unknown-unknown
+          components: rustfmt
+      - name: Use available build CPU and memory
+        run: node scripts/ci-resources.mjs
+      - name: Restore native Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Omniwright -> src-tauri/target
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+      - name: Restore prepared UIUX engine
+        id: uiux-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: Omniwright/public/design-engine
+          key: uiux-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-UIUX/engine/**', 'Omniwright-UIUX/scripts/prepare-design-studio.mjs', 'Omniwright-Image/engines/image-formats/**', 'Omniwright-Image/engines/vector-engine/crates/geom/**', 'Omniwright-Image/engines/vector-engine/crates/pathops/**', 'Omniwright/scripts/native.mjs', 'Omniwright/assets/fonts/**', 'Omniwright/src-tauri/icons/icon.png') }}
+      - name: Restore prepared Images engine
+        id: image-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: Omniwright/public/graphics-engines
+          key: image-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-Image/engines/**', 'Omniwright-Image/scripts/prepare-graphics-engines.mjs', 'Omniwright-Image/scripts/optimize-graphics.mjs', 'Omniwright/scripts/wasm-bindgen-metadata.mjs', 'Omniwright/scripts/native.mjs', 'Omniwright/assets/fonts/**', 'Omniwright/src-tauri/icons/icon.png') }}
+      - name: Restore prepared Video engine
+        id: video-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: Omniwright/public/video-engine
+          key: video-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-Video/engine/**', 'Omniwright-Video/integration/**', 'Omniwright-Video/src-tauri/resources/licenses/filmcraft/**', 'Omniwright-Video/scripts/prepare-video-engine.mjs', 'Omniwright/scripts/wasm-bindgen-metadata.mjs', 'Omniwright/scripts/native.mjs', 'Omniwright/src-tauri/icons/icon.png') }}
+      - name: Restore versioned WASM tools
+        id: tools-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            Omniwright/.tools/wasm-bindgen-*/bin
+            Omniwright/.tools/binaryen
+          key: wasm-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Omniwright-UIUX/engine/Cargo.lock', 'Omniwright-Image/engines/**/Cargo.lock', 'Omniwright-Video/engine/Cargo.lock', 'Omniwright-*/scripts/prepare-*.mjs', 'Omniwright-Image/scripts/optimize-graphics.mjs') }}
+          restore-keys: wasm-tools-v1-${{ runner.os }}-${{ runner.arch }}-
       - name: Install locked JavaScript dependencies
         run: |
           npm ci
@@ -128,11 +163,42 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:schema
-      - run: cargo install wasm-bindgen-cli --version 0.2.129 --locked
+      - run: cargo fmt --all --check
+      # Preparation checks source fingerprints even after a cache hit.
+      - name: Prepare changed source engines
+        run: npm run design:prepare
+      - name: Save prepared UIUX engine
+        if: steps.uiux-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@v5
+        with:
+          path: Omniwright/public/design-engine
+          key: ${{ steps.uiux-cache.outputs.cache-primary-key }}
+      - name: Save prepared Images engine
+        if: steps.image-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@v5
+        with:
+          path: Omniwright/public/graphics-engines
+          key: ${{ steps.image-cache.outputs.cache-primary-key }}
+      - name: Save prepared Video engine
+        if: steps.video-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@v5
+        with:
+          path: Omniwright/public/video-engine
+          key: ${{ steps.video-cache.outputs.cache-primary-key }}
+      - name: Save versioned WASM tools
+        if: steps.tools-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            Omniwright/.tools/wasm-bindgen-*/bin
+            Omniwright/.tools/binaryen
+          key: ${{ steps.tools-cache.outputs.cache-primary-key }}
       - name: Build all source engines, optional packs and desktop installer
         run: npm run desktop:build
       - name: Exercise built UIUX engine
         run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
+      - name: Exercise parallel design workers
+        run: node scripts/verify-design-parallel.mjs
       - name: Exercise built Images engine
         run: node ../Omniwright-Image/scripts/verify-graphics-engines.mjs
       - name: Exercise built Video engine
