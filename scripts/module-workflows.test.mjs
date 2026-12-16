@@ -26,11 +26,22 @@ test("main builds one portable plugin without publishing from pull requests", ()
   );
   for (const module of Object.keys(modules)) {
     const workflow = renderWorkflow(template, module);
-    assert(!workflow.includes("inputs."));
+    assert.doesNotMatch(workflow, /inputs\.(module|host-ref)/);
     assert.equal((workflow.match(/runs-on:/g) ?? []).length, 1);
     assert.match(workflow, /ubuntu-24.04/);
     assert.match(workflow, /BUILD_TARGET: portable/);
-    assert.match(workflow, /timeout-minutes: 15/);
+    assert.match(workflow, /measure_cold:[^]*?type: boolean\s+default: false/);
+    assert.match(
+      workflow,
+      /timeout-minutes: .*github.event_name == 'workflow_dispatch' && inputs.measure_cold && 45 \|\| 15/,
+    );
+    if (module === "code") {
+      assert.match(workflow, /Cache Code native test dependencies/);
+      assert.match(
+        workflow,
+        /cargo test --workspace --features developer-tools --locked/,
+      );
+    }
     assert.match(workflow, /Omni-Wright\/Omniwright-Windows/);
     assert.doesNotMatch(
       workflow,

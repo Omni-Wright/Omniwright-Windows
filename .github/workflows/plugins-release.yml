@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      measure_cold:
+        description: "Measure a cold build (45 min cap, over 15 min misses the release target)"
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -14,5 +19,6 @@ jobs:
     uses: ./.github/workflows/module-ci.yml
     with:
       module: all
+      measure_cold: ${{ inputs.measure_cold || false }}
       host-ref: ${{ github.sha }}
     secrets: inherit

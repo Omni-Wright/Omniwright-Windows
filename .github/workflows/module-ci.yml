@@ -2,6 +2,9 @@ name: Native module test, build and R2 release
 on:
   workflow_call:
     inputs:
+      measure_cold:
+        type: boolean
+        default: false
       module:
         required: true
         type: string
@@ -16,7 +19,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ${{ vars.USE_AZURE_SPOT == 'true' && format('omni-spot-{0}-{1}', github.run_id, github.run_attempt) || 'windows-2025' }}
     environment: r2-release
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.measure_cold && 45 || 15 }}
     defaults:
       run:
         working-directory: Omniwright
@@ -50,6 +53,9 @@ jobs:
           $run = Invoke-RestMethod -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/attempts/$env:GITHUB_RUN_ATTEMPT"
           $jobs = Invoke-RestMethod -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri $run.jobs_url
           $job = $jobs.jobs | Where-Object status -eq 'in_progress' | Select-Object -First 1
+          if ("${{ inputs.measure_cold }}" -eq "true") {
+            "Cold measurement. More than 900 seconds misses the release target, even if publication succeeds." >> $env:GITHUB_STEP_SUMMARY
+          }
           if ($job.started_at -and $job.created_at) {
             $seconds = ([DateTimeOffset]$job.started_at - [DateTimeOffset]$job.created_at).TotalSeconds
             "Runner queue time (seconds) $seconds" >> $env:GITHUB_STEP_SUMMARY
