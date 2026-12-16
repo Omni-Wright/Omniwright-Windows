@@ -1,6 +1,19 @@
 # Omniwright extension SDK 1
 
-A local extension contributes commands to **Settings ? Plugins ? Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. There is no store, publisher authentication, remote update service or signature trust chain yet.
+A local extension contributes commands to **Settings > Plugins > Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. There is no store, publisher authentication, remote update service or signature trust chain yet.
+
+## Start a project
+
+The sdk directory is self-contained. Copy it from either host and run the following from its parent directory with Node 24. No desktop installation or npm dependencies are required.
+
+```sh
+node sdk/cli.mjs init studio.notes
+node sdk/cli.mjs pack studio.notes
+node sdk/cli.mjs check studio.notes/studio.notes-0.1.0.owplugin
+node sdk/cli.mjs run studio.notes/studio.notes-0.1.0.owplugin echo "Hello"
+```
+
+The starter returns `{"text":"Hello"}`. Choose a new ID for each project. The generator refuses to overwrite an existing directory. Edit extension.json, rebuild extension.wasm from your source, then repeat pack, check and run. Pack replaces the output file of the same version. Check validates the manifest, checksum and module structure. Run executes one command in a fresh worker under the same time limit and data permissions as the desktop. Pass an optional initial state string after the text. Copy returned state to the next invocation to test persistence. The CLI uses synthetic hardware (Linux x86_64, four workers, one display, 8192 MiB total, 4096 MiB available) and never saves state. Add the check and run commands to your CI and verify the JSON result before distributing the file.
 
 ## Try the example
 
@@ -16,7 +29,7 @@ Choose the generated file in Plugins, review its identity and requested data, ap
 
 ## Author a command
 
-Create a directory containing `extension.json` and `extension.wasm`. Follow the [example manifest](example/extension.json). Use a lowercase publisher and extension slug separated by a dot, each 2?48 letters, digits or hyphens starting with a letter. The omniwright namespace is reserved. Supply API 1, a display name, version MAJOR.FEATURE.FIX, permissions and 1?16 unique command IDs with titles. The order of commands sets their zero-based indices. Keep order consistent with the binary. Unknown manifest fields and capabilities are rejected.
+Create a directory containing `extension.json` and `extension.wasm`. Follow the [example manifest](example/extension.json). Use a lowercase publisher and extension slug separated by a dot, each 2 to 48 letters, digits or hyphens starting with a letter. The omniwright namespace is reserved. Supply API 1, a display name, version MAJOR.FEATURE.FIX, permissions and 1 to 16 unique command IDs with titles. The order of commands sets their zero-based indices. Keep order consistent with the binary. Unknown manifest fields and capabilities are rejected.
 
 Import only `env.memory` with initial and maximum size 64 WebAssembly pages (4 MiB). Export `run(commandIndex: i32, inputBytes: i32) -> i32`. Reserve the first 65536 bytes for communication. The host writes a UTF-8 JSON object at address zero. Read exactly inputBytes bytes. Write a UTF-8 result object to address zero and return its byte count. Input and output are each limited to 64 KiB including JSON syntax. No tables, private memory, start function or WASI imports are supported. The example returns the original input length unchanged because input and output for a permission-free echo command share the same shape.
 

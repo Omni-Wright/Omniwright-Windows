@@ -74,27 +74,28 @@ export async function openWebKit(application, profile, errors) {
             });
           }
           const nodes = find(filter);
-          if (action === "click" && nodes.length === 1) nodes[0].click();
+          if (action === "click" && nodes.length === 1) {
+            // Project cards can be visible while the refreshed list is locked.
+            if (nodes[0].matches(":disabled")) return 0;
+            nodes[0].click();
+          }
           if (action === "text") return nodes[0].innerText;
           return nodes.length;
         },
         { filter, action },
       );
-    const waitFor = () =>
+    const poll = (action) =>
       expect
-        .poll(() => select("count"), {
+        .poll(() => select(action), {
           timeout: 30000,
           message: JSON.stringify(filter),
         })
         .toBe(1);
     return {
-      waitFor,
+      waitFor: () => poll("count"),
       count: () => select("count"),
       innerText: () => select("text"),
-      click: async () => {
-        await waitFor();
-        expect(await select("click")).toBe(1);
-      },
+      click: () => poll("click"),
       getByRole: (role, options) => getByRole(role, options, filter),
     };
   }
