@@ -34,12 +34,7 @@ fn configuration() -> Result<(PathBuf, Vec<String>)> {
             .or_else(|| std::env::var_os("PROMPT_ROUTER_ACP_BINARY"))
             .ok_or_else(|| AppError::new("ACP_BINARY", "An ACP executable is required."))?,
     );
-    if !path.is_absolute()
-        || !path.is_file()
-        || !path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-    {
+    if !crate::execution::runner::is_native_executable(&path) {
         return Err(AppError::new(
             "ACP_BINARY",
             "ACP requires an absolute native executable path.",

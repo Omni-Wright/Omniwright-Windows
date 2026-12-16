@@ -191,12 +191,7 @@ impl AcpClient {
         environment: &[(std::ffi::OsString, std::ffi::OsString)],
         browser_commands: Option<tempfile::TempDir>,
     ) -> Result<Self> {
-        if !binary.is_absolute()
-            || !binary.is_file()
-            || !binary
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
-        {
+        if !runner::is_native_executable(binary) {
             return Err(AppError::new(
                 "ACP_BINARY",
                 "Choose an authorized native agent executable.",

@@ -11,12 +11,48 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 static CODEX_OVERRIDE: std::sync::OnceLock<std::sync::RwLock<Option<PathBuf>>> =
     std::sync::OnceLock::new();
-pub fn set_codex_binary(path: PathBuf) -> Result<()> {
-    if !path.is_absolute()
-        || !path.is_file()
-        || !path
-            .extension()
+pub(crate) fn is_native_executable(path: &Path) -> bool {
+    if !path.is_absolute() || !path.is_file() {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::{io::Read, os::unix::fs::PermissionsExt};
+        let mut magic = [0; 4];
+        path.metadata()
+            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+            && std::fs::File::open(path)
+                .and_then(|mut f| f.read_exact(&mut magic))
+                .is_ok()
+            && &magic == b"\x7fELF"
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        path.extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    }
+}
+
+#[test]
+fn native_executable_requires_absolute_platform_binary() {
+    assert!(!is_native_executable(Path::new("relative.exe")));
+    assert!(is_native_executable(&std::env::current_exe().unwrap()));
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fake.exe");
+        std::fs::write(&path, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!is_native_executable(&path));
+        std::fs::write(&path, b"\x7fELF").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!is_native_executable(&path));
+    }
+}
+
+pub fn set_codex_binary(path: PathBuf) -> Result<()> {
+    if !is_native_executable(&path)
         || !path.file_stem().is_some_and(|n| {
             n.to_string_lossy()
                 .to_ascii_lowercase()
@@ -72,34 +108,18 @@ pub fn codex_binary() -> Option<PathBuf> {
         .and_then(|value| value.read().ok())
         .and_then(|value| value.clone())
     {
-        return path.is_file().then_some(path);
+        return is_native_executable(&path).then_some(path);
     }
     if let Some(path) = std::env::var_os("OMNIWRIGHT_CODEX_BINARY")
         .or_else(|| std::env::var_os("PROMPT_ROUTER_CODEX_BINARY"))
     {
         let p = PathBuf::from(path);
-        return if p.is_absolute()
-            && p.extension()
-                .and_then(|v| v.to_str())
-                .map(|e| e.eq_ignore_ascii_case("exe"))
-                .unwrap_or(false)
-            && p.is_file()
-        {
-            Some(p)
-        } else {
-            None
-        };
+        return is_native_executable(&p).then_some(p);
     }
-    let from_path = which::which("codex.exe")
-        .or_else(|_| which::which("codex"))
+    let from_path = which::which(format!("codex{}", std::env::consts::EXE_SUFFIX))
         .ok()
-        .filter(|p| {
-            p.extension()
-                .and_then(|v| v.to_str())
-                .map(|e| e.eq_ignore_ascii_case("exe"))
-                .unwrap_or(false)
-        });
-    if from_path.is_some() {
+        .filter(|p| is_native_executable(p));
+    if from_path.is_some() || cfg!(target_os = "linux") {
         return from_path;
     }
     // Native npm distribution and official VS Code extension binaries; never invoke .cmd shims.

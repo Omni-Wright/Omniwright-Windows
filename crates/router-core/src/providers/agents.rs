@@ -78,11 +78,7 @@ pub fn validate_binary(provider: &str, path: &Path) -> Result<()> {
         "google" => "agy",
         _ => "claude",
     };
-    if path.is_absolute()
-        && path.is_file()
-        && path
-            .extension()
-            .is_some_and(|s| s.eq_ignore_ascii_case("exe"))
+    if runner::is_native_executable(path)
         && path
             .file_stem()
             .is_some_and(|s| s.eq_ignore_ascii_case(expected))
@@ -91,7 +87,7 @@ pub fn validate_binary(provider: &str, path: &Path) -> Result<()> {
     } else {
         Err(AppError::new(
             "CLI_PATH",
-            &format!("Choose the official native {expected}.exe executable."),
+            &format!("Choose the official native {expected} executable."),
         ))
     }
 }
@@ -107,15 +103,19 @@ pub fn binary(config: &AgentConnection) -> Option<PathBuf> {
     if config.provider == "openai" {
         return runner::codex_binary();
     }
-    let name = if config.provider == "google" {
-        "agy.exe"
+    let stem = if config.provider == "google" {
+        "agy"
     } else {
-        "claude.exe"
+        "claude"
     };
+    let name = format!("{stem}{}", std::env::consts::EXE_SUFFIX);
     if let Ok(path) = which::which(name) {
         if validate_binary(&config.provider, &path).is_ok() {
             return Some(path);
         }
+    }
+    if cfg!(target_os = "linux") {
+        return None;
     }
     let path = if config.provider == "google" {
         PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("agy/bin/agy.exe")

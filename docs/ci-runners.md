@@ -6,7 +6,9 @@ Azure Automation receives workflow_job webhooks for the five repositories. It va
 
 The controller uses its scoped identity to deploy in omniwright-spot with delete-on-eviction, a Standard SSD and a per-run IP. There is no regular-price fallback. The SpotSize automation variable defaults to Standard_E2as_v5 until eight Spot cores are available. Dispatch one product at a time while regional Spot quota is limited. The runbook monitors the registration and removes the resources on exit, with a 79-minute watchdog. After eviction, check the job and Azure inventory before rerunning. The Azure VM name is ow followed by the GitHub job ID.
 
-The deployed runbook embeds deploy/spot/vm.json and both pairs of bootstrap scripts. Publish changes to the runbook separately from a source push. Renew the signed webhook before its expiration in December 2027.
+The deployed runbook embeds deploy/spot/vm.json and both pairs of bootstrap scripts. Publish changes to the runbook separately from a source push. Renew the signed webhook before 16 December 2027 at 07:02 UTC.
+
+Run `./deploy/spot/test.ps1` from PowerShell for offline webhook checks. Run `./deploy/spot/package.ps1 -OutputFile ./SpotRunner.ps1` to create the standalone script. Review and publish it as the `SpotRunner` PowerShell runbook in `omni-spot-auto`. It reads `SpotClient`, `SpotSubscription`, `SpotInstallation` and `SpotSize` at runtime. Keep `SpotWebhookKey` and `SpotPrivateKey` encrypted in Automation. The former is the shared HMAC secret for the five repository webhooks. The latter holds the runner App RSA key in XML format. Keep the webhook URL secret. Never put it in the generated script.
 
 ## Build reuse and qualification
 
