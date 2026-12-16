@@ -51,5 +51,12 @@ if(!(Get-Command aws -ErrorAction SilentlyContinue)){
 & 'C:\Program Files\Amazon\AWSCLIV2\aws.exe' --version
 "Disk free GB: $([math]::Round((Get-PSDrive C).Free/1GB))"
 
+# Actions uses Git's tar for caches. Keep Windows tools first and let tar find gzip.
+$gitBin='C:\Program Files\Git\usr\bin'
+$env:Path+=";$gitBin"
+& "$gitBin\tar.exe" --force-local -czf "$root\cache-check.tgz" -C $root tools.ps1
+if($LASTEXITCODE){throw 'Git tar could not create an Actions cache archive'}
+"PATH=$env:Path" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
 "$root\cargo\bin","C:\Program Files\PowerShell\7","C:\Program Files\Git\cmd","C:\Program Files\Amazon\AWSCLIV2","C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin","C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 "RUSTUP_HOME=$root\rustup","CARGO_HOME=$root\cargo" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
