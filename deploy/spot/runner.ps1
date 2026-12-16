@@ -42,7 +42,18 @@ function Invoke-SpotArm($Path,$Method='GET',$Payload=$null){
     }
     try {Invoke-RestMethod @argsArm}
     catch {
-        if($_.Exception.Response.StatusCode.value__ -eq 404 -and $Method -ne 'PUT'){return}
+        if($Method -eq 'POST' -and $Path -like '*/validate?*'){
+            $details=$_.ErrorDetails.Message
+            if(!$details -and $_.Exception.Response){
+                $reader=New-Object IO.StreamReader($_.Exception.Response.GetResponseStream())
+                try{$details=$reader.ReadToEnd()}finally{$reader.Dispose()}
+            }
+            if($details){
+                $failure=($details | ConvertFrom-Json).error
+                if($failure){return @{error=$failure}}
+            }
+        }
+        if($_.Exception.Response.StatusCode.value__ -eq 404 -and $Method -eq 'GET'){return}
         $status=$_.Exception.Response.StatusCode.value__
         throw "Azure $Method $Path failed $status"
     }
@@ -113,10 +124,25 @@ if(Invoke-SpotArm $deployment){Write-Output 'Duplicate delivery';return}
 $deadline=[DateTime]::UtcNow.AddMinutes(79)
 $size=Get-AutomationVariable -Name 'SpotSize'
 $platform=if($windows){'win'}else{'linux'}
-Write-Output "Provisioning $name $size $platform for $repo"
 $template=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('VM_TEMPLATE'))|ConvertFrom-Json)
 $controller=[guid]::NewGuid().ToString('N')
 $payload=@{properties=@{mode='Incremental';template=$template;parameters=@{controller=@{value=$controller};name=@{value=$name};adminPassword=@{value=('Ow!9'+[guid]::NewGuid().ToString('N'))};windows=@{value=$windows};size=@{value=$size}}}}
+if($size -eq 'Standard_D4as_v7'){
+    # Validate without creating resources. Do not downgrade when an approved quota is busy.
+    $check=Invoke-SpotArm ($deployment.Replace('?', '/validate?')) POST $payload
+    if($check.error){
+        $lowQuota=@($check.error)+@($check.error.details) | Where-Object {
+            $_.code -eq 'QuotaExceeded' -and $_.message -match 'LowPriorityCores' -and
+            $_.message -match 'Current Limit:\s*3\b' -and $_.message -match 'Current Usage:\s*0\b'
+        }
+        if(!$lowQuota){throw "Spot validation failed $($check.error.code)"}
+        $size='Standard_E2as_v5'
+        $payload.properties.parameters.size.value=$size
+        Write-Output 'East US Spot quota still 3. Using the existing two-core size until approval.'
+    }
+    if(Invoke-SpotArm $deployment){Write-Output 'Duplicate delivery';return}
+}
+Write-Output "Provisioning $name $size $platform for $repo"
 # Duplicate queued deliveries can both pass the initial GET. Only the owner
 # recorded by ARM may register the runner or remove its resources.
 $owned=$false

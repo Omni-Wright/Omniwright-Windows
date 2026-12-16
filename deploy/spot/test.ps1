@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $testSecret = 'fixture'
 function Get-AutomationVariable($Name) {
     if ($Name -eq 'SpotWebhookKey') { return $testSecret }
-    if ($Name -eq 'SpotSize') { return 'Standard_E2as_v5' }
+    if ($Name -eq 'SpotSize') { return 'Standard_D4as_v7' }
     if ($Name -eq 'SpotSubscription') { return 'fake-subscription' }
     if ($Name -eq 'SpotPrivateKey') { throw 'Reached authentication' }
     throw "Unexpected variable $Name"
@@ -46,18 +46,27 @@ Test-Delivery 'windows' 'Reached authentication' {param($e) $e.workflow_job.head
 # Run the actual deployment and cleanup block against an in-memory ARM response.
 $source = Get-Content "$PSScriptRoot/runner.ps1" -Raw
 $lifecycle = [scriptblock]::Create($source.Substring($source.IndexOf('$deployment="Microsoft.Resources/')).Replace('VM_TEMPLATE','e30='))
-function Test-Owner($Scenario, $ExpectedCleanup) {
+function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
     $stateFixture = @{current=$null;cleanups=0}
     $name = 'ow153228368663'
-    $windows = $true
     function Start-Sleep {}
     function Get-SpotAzureHeaders { @{} }
     function Get-SpotRunner {}
     function Remove-SpotResources { $stateFixture.cleanups++ }
     function Invoke-SpotArm($Path,$Method='GET',$Payload) {
+        if ($Method -eq 'POST') {
+            if ($Path -notmatch '/validate[?]' -or $Payload.properties.parameters.size.value -ne 'Standard_D4as_v7'){throw 'Incorrect preflight'}
+            if($Scenario -eq 'waiting' -or $Scenario -eq 'busy'){
+                $quota = if($Scenario -eq 'waiting'){'Current Limit: 3, Current Usage: 0'}else{'Current Limit: 4, Current Usage: 4'}
+                return @{error=@{code='InvalidTemplateDeployment';details=@(@{code='QuotaExceeded';message="LowPriorityCores $quota"})}}
+            }
+            return @{}
+        }
         if ($Method -eq 'PUT') {
+            $expected = if($Scenario -eq 'waiting'){'Standard_E2as_v5'}else{'Standard_D4as_v7'}
+            if($Scenario -eq 'busy' -or $Payload.properties.parameters.size.value -ne $expected -or $Payload.properties.parameters.windows.value -ne $Windows){throw 'Unexpected VM request'}
             $owner = $Payload.properties.parameters.controller.value
-            if ($Scenario -ne 'owner') { $owner = 'another-controller' }
+            if ($Scenario -in 'conflict','superseded') { $owner = 'another-controller' }
             $stateFixture.current = @{properties=@{parameters=@{controller=@{value=$owner}};provisioningState='Failed'}}
             if ($Scenario -eq 'conflict') { throw '409' }
         }
@@ -67,11 +76,17 @@ function Test-Owner($Scenario, $ExpectedCleanup) {
         $output = & $lifecycle
         if ($Scenario -eq 'owner' -or $output -notcontains 'Concurrent delivery') { throw "Unexpected outcome $Scenario" }
     } catch {
-        if ($Scenario -ne 'owner' -or $_.Exception.Message -ne 'Spot deployment Failed') { throw }
+        if ($Scenario -eq 'busy') {
+            if ($_.Exception.Message -ne 'Spot validation failed InvalidTemplateDeployment'){throw}
+        } elseif ($Scenario -notin 'waiting','owner' -or $_.Exception.Message -ne 'Spot deployment Failed') { throw }
     }
     if ($stateFixture.cleanups -ne $ExpectedCleanup) { throw "Incorrect cleanup $Scenario" }
     Write-Output "PASS $Scenario"
 }
 Test-Owner 'conflict' 0
 Test-Owner 'superseded' 0
-Test-Owner 'owner' 1
+Test-Owner 'busy' 0
+foreach($platform in $true,$false){
+    Test-Owner 'owner' 1 $platform
+    Test-Owner 'waiting' 1 $platform
+}

@@ -19,6 +19,7 @@
     "size": {
       "type": "string",
       "allowedValues": [
+        "Standard_D4as_v7",
         "Standard_D8as_v7",
         "Standard_E2as_v5"
       ]
