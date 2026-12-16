@@ -29,7 +29,7 @@ test("OS branches run one Azure Spot build with cleanup and no PR publication", 
     assert(!workflow.includes("inputs."));
     assert.deepEqual(
       [...workflow.matchAll(/runs-on: (.+)/g)].map((m) => m[1]),
-      ["ubuntu-24.04", "${{ needs.start.outputs.label }}", "ubuntu-24.04"],
+      ['[self-hosted, "omni-spot-${{ github.run_id }}-${{ github.run_attempt }}"]'],
     );
     assert.doesNotMatch(
       workflow,
@@ -46,20 +46,14 @@ test("OS branches run one Azure Spot build with cleanup and no PR publication", 
       workflow,
       /pull_request:|tags:|windows-latest|omniwright-windows-x64-8core/,
     );
-    assert.match(workflow, /always\(\) && needs.start.result != 'skipped'/);
-    assert.match(workflow, /control.py cleanup/);
-    assert.match(workflow, /control.py start/);
-    assert.equal(
-      (workflow.match(/environment: spot-control/g) ?? []).length,
-      2,
-    );
-    assert.match(workflow, /environment: r2-release/);
+    assert.doesNotMatch(workflow,/ubuntu-24|spot-control|SPOT_APP_KEY|id-token|azure\/login/);
+    assert.match(workflow,/environment: r2-release/);
     assert.match(workflow, /github.event_name == 'workflow_dispatch'/);
     assert.match(
       workflow,
       /name: Automatically save verified binaries and module packs in R2/,
     );
-    assert.match(workflow, /ref: \$\{\{ needs.start.outputs.commit \}\}/);
+    assert.match(workflow,/ref: .*vars.OMNIWRIGHT_HOST_REF/);
     assert.match(workflow, new RegExp(`RELEASE_MODULE: ${module}`));
     assert.match(workflow, /node scripts\/publish-modules.mjs --prepare/);
     assert.match(workflow, /secrets.R2_SECRET_ACCESS_KEY/);

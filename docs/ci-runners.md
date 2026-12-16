@@ -2,9 +2,11 @@
 
 Push a tested commit to windows-build or linux-build to release that product. Main is the shared source. Creating a branch alone does not start paid compute. A manual run on either build branch can release its current commit. Use a complete rerun to obtain a new one-job runner. Do not run unreviewed changes on a release branch.
 
-Only the startup and cleanup jobs run on GitHub-hosted Ubuntu. They use the branch-restricted spot-control environment with passwordless Azure login and an administration-only GitHub App to register a just-in-time runner. The VM has no Azure role and no inbound network access. The read-only checkout App remains separate. The build job uses the r2-release environment to test, package, verify and publish on the same temporary VM.
+Azure Automation receives workflow_job webhooks for the five repositories. It validates the HMAC, repository ID, branch and one-job label. The runner app private key stays encrypted in Automation. Only the read-only checkout App is used for sources. The r2-release job runs entirely on a temporary Azure Spot VM. No GitHub-hosted job is required.
 
-The controller deploys one East US Spot VM per run in omniwright-spot with delete-on-eviction, a Standard SSD and a per-run IP. There is no regular-price fallback. The default is Standard_E2as_v5. Set SPOT_SIZE in spot-control to Standard_D8as_v7 only when eight Spot cores are available. Azure may reject or interrupt jobs. With limited regional quota dispatch one product at a time. After interruption check the cleanup job and Azure inventory for the run name printed by startup. Never delete the resource group as recovery. Re-run the complete workflow for a new VM after confirming the first one is removed.
+The controller uses its scoped identity to deploy in omniwright-spot with delete-on-eviction, a Standard SSD and a per-run IP. There is no regular-price fallback. The SpotSize automation variable defaults to Standard_E2as_v5 until eight Spot cores are available. Dispatch one product at a time while regional Spot quota is limited. The runbook monitors the registration and removes the resources on exit, with a 79-minute watchdog. After eviction, check the job and Azure inventory before rerunning. The Azure VM name is ow followed by the GitHub job ID.
+
+The deployed runbook embeds deploy/spot/vm.json and both pairs of bootstrap scripts. Publish changes to the runbook separately from a source push. Renew the signed webhook before its expiration in December 2027.
 
 ## Build reuse and qualification
 

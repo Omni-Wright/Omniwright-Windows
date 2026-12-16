@@ -6,57 +6,12 @@ concurrency:
   group: spot-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  start:
+  build:
     if: >-
       (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !github.event.created)) &&
       (github.ref == 'refs/heads/windows-build')
-    timeout-minutes: 18
-    outputs:
-      label: ${{ steps.spot.outputs.label }}
-      commit: ${{ steps.controller.outputs.commit }}
-    runs-on: ubuntu-24.04
-    environment: spot-control
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/create-github-app-token@v3
-        id: source
-        with:
-          app-id: ${{ vars.CI_APP_ID }}
-          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-          owner: Omni-Wright
-          repositories: Omniwright
-          permission-contents: read
-      - uses: actions/checkout@v7
-        with:
-          repository: Omni-Wright/Omniwright
-          ref: ${{ github.sha }}
-          token: ${{ steps.source.outputs.token }}
-          persist-credentials: false
-          sparse-checkout: deploy/spot
-      - id: controller
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: azure/login@v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - uses: actions/create-github-app-token@v3
-        id: app
-        with:
-          app-id: ${{ vars.SPOT_APP_ID }}
-          private-key: ${{ secrets.SPOT_APP_KEY }}
-          permission-administration: write
-      - id: spot
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          SPOT_SIZE: ${{ vars.SPOT_SIZE }}
-        run: python3 deploy/spot/control.py start
-  build:
-    needs: start
-    runs-on: ${{ needs.start.outputs.label }}
-    timeout-minutes: 64
+    runs-on: [self-hosted, "omni-spot-${{ github.run_id }}-${{ github.run_attempt }}"]
+    timeout-minutes: 68
     defaults:
       run:
         working-directory: Omniwright
@@ -193,46 +148,3 @@ jobs:
           path: |
             Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe
             Omniwright/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
-  cleanup:
-    if: always() && needs.start.result != 'skipped'
-    needs: [start, build]
-    timeout-minutes: 10
-    runs-on: ubuntu-24.04
-    environment: spot-control
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/create-github-app-token@v3
-        id: source
-        with:
-          app-id: ${{ vars.CI_APP_ID }}
-          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-          owner: Omni-Wright
-          repositories: Omniwright
-          permission-contents: read
-      - uses: actions/checkout@v7
-        with:
-          repository: Omni-Wright/Omniwright
-          ref: ${{ needs.start.outputs.commit || github.sha }}
-          token: ${{ steps.source.outputs.token }}
-          persist-credentials: false
-          sparse-checkout: deploy/spot
-      - id: controller
-        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: azure/login@v2
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - uses: actions/create-github-app-token@v3
-        id: app
-        with:
-          app-id: ${{ vars.SPOT_APP_ID }}
-          private-key: ${{ secrets.SPOT_APP_KEY }}
-          permission-administration: write
-      - id: spot
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          SPOT_SIZE: ${{ vars.SPOT_SIZE }}
-        run: python3 deploy/spot/control.py cleanup
