@@ -9,7 +9,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { linkDependencies, sameDependencyTree } from "./ci-install.mjs";
+import {
+  installEditorCli,
+  linkDependencies,
+  sameDependencyTree,
+} from "./ci-install.mjs";
 
 const fixture = () => ({
   manifest: {
@@ -71,6 +75,31 @@ test("junction creation preserves installed directories and refuses unrelated li
     assert.throws(
       () => linkDependencies(join(root, "wrong"), target),
       /Unexpected dependency link/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("Ubuntu editor CLI is pinned and a bad download never reaches extraction", () => {
+  const root = mkdtempSync(join(tmpdir(), "omni-cli-"));
+  try {
+    const host = join(root, "Omniwright");
+    const dir = join(root, "Omniwright-UIUX/engine");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "Cargo.lock"),
+      'name = "wasm-bindgen"\nversion = "0.2.129"\n',
+    );
+    const run = (cmd, args) => {
+      assert.equal(cmd, "curl");
+      assert.match(args.at(-1), /0\.2\.129-x86_64-unknown-linux-musl/);
+      return Buffer.from("damaged");
+    };
+    installEditorCli(host, "Omni-Wright/Omniwright-Code", run);
+    assert.throws(
+      () => installEditorCli(host, "Omni-Wright/Omniwright-UIUX", run),
+      /checksum/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

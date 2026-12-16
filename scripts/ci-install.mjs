@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   readFileSync,
   realpathSync,
   symlinkSync,
@@ -78,7 +80,56 @@ function install(directory) {
     });
   else execFileSync("npm", ["ci"], { cwd: directory, stdio: "inherit" });
 }
+const bindgen = {
+  "0.2.129": "82d12bb940e2d4e72e0d5605387fc1b8ca179044e012b620f0ce4e7440e8320e",
+  "0.2.130": "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f",
+};
+export function installEditorCli(root, repository, run = execFileSync) {
+  const editor = /^Omni-Wright\/Omniwright-(Image|UIUX|Video)$/.exec(
+    repository,
+  )?.[1];
+  if (!editor) return;
+  const lock = join(
+    root,
+    "../Omniwright-" + editor,
+    editor === "Image" ? "engines/graphics-engines" : "engine",
+    "Cargo.lock",
+  );
+  const version = readFileSync(lock, "utf8").match(
+    /^name = "wasm-bindgen"\r?\nversion = "([0-9.]+)"/m,
+  )?.[1];
+  // The editor's locked cargo install remains available for newer tool versions.
+  if (!bindgen[version]) return;
+  const release = "wasm-bindgen-" + version + "-x86_64-unknown-linux-musl";
+  const url =
+    "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/" +
+    version +
+    "/" +
+    release +
+    ".tar.gz";
+  const archive = run("curl", ["-fsSL", "--retry", "3", url], {
+    maxBuffer: 32000000,
+  });
+  if (createHash("sha256").update(archive).digest("hex") !== bindgen[version])
+    throw Error("wasm-bindgen archive checksum mismatch");
+  const bin = join(root, ".tools", "wasm-bindgen-" + version, "bin");
+  mkdirSync(bin, { recursive: true });
+  run(
+    "tar",
+    ["-xzf", "-", "--strip-components=1", "-C", bin, release + "/wasm-bindgen"],
+    { input: archive },
+  );
+  if (
+    run(join(bin, "wasm-bindgen"), ["--version"], {
+      encoding: "utf8",
+    }).trim() !==
+    "wasm-bindgen " + version
+  )
+    throw Error("Unexpected wasm-bindgen version");
+}
 export function installDependencies(root) {
+  if (process.platform === "linux" && process.arch === "x64")
+    installEditorCli(root, process.env.GITHUB_REPOSITORY);
   const target = join(root, "node_modules");
   if (existsSync(target) && lstatSync(target).isSymbolicLink())
     throw Error("Host dependencies must be a real directory");

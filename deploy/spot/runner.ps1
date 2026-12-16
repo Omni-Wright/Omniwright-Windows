@@ -88,13 +88,16 @@ if($WebhookData -is [string]){$WebhookData=$WebhookData|ConvertFrom-Json}
 $body=[string]$WebhookData.RequestBody
 $actual=[string]$WebhookData.RequestHeader.'X-Hub-Signature-256'
 if($actual -cnotmatch '^sha256=[a-f0-9]{64}$'){throw 'Missing signature'}
-$expected=Get-SpotSignature ([Text.Encoding]::UTF8.GetBytes($body)) (Get-AutomationVariable -Name 'SpotWebhookKey')
+$linuxHook=$WebhookData.WebhookName -ceq 'SpotLinuxJobs'
+$keyName=if($linuxHook){'SpotLinuxWebhookKey'}else{'SpotWebhookKey'}
+$expected=Get-SpotSignature ([Text.Encoding]::UTF8.GetBytes($body)) (Get-AutomationVariable -Name $keyName)
 $diff=0
 for($i=0;$i -lt $expected.Length;$i++){$diff=$diff -bor ([int]$actual[$i] -bxor [int]$expected[$i])}
 if($diff){throw 'Signature mismatch'}
 $event=$body|ConvertFrom-Json
 $repos=@{'Omniwright-Windows'=1496156645;'Omniwright-Linux'=1499642890;'Omniwright-Code'=1496156728;'Omniwright-UIUX'=1496156798;'Omniwright-Image'=1496156883;'Omniwright-Video'=1496156958}
 $repo=$event.repository.name
+if($linuxHook -ne ($repo -ceq 'Omniwright-Linux')){throw 'Unexpected repository'}
 $script:repoId=$repos[$repo]
 if(!$script:repoId -or $script:repoId -ne $event.repository.id -or $event.repository.full_name -cne "Omni-Wright/$repo"){throw 'Unexpected repository'}
 $script:api="https://api.github.com/repos/Omni-Wright/$repo"

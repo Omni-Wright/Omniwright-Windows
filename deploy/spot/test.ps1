@@ -3,13 +3,14 @@ $ErrorActionPreference = 'Stop'
 $testSecret = 'fixture'
 function Get-AutomationVariable($Name) {
     if ($Name -eq 'SpotWebhookKey') { return $testSecret }
+    if ($Name -eq 'SpotLinuxWebhookKey') { return 'linux-fixture' }
     if ($Name -eq 'SpotSize') { return 'Standard_D4as_v7' }
     if ($Name -eq 'SpotSubscription') { return 'fake-subscription' }
     if ($Name -eq 'SpotPrivateKey') { throw 'Reached authentication' }
     throw "Unexpected variable $Name"
 }
 function Invoke-RestMethod { throw 'Unexpected network request' }
-function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper) {
+function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper, [switch]$LinuxHook) {
     $event = @{
         action='queued'
         repository=@{id=1496156728;name='Omniwright-Code';full_name='Omni-Wright/Omniwright-Code'}
@@ -21,13 +22,15 @@ function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper) {
     & $Mutate $event
     $body = $event | ConvertTo-Json -Depth 6 -Compress
     $mac = New-Object System.Security.Cryptography.HMACSHA256
-    $mac.Key = [Text.Encoding]::UTF8.GetBytes($testSecret)
+    $secret = if ($LinuxHook) {'linux-fixture'} else {$testSecret}
+    $webhook = if ($LinuxHook) {'SpotLinuxJobs'} else {'SpotJobs'}
+    $mac.Key = [Text.Encoding]::UTF8.GetBytes($secret)
     $sig = -join ($mac.ComputeHash([Text.Encoding]::UTF8.GetBytes($body)) | ForEach-Object { $_.ToString('x2') })
     $mac.Dispose()
     if ($Tamper) { $body += ' ' }
     $actual = 'Ignored'
     try {
-        & "$PSScriptRoot/runner.ps1" -WebhookData @{RequestBody=$body;RequestHeader=@{'X-Hub-Signature-256'="sha256=$sig"}}
+        & "$PSScriptRoot/runner.ps1" -WebhookData @{WebhookName=$webhook;RequestBody=$body;RequestHeader=@{'X-Hub-Signature-256'="sha256=$sig"}}
     } catch { $actual = $_.Exception.Message }
     if ($actual -ne $Expected) { throw "$Case failed, expected $Expected, got $actual" }
     Write-Output "PASS $Case"
@@ -40,6 +43,8 @@ Test-Delivery 'non-main' 'Ignored' {param($e) $e.workflow_job.head_branch = 'top
 Test-Delivery 'label mismatch' 'Ignored' {param($e) $e.workflow_job.run_attempt = 2}
 Test-Delivery 'expired' 'Expired event' {param($e) $e.workflow_job.created_at = [DateTimeOffset]::UtcNow.AddHours(-1).ToString('o')}
 Test-Delivery 'linux' 'Reached authentication' {}
+Test-Delivery 'cross-repository hook' 'Unexpected repository' {} -LinuxHook
+Test-Delivery 'Ubuntu host' 'Reached authentication' {param($e) $e.repository=@{id=1499642890;name='Omniwright-Linux';full_name='Omni-Wright/Omniwright-Linux'}} -LinuxHook
 Test-Delivery 'windows' 'Reached authentication' {param($e) $e.repository=@{id=1496156645;name='Omniwright-Windows';full_name='Omni-Wright/Omniwright-Windows'}}
 
 

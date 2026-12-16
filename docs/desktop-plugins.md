@@ -52,7 +52,7 @@ builds/<target>/<repository>/<version>/<source-commit>/<run-id>-<attempt>/
   build.json
 ```
 
-Target is windows-x64 or linux-x64. Each product supplies releases/<version>.md with a product and version heading followed by detailed changes. The immutable build.json records the UTC creation time, OS, architecture, release notes, components and the product version, source repository/ref/commit, exact host commit, run identity, harness fingerprint and file lengths/hashes. Uploads use create-only writes. Every upload is checked using R2 object length and SHA-256 metadata; `build.json` is written last, so an interrupted run has no completion manifest. Rerunning identical objects is safe. The public Worker serves only modules/<target>/<harness>/<archive>. Historical Windows objects stay at their previous keys.
+Plugin builds use portable. Desktop builds use windows-x64 or linux-x64. Each product supplies releases/<version>.md with a product and version heading followed by detailed changes. The immutable build.json records the UTC creation time, OS, architecture, release notes, components and the product version, source repository/ref/commit, exact host commit, run identity, harness fingerprint and file lengths/hashes. Uploads use create-only writes. Every upload is checked using R2 object length and SHA-256 metadata; `build.json` is written last, so an interrupted run has no completion manifest. Rerunning identical objects is safe. The public Worker serves only modules/<target>/<harness>/<archive>. Historical Windows objects stay at their previous keys.
 
 One-time configuration in **each of the six repositories**:
 
