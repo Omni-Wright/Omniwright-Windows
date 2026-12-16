@@ -115,12 +115,28 @@ $size=Get-AutomationVariable -Name 'SpotSize'
 $platform=if($windows){'win'}else{'linux'}
 Write-Output "Provisioning $name $size $platform for $repo"
 $template=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('VM_TEMPLATE'))|ConvertFrom-Json)
-$payload=@{properties=@{mode='Incremental';template=$template;parameters=@{name=@{value=$name};adminPassword=@{value=('Ow!9'+[guid]::NewGuid().ToString('N'))};windows=@{value=$windows};size=@{value=$size}}}}
+$controller=[guid]::NewGuid().ToString('N')
+$payload=@{properties=@{mode='Incremental';template=$template;parameters=@{controller=@{value=$controller};name=@{value=$name};adminPassword=@{value=('Ow!9'+[guid]::NewGuid().ToString('N'))};windows=@{value=$windows};size=@{value=$size}}}}
+# Duplicate queued deliveries can both pass the initial GET. Only the owner
+# recorded by ARM may register the runner or remove its resources.
+$owned=$false
+$submitted=$false
 try {
-    $null=Invoke-SpotArm $deployment PUT $payload
+    try {
+        $null=Invoke-SpotArm $deployment PUT $payload
+        $submitted=$true
+    }catch {
+        $current=Invoke-SpotArm $deployment
+        if(!$current){throw}
+        if($current.properties.parameters.controller.value -ne $controller){Write-Output 'Concurrent delivery';return}
+    }
     for($i=0;$i -lt 55;$i++){
         Start-Sleep -Seconds 8
-        $state=(Invoke-SpotArm $deployment).properties.provisioningState
+        $current=Invoke-SpotArm $deployment
+        if(!$current){continue}
+        $owned=$current.properties.parameters.controller.value -eq $controller
+        if(!$owned){Write-Output 'Concurrent delivery';return}
+        $state=$current.properties.provisioningState
         if($state -eq 'Succeeded'){break}
         if($state -in 'Failed','Canceled'){throw "Spot deployment $state"}
     }
@@ -153,8 +169,19 @@ try {
     }
     if([DateTime]::UtcNow -ge $deadline){throw 'Spot deadline reached'}
 }finally{
-    $script:arm=Get-SpotAzureHeaders
-    Remove-SpotResources
-    $runner=Get-SpotRunner
-    if($runner){Invoke-RestMethod "$script:api/actions/runners/$($runner.id)" -Method Delete -Headers $script:gh -UserAgent 'Omni-Spot'|Out-Null}
+    if($owned -or $submitted){
+        for($attempt=1;$attempt -le 4;$attempt++){
+            try{
+                $current=Invoke-SpotArm $deployment
+                if($current){$owned=$current.properties.parameters.controller.value -eq $controller;break}
+            }catch{if($attempt -eq 4){throw}}
+            Start-Sleep -Seconds 5
+        }
+    }
+    if($owned){
+        $script:arm=Get-SpotAzureHeaders
+        Remove-SpotResources
+        $runner=Get-SpotRunner
+        if($runner){Invoke-RestMethod "$script:api/actions/runners/$($runner.id)" -Method Delete -Headers $script:gh -UserAgent 'Omni-Spot'|Out-Null}
+    }
 }

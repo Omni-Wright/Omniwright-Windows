@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $testSecret = 'fixture'
 function Get-AutomationVariable($Name) {
     if ($Name -eq 'SpotWebhookKey') { return $testSecret }
+    if ($Name -eq 'SpotSize') { return 'Standard_E2as_v5' }
     if ($Name -eq 'SpotSubscription') { return 'fake-subscription' }
     if ($Name -eq 'SpotPrivateKey') { throw 'Reached authentication' }
     throw "Unexpected variable $Name"
@@ -40,3 +41,37 @@ Test-Delivery 'label mismatch' 'Ignored' {param($e) $e.workflow_job.run_attempt 
 Test-Delivery 'expired' 'Expired event' {param($e) $e.workflow_job.created_at = [DateTimeOffset]::UtcNow.AddHours(-1).ToString('o')}
 Test-Delivery 'linux' 'Reached authentication' {}
 Test-Delivery 'windows' 'Reached authentication' {param($e) $e.workflow_job.head_branch = 'windows-build'}
+
+
+# Run the actual deployment and cleanup block against an in-memory ARM response.
+$source = Get-Content "$PSScriptRoot/runner.ps1" -Raw
+$lifecycle = [scriptblock]::Create($source.Substring($source.IndexOf('$deployment="Microsoft.Resources/')).Replace('VM_TEMPLATE','e30='))
+function Test-Owner($Scenario, $ExpectedCleanup) {
+    $stateFixture = @{current=$null;cleanups=0}
+    $name = 'ow153228368663'
+    $windows = $true
+    function Start-Sleep {}
+    function Get-SpotAzureHeaders { @{} }
+    function Get-SpotRunner {}
+    function Remove-SpotResources { $stateFixture.cleanups++ }
+    function Invoke-SpotArm($Path,$Method='GET',$Payload) {
+        if ($Method -eq 'PUT') {
+            $owner = $Payload.properties.parameters.controller.value
+            if ($Scenario -ne 'owner') { $owner = 'another-controller' }
+            $stateFixture.current = @{properties=@{parameters=@{controller=@{value=$owner}};provisioningState='Failed'}}
+            if ($Scenario -eq 'conflict') { throw '409' }
+        }
+        $stateFixture.current
+    }
+    try {
+        $output = & $lifecycle
+        if ($Scenario -eq 'owner' -or $output -notcontains 'Concurrent delivery') { throw "Unexpected outcome $Scenario" }
+    } catch {
+        if ($Scenario -ne 'owner' -or $_.Exception.Message -ne 'Spot deployment Failed') { throw }
+    }
+    if ($stateFixture.cleanups -ne $ExpectedCleanup) { throw "Incorrect cleanup $Scenario" }
+    Write-Output "PASS $Scenario"
+}
+Test-Owner 'conflict' 0
+Test-Owner 'superseded' 0
+Test-Owner 'owner' 1
