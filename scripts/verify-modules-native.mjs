@@ -57,11 +57,22 @@ async function start() {
     )
     .toBe(true);
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  page = browser
-    .contexts()
-    .flatMap((c) => c.pages())
-    .find((p) => p.url().includes("tauri.localhost"));
-  assert(page);
+  // WebView2 can advertise its target before Playwright sees the first navigation.
+  await expect
+    .poll(
+      () => {
+        page = browser
+          .contexts()
+          .flatMap((context) => context.pages())
+          .find(
+            (candidate) =>
+              new URL(candidate.url()).hostname === "tauri.localhost",
+          );
+        return Boolean(page);
+      },
+      { timeout: 15000, message: "Waiting for the native Tauri page" },
+    )
+    .toBe(true);
   page.setDefaultTimeout(30000);
   page.on("pageerror", (error) => errors.push(error.message));
   await page
