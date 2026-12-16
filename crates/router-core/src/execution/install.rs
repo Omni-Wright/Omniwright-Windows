@@ -243,7 +243,11 @@ async fn download(
     Ok(())
 }
 fn safe_relative(path: &Path) -> bool {
+    // Unix path components do not recognize Windows drive prefixes or separators.
+    let name = path.as_os_str().as_encoded_bytes();
     !path.as_os_str().is_empty()
+        && !name.contains(&b':')
+        && (cfg!(windows) || !name.contains(&b'\\'))
         && path
             .components()
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
@@ -558,7 +562,13 @@ mod tests {
     #[test]
     fn archive_paths_cannot_escape_the_staging_directory() {
         assert!(safe_relative(Path::new("bin/codex.exe")));
-        for p in ["../outside.exe", r"C:\outside.exe", r"\outside.exe"] {
+        for p in [
+            "../outside.exe",
+            r"C:\outside.exe",
+            r"\outside.exe",
+            r"..\outside.exe",
+            "C:/outside.exe",
+        ] {
             assert!(!safe_relative(Path::new(p)));
         }
     }

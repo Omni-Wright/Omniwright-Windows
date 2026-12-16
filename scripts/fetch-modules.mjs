@@ -123,6 +123,8 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
         manifest.module !== id ||
         manifest.sha !== sha ||
         manifest.target !== target ||
+        manifest.os !== target.split("-")[0] ||
+        manifest.architecture !== "x64" ||
         base + "build.json" !== key ||
         !/^[a-f0-9]{40}$/.test(manifest.hostSha)
       )

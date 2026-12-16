@@ -180,15 +180,20 @@ impl RuntimeLayout {
             return base;
         };
         let profile = self.profile(&provider.id);
-        let system = std::env::var_os("SystemRoot")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let paths = [
-            binary.parent().unwrap_or(&self.root).to_path_buf(),
-            system.join("System32"),
-            system.join("System32/WindowsPowerShell/v1.0"),
-            system,
-        ];
+        let mut paths = vec![binary.parent().unwrap_or(&self.root).to_path_buf()];
+        #[cfg(windows)]
+        {
+            let system = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            paths.extend([
+                system.join("System32"),
+                system.join("System32/WindowsPowerShell/v1.0"),
+                system,
+            ]);
+        }
+        #[cfg(unix)]
+        paths.extend([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
         base.retain(|(key, _)| {
             !matches!(
                 key.to_string_lossy().to_ascii_uppercase().as_str(),
@@ -627,6 +632,10 @@ mod tests {
                     .to_string()
             };
             assert!(!get("PATH").contains("HostTools"));
+            assert_eq!(
+                std::env::split_paths(&get("PATH")).next().as_deref(),
+                path.parent()
+            );
             assert_eq!(get(key), layout.profile(id).to_string_lossy());
             assert!(get("TEMP").starts_with(&layout.profile(id).to_string_lossy().to_string()));
         }

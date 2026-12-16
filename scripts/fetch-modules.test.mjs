@@ -50,85 +50,115 @@ test("archive validation rejects cross-product paths, damaged files and wrong by
   module.files[0].sha256 = "0".repeat(64);
   assert.throws(() => unpack(module, data), /Damaged/);
 });
-test("desktop restores only complete, matching OS branch builds from the four pinned revisions", (t) => {
-  const base = mkdtempSync(join(tmpdir(), "omni-r2-"));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
-  const objects = new Map(),
-    pins = {};
-  for (const id of ids) {
-    const repo = products[id];
-    const sha = (pins[id] = sha256(id).slice(0, 40));
-    const prefix = "builds/windows-x64/" + repo + "/0.1.1/" + sha + "/123-1/";
-    const { module, data } = fixture(id, (roots[id] ?? "assets/") + "app.js");
-    const catalog = Buffer.from(
-      JSON.stringify({
-        schema: 1,
-        target: "windows-x64",
-        host: "0.2.1",
-        build: sha256(id),
-        modules: [module],
-      }),
-    );
-    const archive = "packs/" + module.archive;
-    objects.set(prefix + archive, data);
-    objects.set(prefix + "catalog.json", catalog);
-    objects.set(
-      prefix + "build.json",
-      JSON.stringify({
-        schema: 1,
-        target: "windows-x64",
-        module: id,
-        repository: "Omni-Wright/" + repo,
-        ref: "refs/heads/windows-build",
-        sha,
-        hostSha: sha,
-        version: module.version,
-        harness: sha256(id),
-        runId: "123",
-        runAttempt: "1",
-        files: [record(archive, data), record("catalog.json", catalog)],
-      }),
-    );
-    mkdirSync(join(base, repo));
-    writeFileSync(
-      join(base, repo, "package.json"),
-      JSON.stringify({ version: module.version }),
-    );
-  }
-  const restore = (name) => {
-    const root = join(base, name);
-    mkdirSync(root);
-    writeFileSync(join(root, "repositories.lock.json"), JSON.stringify(pins));
-    fetchModules(
-      root,
-      {
-        BUILD_TARGET: "windows-x64",
-        AWS_ACCESS_KEY_ID: "test",
-        AWS_SECRET_ACCESS_KEY: "test",
-        R2_ACCOUNT_ID: "d".repeat(32),
-        R2_BUCKET: "test",
-      },
-      (_, args) => {
-        if (args.includes("--prefix"))
-          return JSON.stringify({
-            Contents: [...objects.keys()].map((Key) => ({ Key })),
-          });
-        const at = args.indexOf("--key");
-        writeFileSync(args[at + 2], objects.get(args[at + 1]));
-      },
-    );
-    return root;
-  };
-  const root = restore("success");
-  for (const id of ids.slice(1))
-    assert.deepEqual(
-      readFileSync(join(root, "public", roots[id], "app.js")),
-      bytes,
-    );
-  const prefix =
-    "builds/windows-x64/Omniwright-Code/0.1.1/" + pins.code + "/123-1/";
-  objects.set(prefix + "catalog.json", "corrupt");
-  assert.throws(() => restore("damaged"), /checksum mismatch/);
-  objects.delete(prefix + "build.json");
-  assert.throws(() => restore("incomplete"), /No complete windows-x64 build/);
-});
+for (const os of ["windows", "linux"])
+  test(
+    os +
+      " desktop restores only complete builds from the four pinned revisions",
+    (t) => {
+      const target = os + "-x64";
+      const base = mkdtempSync(join(tmpdir(), "omni-r2-"));
+      t.after(() => rmSync(base, { recursive: true, force: true }));
+      const objects = new Map(),
+        pins = {};
+      for (const id of ids) {
+        const repo = products[id];
+        const sha = (pins[id] = sha256(id).slice(0, 40));
+        const prefix =
+          "builds/" + target + "/" + repo + "/0.1.1/" + sha + "/123-1/";
+        const { module, data } = fixture(
+          id,
+          (roots[id] ?? "assets/") + "app.js",
+        );
+        const catalog = Buffer.from(
+          JSON.stringify({
+            schema: 1,
+            target,
+            host: "0.2.1",
+            build: sha256(id),
+            modules: [module],
+          }),
+        );
+        const archive = "packs/" + module.archive;
+        objects.set(prefix + archive, data);
+        objects.set(prefix + "catalog.json", catalog);
+        objects.set(
+          prefix + "build.json",
+          JSON.stringify({
+            schema: 1,
+            target,
+            module: id,
+            repository: "Omni-Wright/" + repo,
+            os,
+            architecture: "x64",
+            ref: "refs/heads/" + os + "-build",
+            sha,
+            hostSha: sha,
+            version: module.version,
+            harness: sha256(id),
+            runId: "123",
+            runAttempt: "1",
+            files: [record(archive, data), record("catalog.json", catalog)],
+          }),
+        );
+        mkdirSync(join(base, repo));
+        writeFileSync(
+          join(base, repo, "package.json"),
+          JSON.stringify({ version: module.version }),
+        );
+      }
+      const restore = (name) => {
+        const root = join(base, name);
+        mkdirSync(root);
+        writeFileSync(
+          join(root, "repositories.lock.json"),
+          JSON.stringify(pins),
+        );
+        fetchModules(
+          root,
+          {
+            BUILD_TARGET: target,
+            AWS_ACCESS_KEY_ID: "test",
+            AWS_SECRET_ACCESS_KEY: "test",
+            R2_ACCOUNT_ID: "d".repeat(32),
+            R2_BUCKET: "test",
+          },
+          (_, args) => {
+            if (args.includes("--prefix"))
+              return JSON.stringify({
+                Contents: [...objects.keys()].map((Key) => ({ Key })),
+              });
+            const at = args.indexOf("--key");
+            writeFileSync(args[at + 2], objects.get(args[at + 1]));
+          },
+        );
+        return root;
+      };
+      const root = restore("success");
+      for (const id of ids.slice(1))
+        assert.deepEqual(
+          readFileSync(join(root, "public", roots[id], "app.js")),
+          bytes,
+        );
+      const prefix =
+        "builds/" + target + "/Omniwright-Code/0.1.1/" + pins.code + "/123-1/";
+      const key = prefix + "build.json";
+      const manifest = JSON.parse(objects.get(key));
+      for (const change of [{ os: "other" }, { architecture: "arm64" }]) {
+        objects.set(key, JSON.stringify({ ...manifest, ...change }));
+        assert.throws(
+          () => restore(Object.keys(change)[0]),
+          /Wrong R2 build identity/,
+        );
+      }
+      objects.set(key, JSON.stringify({ ...manifest, ref: "refs/heads/main" }));
+      assert.throws(() => restore("wrong-branch"), /No complete/);
+      objects.set(key, JSON.stringify(manifest));
+      objects.set(prefix + "catalog.json", "corrupt");
+      assert.throws(() => restore("damaged"), /checksum mismatch/);
+      objects.delete(prefix + "build.json");
+      assert.throws(
+        () => restore("incomplete"),
+        new RegExp("No complete " + target + " build"),
+      );
+    },
+  );
