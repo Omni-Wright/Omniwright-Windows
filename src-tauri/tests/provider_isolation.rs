@@ -215,16 +215,43 @@ async fn providers_keep_all_state_private_even_with_host_paths_and_overrides() {
                             observed["environment"]["LOCALAPPDATA"].as_str().unwrap(),
                             profile.join("AppData/Local").to_string_lossy()
                         );
-                        assert!(
-                            Path::new(observed["environment"]["SYSTEMROOT"].as_str().unwrap())
-                                .starts_with(workspace.path())
-                        );
-                        let roots =
-                            Path::new(observed["environment"]["SSL_CERT_FILE"].as_str().unwrap());
-                        assert!(roots.starts_with(workspace.path()));
-                        let roots = std::fs::read_to_string(roots).unwrap();
-                        assert!(roots.starts_with("-----BEGIN CERTIFICATE-----"));
-                        assert!(!roots.contains("PRIVATE KEY"));
+                        #[cfg(windows)]
+                        {
+                            assert!(Path::new(
+                                observed["environment"]["SYSTEMROOT"].as_str().unwrap()
+                            )
+                            .starts_with(workspace.path()));
+                            let roots = Path::new(
+                                observed["environment"]["SSL_CERT_FILE"].as_str().unwrap(),
+                            );
+                            assert!(roots.starts_with(workspace.path()));
+                            let roots = std::fs::read_to_string(roots).unwrap();
+                            assert!(roots.starts_with("-----BEGIN CERTIFICATE-----"));
+                            assert!(!roots.contains("PRIVATE KEY"));
+                        }
+                        #[cfg(unix)]
+                        {
+                            let env = &observed["environment"];
+                            assert_eq!(env["BROWSER"], env!("CARGO_BIN_EXE_process-fixture"));
+                            assert_eq!(
+                                env["SYSTEMROOT"].as_str(),
+                                std::env::var("SYSTEMROOT").ok().as_deref()
+                            );
+                            assert_eq!(
+                                env["SSL_CERT_FILE"].as_str(),
+                                std::env::var("SSL_CERT_FILE").ok().as_deref()
+                            );
+                            let paths = std::env::split_paths(env["PATH"].as_str().unwrap())
+                                .collect::<Vec<_>>();
+                            assert_eq!(
+                                paths,
+                                [
+                                    binary.parent().unwrap(),
+                                    Path::new("/usr/bin"),
+                                    Path::new("/bin")
+                                ]
+                            );
+                        }
                     }
                 },
             )

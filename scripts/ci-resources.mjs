@@ -27,5 +27,9 @@ if (
   );
   if (!process.env.GITHUB_ENV)
     throw Error("Run this setup inside GitHub Actions");
-  appendFileSync(process.env.GITHUB_ENV, `CARGO_BUILD_JOBS=${jobs}\n`);
+  // Disposable runners need test assertions, but never ship debugger symbols from tests.
+  appendFileSync(
+    process.env.GITHUB_ENV,
+    `CARGO_BUILD_JOBS=${jobs}\nCARGO_PROFILE_TEST_DEBUG=0\n`,
+  );
 }

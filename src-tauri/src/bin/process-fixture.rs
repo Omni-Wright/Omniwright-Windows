@@ -224,6 +224,8 @@ fn isolation_probe() -> serde_json::Value {
         "WSL_INTEROP",
         "DISABLE_AUTOUPDATER",
         "SYSTEMROOT",
+        "BROWSER",
+        "PATH",
         "SSL_CERT_FILE",
     ] {
         if let Ok(value) = std::env::var(name) {
