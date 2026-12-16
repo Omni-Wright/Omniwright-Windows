@@ -11,24 +11,81 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  start:
+    if: >-
+      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !github.event.created)) &&
+      (github.ref == 'refs/heads/windows-build' || github.ref == 'refs/heads/linux-build')
+    timeout-minutes: 18
     outputs:
-      host-sha: ${{ steps.pins.outputs.host }}
-      run-attempt: ${{ steps.pins.outputs.attempt }}
-    runs-on: omniwright-windows-x64-8core
-    timeout-minutes: 60
+      label: ${{ steps.spot.outputs.label }}
+      commit: ${{ steps.controller.outputs.commit }}
+    runs-on: ubuntu-24.04
+    environment: spot-control
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: source
+        with:
+          app-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: Omni-Wright
+          repositories: Omniwright
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: Omni-Wright/Omniwright
+          ref: ${{ inputs.host-ref }}
+          token: ${{ steps.source.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: deploy/spot
+      - id: controller
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.SPOT_APP_ID }}
+          private-key: ${{ secrets.SPOT_APP_KEY }}
+          permission-administration: write
+      - id: spot
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SPOT_SIZE: ${{ vars.SPOT_SIZE }}
+        run: python3 deploy/spot/control.py start
+  build:
+    needs: start
+    runs-on: ${{ needs.start.outputs.label }}
+    environment: r2-release
+    timeout-minutes: 64
     defaults:
       run:
         working-directory: Omniwright
         shell: pwsh
     env:
       OMNIWRIGHT_OPTIONAL_MODULES: "1"
+      BUILD_TARGET: ${{ github.ref == 'refs/heads/linux-build' && 'linux-x64' || 'windows-x64' }}
     steps:
+      - name: Prepare temporary Windows build tools
+        if: runner.os == 'Windows'
+        shell: powershell
+        working-directory: ${{ github.workspace }}
+        run: C:\OmniwrightCI\tools.ps1
+      - name: Prepare temporary Ubuntu build tools
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: bash /opt/runner/tools.sh
       - name: Validate source selections
         working-directory: ${{ github.workspace }}
         env:
           MODULE: ${{ inputs.module }}
-          HOST_REF: ${{ inputs.host-ref }}
+          HOST_REF: ${{ needs.start.outputs.commit }}
         run: |
           if ($env:MODULE -ne 'all') { throw 'Invalid module' }
           if ($env:HOST_REF -ne 'main' -and $env:HOST_REF -notmatch '^[0-9a-f]{40}$') { throw 'Host source must be main or an immutable commit' }
@@ -41,7 +98,7 @@ jobs:
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: Omni-Wright
           repositories: |
-            Omniwright-Windows
+            Omniwright
             Omniwright-Code
             Omniwright-UIUX
             Omniwright-Image
@@ -49,8 +106,8 @@ jobs:
           permission-contents: read
       - uses: actions/checkout@v7
         with:
-          repository: Omni-Wright/Omniwright-Windows
-          ref: ${{ inputs.host-ref }}
+          repository: Omni-Wright/Omniwright
+          ref: ${{ needs.start.outputs.commit }}
           path: Omniwright
           token: ${{ steps.ci-token.outputs.token || github.token }}
           ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.HOST_DEPLOY_KEY || '' }}
@@ -59,7 +116,7 @@ jobs:
         id: pins
         env:
           MODULE: ${{ inputs.module }}
-          SOURCE_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REF: ${{ github.sha }}
           BUILD_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           $hostCommit = git rev-parse HEAD
@@ -118,6 +175,10 @@ jobs:
         run: node scripts/ci-resources.mjs
       - name: Install locked JavaScript dependencies
         run: node scripts/ci-install.mjs
+      - name: Install OS test browser
+        if: runner.os == 'Linux'
+        shell: bash
+        run: npx --no-install playwright install --with-deps chromium
       - run: npm run version:check:all
       - run: npm run repos:check
       - run: npm run modules:test
@@ -130,12 +191,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: Omniwright/src-tauri/target
-          key: azure-desktop-v1-${{ hashFiles('Omniwright/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: azure-desktop-v1-${{ hashFiles('Omniwright/Cargo.lock') }}-
-      - name: Locate Azure AWS CLI
-        run: |
-          'C:\Program Files\Amazon\AWSCLIV2' >> $env:GITHUB_PATH
-      - name: Fetch four completed main builds pinned by repositories.lock.json
+          key: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-
+      - name: Fetch four matching OS builds pinned by repositories.lock.json
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -145,7 +203,12 @@ jobs:
       - name: Build the desktop installer with verified R2 packs
         env:
           CI_PRODUCT: all
-        run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
+        run: |
+          if ($IsLinux) { npm run desktop:build:linux -- --config src-tauri/tauri.r2.conf.json }
+          else { npm run desktop:build -- --config src-tauri/tauri.r2.conf.json }
+      - name: Install native WebKit test driver
+        if: runner.os == 'Linux'
+        run: cargo install tauri-driver --locked
       - name: Exercise built UIUX engine
         run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
       - name: Exercise parallel design workers
@@ -157,86 +220,29 @@ jobs:
       - name: Native harness and archive verification
         run: cargo test --workspace --features developer-tools --locked -- --test-threads=1
       - name: Verify optional modules in the release desktop
-        run: node scripts/verify-modules-native.mjs --release --software-gpu
+        run: |
+          if ($IsLinux) { dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu }
+          else { node scripts/verify-modules-native.mjs --release --software-gpu }
       # END desktop build
       - name: Prepare verified R2 build payload
         env:
           RELEASE_MODULE: ${{ inputs.module }}
           SOURCE_REPOSITORY: ${{ github.repository }}
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_SHA: ${{ github.sha }}
           SOURCE_REF: ${{ github.ref }}
           HOST_SHA: ${{ steps.pins.outputs.host }}
           BUILD_RUN_ID: ${{ github.run_id }}
           BUILD_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: node scripts/publish-modules.mjs --prepare
-      - name: Retain tested R2 payload
-        uses: actions/upload-artifact@v7
-        with:
-          name: r2-build-${{ inputs.module }}-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
-          path: Omniwright/artifacts/r2-release/
       # BEGIN desktop evidence
       - name: Retain native verification evidence
         uses: actions/upload-artifact@v7
         with:
+          retention-days: 1
           name: native-${{ github.sha }}-${{ github.run_attempt }}
           if-no-files-found: error
           path: Omniwright/artifacts/module-native/*
       # END desktop evidence
-  publish:
-    needs: build
-    if: >-
-      (github.event_name == 'push' &&
-        (github.ref == format('refs/heads/{0}', github.event.repository.default_branch) || startsWith(github.ref, 'refs/tags/v'))) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
-    environment: r2-release
-    runs-on: omniwright-windows-x64-8core
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: Omniwright
-    steps:
-      - name: Create short-lived read-only source token
-        if: vars.CI_APP_ID != ''
-        id: ci-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.CI_APP_ID }}
-          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
-          owner: Omni-Wright
-          repositories: |
-            Omniwright-Windows
-            Omniwright-Code
-            Omniwright-UIUX
-            Omniwright-Image
-            Omniwright-Video
-          permission-contents: read
-      - uses: actions/checkout@v7
-        with:
-          repository: Omni-Wright/Omniwright-Windows
-          ref: ${{ needs.build.outputs.host-sha }}
-          path: Omniwright
-          token: ${{ steps.ci-token.outputs.token || github.token }}
-          ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.HOST_DEPLOY_KEY || '' }}
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-      - name: Check R2 publishing configuration
-        env:
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: |
-          if (!$env:R2_ACCESS_KEY_ID -or !$env:R2_SECRET_ACCESS_KEY) { throw 'Missing R2 publishing credentials' }
-          'C:\Program Files\Amazon\AWSCLIV2' >> $env:GITHUB_PATH
-          & 'C:\Program Files\Amazon\AWSCLIV2\aws.exe' --version
-      - uses: actions/download-artifact@v8
-        with:
-          name: r2-build-${{ inputs.module }}-${{ github.run_id }}-${{ needs.build.outputs.run-attempt }}
-          path: Omniwright/artifacts/r2-release
       - name: Automatically save verified binaries and module packs in R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -247,7 +253,50 @@ jobs:
           SOURCE_REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ github.sha }}
           SOURCE_REF: ${{ github.ref }}
-          HOST_SHA: ${{ needs.build.outputs.host-sha }}
+          HOST_SHA: ${{ steps.pins.outputs.host }}
           BUILD_RUN_ID: ${{ github.run_id }}
-          BUILD_RUN_ATTEMPT: ${{ needs.build.outputs.run-attempt }}
+          BUILD_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: node scripts/publish-modules.mjs
+  cleanup:
+    if: always() && needs.start.result != 'skipped'
+    needs: [start, build]
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    environment: spot-control
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: source
+        with:
+          app-id: ${{ vars.CI_APP_ID }}
+          private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
+          owner: Omni-Wright
+          repositories: Omniwright
+          permission-contents: read
+      - uses: actions/checkout@v7
+        with:
+          repository: Omni-Wright/Omniwright
+          ref: ${{ needs.start.outputs.commit || inputs.host-ref }}
+          token: ${{ steps.source.outputs.token }}
+          persist-credentials: false
+          sparse-checkout: deploy/spot
+      - id: controller
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.SPOT_APP_ID }}
+          private-key: ${{ secrets.SPOT_APP_KEY }}
+          permission-administration: write
+      - id: spot
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SPOT_SIZE: ${{ vars.SPOT_SIZE }}
+        run: python3 deploy/spot/control.py cleanup

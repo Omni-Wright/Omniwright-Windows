@@ -13,6 +13,11 @@ use std::{
 };
 use tauri::{ipc::Channel, Manager};
 use tokio_util::sync::CancellationToken;
+const MODULE_TARGET: &str = if cfg!(target_os = "linux") {
+    "linux-x64"
+} else {
+    "windows-x64"
+};
 const MAX_ARCHIVE: u64 = 512_000_000;
 fn error(message: impl Into<String>) -> AppError {
     AppError::new("MODULE", &message.into())
@@ -90,7 +95,7 @@ pub struct Modules {
 impl Catalog {
     fn validate(&self) -> Result<()> {
         if self.schema != 1
-            || self.target != "windows-x64"
+            || self.target != MODULE_TARGET
             || self.base_url != "https://omniwright.in/modules"
             || !(self.build == "development" && self.bundled)
                 && !(self.build.len() == 64 && self.build.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -607,7 +612,7 @@ mod tests {
     fn catalog() -> Catalog {
         Catalog {
             schema: 1,
-            target: "windows-x64".into(),
+            target: MODULE_TARGET.into(),
             host: "0.2.0".into(),
             build: "b".repeat(64),
             bundled: false,

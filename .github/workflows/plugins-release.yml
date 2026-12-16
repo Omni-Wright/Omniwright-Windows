@@ -1,19 +1,18 @@
-name: Optional desktop distribution
+name: Desktop OS release
 on:
   push:
-    branches: [main]
-    tags: ["v*"]
+    branches: [windows-build, linux-build]
   workflow_dispatch:
 permissions:
   contents: read
+  id-token: write
 concurrency:
-  group: optional-desktop-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: spot-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  modules:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+  release:
     uses: ./.github/workflows/module-ci.yml
     with:
       module: all
-      host-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      host-ref: ${{ github.sha }}
     secrets: inherit

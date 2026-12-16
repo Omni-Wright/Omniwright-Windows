@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   mkdtempSync,
+  renameSync,
   writeFileSync,
   readFileSync,
   mkdirSync,
@@ -13,17 +14,16 @@ import { createHash } from "node:crypto";
 import { prepareBuild, publishModules } from "./publish-modules.mjs";
 
 const digest = (data) => createHash("sha256").update(data).digest("hex");
-function fixture(module = "code") {
+function fixture(module = "code", linux = false) {
   const root = mkdtempSync(join(tmpdir(), "omniwright-ci-"));
-  const directory = join(root, "artifacts/r2-release"),
-    data = Buffer.from("verified WASM/workbench fixture");
+  const data = Buffer.from("verified WASM/workbench fixture");
   const put = (path, bytes) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), bytes);
   };
   const catalog = {
     schema: 1,
-    target: "windows-x64",
+    target: linux ? "linux-x64" : "windows-x64",
     host: "0.2.0",
     build: "a".repeat(64),
     modules: (module === "all"
@@ -43,12 +43,21 @@ function fixture(module = "code") {
   if (module === "all") {
     const native = Buffer.alloc(128);
     native.write("MZ");
+    if (linux) {
+      native.set([127, 69, 76, 70, 2]);
+      native.writeUInt16LE(62, 18);
+    }
     put(
-      "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe",
+      linux
+        ? "src-tauri/target/x86_64-unknown-linux-gnu/release/omniwright"
+        : "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe",
       native,
     );
+    if (linux) native.write("!<arch>\ndebian-binary");
     put(
-      "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/fixture-setup.exe",
+      linux
+        ? "src-tauri/target/x86_64-unknown-linux-gnu/release/bundle/deb/fixture.deb"
+        : "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/fixture-setup.exe",
       native,
     );
     put(
@@ -57,18 +66,24 @@ function fixture(module = "code") {
     );
   }
   const repo = {
-    all: "Omniwright-Windows",
+    all: "Omniwright",
     code: "Omniwright-Code",
     uiux: "Omniwright-UIUX",
     image: "Omniwright-Image",
     video: "Omniwright-Video",
   }[module];
+  const v = module === "all" ? catalog.host : catalog.modules[0].version;
+  put(
+    repo + "/releases/" + v + ".md",
+    "# " + repo + " " + v + "\n\n- Release test",
+  );
   const env = {
+    BUILD_TARGET: catalog.target,
     RELEASE_MODULE: module,
     SOURCE_REPOSITORY: "Omni-Wright/" + repo,
     SOURCE_SHA: "b".repeat(40),
     HOST_SHA: "c".repeat(40),
-    SOURCE_REF: "refs/heads/main",
+    SOURCE_REF: linux ? "refs/heads/linux-build" : "refs/heads/windows-build",
     BUILD_RUN_ID: "12345",
     BUILD_RUN_ATTEMPT: "1",
     R2_ACCOUNT_ID: "d".repeat(32),
@@ -98,9 +113,15 @@ function fixture(module = "code") {
     });
     uploads.push(key);
   };
+  const host = join(root, "Omniwright");
+  for (const folder of ["artifacts", "src-tauri"]) {
+    if (folder === "src-tauri" && module !== "all") continue;
+    mkdirSync(host, { recursive: true });
+    renameSync(join(root, folder), join(host, folder));
+  }
   return {
-    root,
-    directory,
+    root: host,
+    directory: join(host, "artifacts/r2-release"),
     env,
     catalog,
     objects,
@@ -108,7 +129,7 @@ function fixture(module = "code") {
     inspect,
     upload,
     log: () => {},
-    prepare: () => prepareBuild({ root, directory, env }),
+    prepare: () => prepareBuild({ root: host, env }),
     clean: () => rmSync(root, { recursive: true, force: true }),
   };
 }
@@ -120,9 +141,15 @@ test("all five independent products automatically save their tested packs and on
       assert.equal(manifest.version, module === "all" ? "0.2.0" : "0.1.0");
       const prefix = publishModules(f);
       assert(
-        prefix.startsWith(
-          `builds/${f.env.SOURCE_REPOSITORY.split("/")[1]}/${f.env.SOURCE_SHA}/12345-1/`,
-        ),
+        prefix ===
+          [
+            "builds",
+            "windows-x64",
+            f.env.SOURCE_REPOSITORY.split("/")[1],
+            manifest.version,
+            f.env.SOURCE_SHA,
+            "12345-1",
+          ].join("/"),
       );
       assert.equal(
         f.objects.has(`${prefix}/desktop/omniwright.exe`),
@@ -155,12 +182,12 @@ test("all five independent products automatically save their tested packs and on
     }
   }
 });
-test("wrong product tags, corrupt files and missing native qualification fail before any R2 upload", () => {
+test("wrong OS branches, corrupt files and missing native qualification fail before any R2 upload", () => {
   const f = fixture();
   try {
     f.env.SOURCE_REF = "refs/tags/v0.2.0";
-    assert.throws(f.prepare, /independent product version/);
-    f.env.SOURCE_REF = "refs/tags/v0.1.0";
+    assert.throws(f.prepare, /CI build identity/);
+    f.env.SOURCE_REF = "refs/heads/windows-build";
     f.prepare();
     const path = join(f.directory, "packs/code-0.1.0.tar.gz"),
       original = readFileSync(path);
@@ -171,6 +198,23 @@ test("wrong product tags, corrupt files and missing native qualification fail be
     f.env.SOURCE_SHA = "e".repeat(40);
     assert.throws(() => publishModules(f), /does not match this CI run/);
     assert.equal(f.uploads.length, 0);
+  } finally {
+    f.clean();
+  }
+});
+test("Linux has isolated Debian artifacts and version-specific release notes", () => {
+  const f = fixture("all", true);
+  try {
+    const m = f.prepare();
+    assert.equal(m.os, "linux");
+    assert.ok(Date.parse(m.createdAt));
+    assert.match(m.changelog, /Release test/);
+    const prefix = publishModules(f);
+    assert.ok(f.objects.has(prefix + "/desktop/installer.deb"));
+    assert.ok(f.objects.has(prefix + "/desktop/omniwright"));
+    assert(![...f.objects.keys()].some((k) => k.includes("windows-x64")));
+    f.env.SOURCE_REF = "refs/heads/windows-build";
+    assert.throws(() => publishModules(f), /identity/);
   } finally {
     f.clean();
   }

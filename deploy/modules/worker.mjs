@@ -7,7 +7,7 @@ export default {
     )
       return new Response("Not found", { status: 404 });
     if (
-      !/^\/modules\/windows-x64\/[a-f0-9]{64}\/(code|uiux|image|video)-\d+\.[0-9]\.\d{1,2}\.tar\.gz$/.test(
+      !/^\/modules\/(?:windows|linux)-x64\/[a-f0-9]{64}\/(code|uiux|image|video)-\d+\.[0-9]\.\d{1,2}\.tar\.gz$/.test(
         url.pathname,
       )
     )

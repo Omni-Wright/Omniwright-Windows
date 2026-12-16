@@ -15,7 +15,9 @@ mkdirSync("artifacts/design-parallel", { recursive: true });
 try {
   browser = await chromium.launch({
     executablePath:
-      "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+      process.platform === "win32"
+        ? "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
+        : undefined,
     headless: true,
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });

@@ -50,7 +50,7 @@ test("archive validation rejects cross-product paths, damaged files and wrong by
   module.files[0].sha256 = "0".repeat(64);
   assert.throws(() => unpack(module, data), /Damaged/);
 });
-test("desktop restores only complete, matching main builds from the four pinned revisions", (t) => {
+test("desktop restores only complete, matching OS branch builds from the four pinned revisions", (t) => {
   const base = mkdtempSync(join(tmpdir(), "omni-r2-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const objects = new Map(),
@@ -58,7 +58,7 @@ test("desktop restores only complete, matching main builds from the four pinned 
   for (const id of ids) {
     const repo = products[id];
     const sha = (pins[id] = sha256(id).slice(0, 40));
-    const prefix = "builds/" + repo + "/" + sha + "/123-1/windows-x64/";
+    const prefix = "builds/windows-x64/" + repo + "/0.1.1/" + sha + "/123-1/";
     const { module, data } = fixture(id, (roots[id] ?? "assets/") + "app.js");
     const catalog = Buffer.from(
       JSON.stringify({
@@ -79,7 +79,7 @@ test("desktop restores only complete, matching main builds from the four pinned 
         target: "windows-x64",
         module: id,
         repository: "Omni-Wright/" + repo,
-        ref: "refs/heads/main",
+        ref: "refs/heads/windows-build",
         sha,
         hostSha: sha,
         version: module.version,
@@ -102,6 +102,7 @@ test("desktop restores only complete, matching main builds from the four pinned 
     fetchModules(
       root,
       {
+        BUILD_TARGET: "windows-x64",
         AWS_ACCESS_KEY_ID: "test",
         AWS_SECRET_ACCESS_KEY: "test",
         R2_ACCOUNT_ID: "d".repeat(32),
@@ -124,9 +125,10 @@ test("desktop restores only complete, matching main builds from the four pinned 
       readFileSync(join(root, "public", roots[id], "app.js")),
       bytes,
     );
-  const prefix = "builds/Omniwright-Code/" + pins.code + "/123-1/windows-x64/";
+  const prefix =
+    "builds/windows-x64/Omniwright-Code/0.1.1/" + pins.code + "/123-1/";
   objects.set(prefix + "catalog.json", "corrupt");
   assert.throws(() => restore("damaged"), /checksum mismatch/);
   objects.delete(prefix + "build.json");
-  assert.throws(() => restore("incomplete"), /No complete main build/);
+  assert.throws(() => restore("incomplete"), /No complete windows-x64 build/);
 });

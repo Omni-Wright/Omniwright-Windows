@@ -5,7 +5,12 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { ids, header, roots, safePath } from "./module-packs.mjs";
-import { catalogCheck, products, r2Options } from "./publish-modules.mjs";
+import {
+  catalogCheck,
+  products,
+  targets,
+  r2Options,
+} from "./publish-modules.mjs";
 
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -59,6 +64,8 @@ export function unpack(module, data, destination) {
 
 export function fetchModules(root, env = process.env, run = execFileSync) {
   const options = r2Options(env);
+  const target = env.BUILD_TARGET;
+  if (!Object.hasOwn(targets, target)) throw Error("Invalid build target");
   const pins = json(join(root, "repositories.lock.json"));
   const input = join(root, "artifacts/r2-inputs");
   const publicDir = join(root, "public");
@@ -87,16 +94,17 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
     const sha = pins[id],
       repo = products[id];
     if (!/^[a-f0-9]{40}$/.test(sha)) throw Error("Invalid pin for " + id);
-    const prefix = "builds/" + repo + "/" + sha + "/";
+    const expectedVersion = json(
+      join(root, "..", repo, "package.json"),
+    ).version;
+    const prefix = ["builds", target, repo, expectedVersion, sha, ""].join("/");
     const results = JSON.parse(aws("list-objects-v2", "--prefix", prefix));
     const keys = (results.Contents ?? [])
       .map((row) => row.Key)
       .filter(
         (key) =>
           key.startsWith(prefix) &&
-          /^[1-9]\d*-[1-9]\d*\/windows-x64\/build\.json$/.test(
-            key.slice(prefix.length),
-          ),
+          /^[1-9]\d*-[1-9]\d*\/build\.json$/.test(key.slice(prefix.length)),
       )
       .sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
     const get = (key, name) => {
@@ -107,15 +115,14 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
     let accepted = false;
     for (const key of keys) {
       const manifest = JSON.parse(get(key, id + "-build.json"));
-      if (manifest.ref !== "refs/heads/main") continue;
-      const base =
-        prefix + manifest.runId + "-" + manifest.runAttempt + "/windows-x64/";
+      if (manifest.ref !== targets[target]) continue;
+      const base = prefix + manifest.runId + "-" + manifest.runAttempt + "/";
       if (
         manifest.schema !== 1 ||
         manifest.repository !== "Omni-Wright/" + repo ||
         manifest.module !== id ||
         manifest.sha !== sha ||
-        manifest.target !== "windows-x64" ||
+        manifest.target !== target ||
         base + "build.json" !== key ||
         !/^[a-f0-9]{40}$/.test(manifest.hostSha)
       )
@@ -130,11 +137,11 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
         return data;
       };
       const catalog = JSON.parse(checked("catalog.json", id + "-catalog.json"));
-      const version = catalogCheck(catalog, id, manifest.ref);
+      const version = catalogCheck(catalog, id, manifest.ref, target);
       if (
         catalog.build !== manifest.harness ||
         manifest.version !== version ||
-        version !== json(join(root, "..", repo, "package.json")).version
+        version !== expectedVersion
       )
         throw Error("Incompatible R2 release for " + id);
       const module = catalog.modules[0];
@@ -149,7 +156,9 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
       break;
     }
     if (!accepted)
-      throw Error("No complete main build in R2 for " + repo + " at " + sha);
+      throw Error(
+        "No complete " + target + " build in R2 for " + repo + " at " + sha,
+      );
   }
 }
 if (

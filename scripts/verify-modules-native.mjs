@@ -22,59 +22,68 @@ assert.equal(
 const artifact = resolve("artifacts/module-native");
 mkdirSync(artifact, { recursive: true });
 rmSync(join(artifact, "result.json"), { force: true });
+const linux = process.platform === "linux";
 const binary = resolve(
-  process.argv.includes("--release")
-    ? "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe"
-    : "src-tauri/target/debug/omniwright.exe",
+  linux
+    ? "src-tauri/target/x86_64-unknown-linux-gnu/release/omniwright"
+    : process.argv.includes("--release")
+      ? "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe"
+      : "src-tauri/target/debug/omniwright.exe",
 );
 const profile = "module-qa-" + randomUUID(),
   port = 9397,
   errors = [];
 let child, browser, page;
 async function start() {
-  child = spawn(binary, [], {
-    env: {
-      ...process.env,
-      OMNIWRIGHT_PROFILE: profile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${process.argv.includes("--software-gpu") ? "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu " : ""}--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
-    },
-    windowsHide: true,
-    stdio: "inherit",
-  });
-  await expect
-    .poll(
-      async () => {
-        if (child.exitCode !== null) throw Error("QA desktop exited");
-        try {
-          return (
-            await (await fetch(`http://127.0.0.1:${port}/json`)).json()
-          ).some((t) => t.url.includes("tauri.localhost"));
-        } catch {
-          return false;
-        }
+  if (linux) {
+    const { openWebKit } = await import("./webkit-native.mjs");
+    page = await openWebKit(binary, profile, errors);
+    browser = page;
+  } else {
+    child = spawn(binary, [], {
+      env: {
+        ...process.env,
+        OMNIWRIGHT_PROFILE: profile,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${process.argv.includes("--software-gpu") ? "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu " : ""}--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
       },
-      { timeout: 60000 },
-    )
-    .toBe(true);
-  browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  // WebView2 can advertise its target before Playwright sees the first navigation.
-  await expect
-    .poll(
-      () => {
-        page = browser
-          .contexts()
-          .flatMap((context) => context.pages())
-          .find(
-            (candidate) =>
-              new URL(candidate.url()).hostname === "tauri.localhost",
-          );
-        return Boolean(page);
-      },
-      { timeout: 15000, message: "Waiting for the native Tauri page" },
-    )
-    .toBe(true);
-  page.setDefaultTimeout(30000);
-  page.on("pageerror", (error) => errors.push(error.message));
+      windowsHide: true,
+      stdio: "inherit",
+    });
+    await expect
+      .poll(
+        async () => {
+          if (child.exitCode !== null) throw Error("QA desktop exited");
+          try {
+            return (
+              await (await fetch(`http://127.0.0.1:${port}/json`)).json()
+            ).some((t) => t.url.includes("tauri.localhost"));
+          } catch {
+            return false;
+          }
+        },
+        { timeout: 60000 },
+      )
+      .toBe(true);
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+    // WebView2 can advertise its target before Playwright sees the first navigation.
+    await expect
+      .poll(
+        () => {
+          page = browser
+            .contexts()
+            .flatMap((context) => context.pages())
+            .find(
+              (candidate) =>
+                new URL(candidate.url()).hostname === "tauri.localhost",
+            );
+          return Boolean(page);
+        },
+        { timeout: 15000, message: "Waiting for the native Tauri page" },
+      )
+      .toBe(true);
+    page.setDefaultTimeout(30000);
+    page.on("pageerror", (error) => errors.push(error.message));
+  }
   await page
     .getByRole("button", { name: /Hide sidebar|Show sidebar/ })
     .waitFor();
@@ -86,6 +95,7 @@ async function start() {
 async function stop() {
   await browser?.close();
   browser = undefined;
+  if (linux) return;
   if (child && child.exitCode === null) {
     const exited = new Promise((resolve) => child.once("exit", resolve));
     child.kill();
@@ -208,19 +218,44 @@ try {
     await page
       .getByRole("button", { name: "Open " + project.name, exact: true })
       .click();
-    await expect(
-      page.locator(
-        `.design-studio-surface[data-project-ready="${project.id}"]`,
-      ),
-    ).toHaveCount(1, { timeout: 90000 });
-    for (const frame of page.frames())
-      for (const canvas of await frame.locator("canvas").all())
-        assert(
-          await canvas.evaluate(
-            (element) => element.width < 6000 && element.height < 6000,
-          ),
-          "Editor canvas must remain bounded to the viewport",
-        );
+    await expect
+      .poll(
+        () =>
+          page
+            .locator(
+              '.design-studio-surface[data-project-ready="' + project.id + '"]',
+            )
+            .count(),
+        { timeout: 90000 },
+      )
+      .toBe(1);
+    if (linux) {
+      assert(
+        await page.evaluate(() => {
+          function bounded(doc) {
+            return (
+              [...doc.querySelectorAll("canvas")].every(
+                (el) => el.width < 6000 && el.height < 6000,
+              ) &&
+              [...doc.querySelectorAll("iframe")].every(
+                (frame) =>
+                  frame.contentDocument && bounded(frame.contentDocument),
+              )
+            );
+          }
+          return bounded(document);
+        }),
+        "Editor canvas must remain bounded to the viewport",
+      );
+    } else
+      for (const frame of page.frames())
+        for (const canvas of await frame.locator("canvas").all())
+          assert(
+            await canvas.evaluate(
+              (element) => element.width < 6000 && element.height < 6000,
+            ),
+            "Editor canvas must remain bounded to the viewport",
+          );
     await page.screenshot({
       path: join(artifact, "installed-" + project.kind + ".png"),
     });
@@ -259,6 +294,7 @@ try {
   );
   assert.equal(stored.title, "Plugin removal keeps this chat");
   assert(!existsSync(join(root, "code")));
+  await stop();
   assert.deepEqual(errors, []);
   writeFileSync(
     join(artifact, "result.json"),

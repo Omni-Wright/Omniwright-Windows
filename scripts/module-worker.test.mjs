@@ -23,6 +23,15 @@ test("R2 route serves only immutable module keys and handles missing modules wit
     "public, max-age=31536000, immutable",
   );
   assert.deepEqual(seen, [key]);
+  assert.equal(
+    (
+      await worker.fetch(
+        new Request("https://omniwright.in/" + key.replace("windows", "linux")),
+        env,
+      )
+    ).status,
+    200,
+  );
   const head = await worker.fetch(
     new Request("https://omniwright.in/" + key, { method: "HEAD" }),
     env,
@@ -30,6 +39,8 @@ test("R2 route serves only immutable module keys and handles missing modules wit
   assert.equal(await head.text(), "");
   assert.equal(head.headers.get("content-length"), "12");
   for (const url of [
+    "https://omniwright.in/builds/linux-x64/Omniwright/build.json",
+    "https://omniwright.in/" + key.replace("windows", "macos"),
     "https://omniwright.in/private.db",
     "https://other.invalid/" + key,
     "https://omniwright.in/modules/windows-x64/latest/code.tar.gz",

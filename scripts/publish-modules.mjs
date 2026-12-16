@@ -15,7 +15,7 @@ import { ids, safePath } from "./module-packs.mjs";
 import { fileURLToPath } from "node:url";
 
 export const products = {
-  all: "Omniwright-Windows",
+  all: "Omniwright",
   code: "Omniwright-Code",
   uiux: "Omniwright-UIUX",
   image: "Omniwright-Image",
@@ -24,10 +24,16 @@ export const products = {
 const version = /^(0|[1-9]\d*)\.[0-9]\.(0|[1-9]\d?)$/;
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
+export const targets = {
+  "windows-x64": "refs/heads/windows-build",
+  "linux-x64": "refs/heads/linux-build",
+};
 function identity(env) {
   const selected = env.RELEASE_MODULE;
   if (
-    !products[selected] ||
+    !Object.hasOwn(products, selected) ||
+    !Object.hasOwn(targets, env.BUILD_TARGET) ||
+    targets[env.BUILD_TARGET] !== env.SOURCE_REF ||
     env.SOURCE_REPOSITORY !== `Omni-Wright/${products[selected]}` ||
     !/^[a-f0-9]{40}$/.test(env.SOURCE_SHA ?? "") ||
     !/^[a-f0-9]{40}$/.test(env.HOST_SHA ?? "") ||
@@ -37,6 +43,7 @@ function identity(env) {
   )
     throw Error("Invalid repository, module or CI build identity");
   return {
+    target: env.BUILD_TARGET,
     module: selected,
     repository: env.SOURCE_REPOSITORY,
     sha: env.SOURCE_SHA,
@@ -46,11 +53,12 @@ function identity(env) {
     runAttempt: env.BUILD_RUN_ATTEMPT,
   };
 }
-export function catalogCheck(catalog, selected, ref) {
+export function catalogCheck(catalog, selected, ref, target) {
   const count = selected === "all" ? ids.length : 1;
   if (
     catalog.schema !== 1 ||
-    catalog.target !== "windows-x64" ||
+    !Object.hasOwn(targets, target) ||
+    catalog.target !== target ||
     !version.test(catalog.host) ||
     !/^[a-f0-9]{64}$/.test(catalog.build) ||
     !Array.isArray(catalog.modules) ||
@@ -73,8 +81,7 @@ export function catalogCheck(catalog, selected, ref) {
     selected === "all"
       ? catalog.host
       : catalog.modules.find((m) => m.id === selected).version;
-  if (ref.startsWith("refs/tags/") && ref !== `refs/tags/v${productVersion}`)
-    throw Error("The release tag must match the independent product version");
+  if (targets[target] !== ref) throw Error("Unexpected release branch");
   return productVersion;
 }
 const selectedModules = (catalog, selected) =>
@@ -93,10 +100,42 @@ function fingerprint(directory, path) {
   const data = readFileSync(join(directory, path));
   return { path, bytes: data.length, sha256: sha(data) };
 }
+function binaries(target) {
+  return target === "linux-x64"
+    ? ["desktop/omniwright", "desktop/installer.deb"]
+    : ["desktop/omniwright.exe", "desktop/installer.exe"];
+}
 function nativeBinary(directory, path) {
   const data = readFileSync(join(directory, path));
-  if (data.length < 64 || data.toString("ascii", 0, 2) !== "MZ")
-    throw Error("Missing Windows native binary: " + path);
+  if (data.length < 64) throw Error("Missing native binary: " + path);
+  if (
+    path.endsWith(".exe")
+      ? data.toString("ascii", 0, 2) !== "MZ"
+      : path.endsWith(".deb")
+        ? !data.subarray(0, 21).equals(Buffer.from("!<arch>\ndebian-binary"))
+        : !data.subarray(0, 5).equals(Buffer.from([127, 69, 76, 70, 2])) ||
+          data.readUInt16LE(18) !== 62
+  )
+    throw Error("Wrong native binary format: " + path);
+}
+function notes(root, source, productVersion) {
+  const file = join(
+    root,
+    "..",
+    products[source.module],
+    "releases",
+    productVersion + ".md",
+  );
+  const text = readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim();
+  if (
+    !text.startsWith(
+      "# " + products[source.module] + " " + productVersion + "\n",
+    ) ||
+    !text.includes("\n- ") ||
+    text.length > 64000
+  )
+    throw Error("Expected version-specific release notes in " + file);
+  return text;
 }
 export function prepareBuild({
   root = resolve(import.meta.dirname, ".."),
@@ -106,7 +145,12 @@ export function prepareBuild({
   const source = identity(env),
     packs = join(root, "artifacts/module-packs"),
     catalog = json(join(packs, "catalog.json"));
-  const productVersion = catalogCheck(catalog, source.module, source.ref);
+  const productVersion = catalogCheck(
+    catalog,
+    source.module,
+    source.ref,
+    source.target,
+  );
   if (existsSync(directory) && readdirSync(directory).length)
     throw Error("R2 staging directory must be empty");
   mkdirSync(directory, { recursive: true });
@@ -124,24 +168,30 @@ export function prepareBuild({
     files.push(path);
   }
   if (source.module === "all") {
+    const linux = source.target === "linux-x64";
     const release = join(
       root,
-      "src-tauri/target/x86_64-pc-windows-msvc/release",
+      "src-tauri/target",
+      linux ? "x86_64-unknown-linux-gnu" : "x86_64-pc-windows-msvc",
+      "release",
     );
-    files.push(copy(join(release, "omniwright.exe"), "desktop/omniwright.exe"));
-    const installers = readdirSync(join(release, "bundle/nsis")).filter(
-      (file) => file.endsWith(".exe"),
+    const bundle = join(release, "bundle", linux ? "deb" : "nsis");
+    const installers = readdirSync(bundle).filter((file) =>
+      file.endsWith(linux ? ".deb" : ".exe"),
     );
     if (installers.length !== 1)
-      throw Error("Build exactly one fresh NSIS installer before publishing");
+      throw Error(
+        "Build exactly one fresh " +
+          (linux ? "Debian" : "NSIS") +
+          " installer before publishing",
+      );
+    const [binary, installer] = binaries(source.target);
     files.push(
-      copy(
-        join(release, "bundle/nsis", installers[0]),
-        "desktop/installer.exe",
-      ),
+      copy(join(release, linux ? "omniwright" : "omniwright.exe"), binary),
+      copy(join(bundle, installers[0]), installer),
     );
-    nativeBinary(directory, "desktop/omniwright.exe");
-    nativeBinary(directory, "desktop/installer.exe");
+    nativeBinary(directory, binary);
+    nativeBinary(directory, installer);
     const result = json(join(root, "artifacts/module-native/result.json"));
     if (result.passed !== true || result.build !== catalog.build)
       throw Error(
@@ -158,7 +208,15 @@ export function prepareBuild({
     schema: 1,
     ...source,
     version: productVersion,
-    target: catalog.target,
+    createdAt: new Date().toISOString(),
+    changelog: notes(root, source, productVersion),
+    os: source.target.split("-")[0],
+    architecture: "x64",
+    components: catalog.modules.map(({ id, version, sha256 }) => ({
+      id,
+      version,
+      sha256,
+    })),
     harness: catalog.build,
     files: files.sort().map((path) => fingerprint(directory, path)),
   };
@@ -199,6 +257,7 @@ export function r2Options(env) {
   ];
 }
 export function publishModules({
+  root = resolve(import.meta.dirname, ".."),
   directory = resolve("artifacts/r2-release"),
   env = process.env,
   inspect = spawnSync,
@@ -208,9 +267,26 @@ export function publishModules({
   const source = identity(env),
     manifest = json(join(directory, "build.json")),
     catalog = json(join(directory, "catalog.json"));
-  const productVersion = catalogCheck(catalog, source.module, source.ref);
+  const productVersion = catalogCheck(
+    catalog,
+    source.module,
+    source.ref,
+    source.target,
+  );
   if (
     manifest.schema !== 1 ||
+    manifest.os !== source.target.split("-")[0] ||
+    manifest.architecture !== "x64" ||
+    new Date(manifest.createdAt).toISOString() !== manifest.createdAt ||
+    manifest.changelog !== notes(root, source, productVersion) ||
+    JSON.stringify(manifest.components) !==
+      JSON.stringify(
+        catalog.modules.map(({ id, version, sha256 }) => ({
+          id,
+          version,
+          sha256,
+        })),
+      ) ||
     manifest.target !== catalog.target ||
     manifest.harness !== catalog.build ||
     manifest.version !== productVersion ||
@@ -220,11 +296,7 @@ export function publishModules({
   const expected = [
     "catalog.json",
     ...(source.module === "all"
-      ? [
-          "desktop/omniwright.exe",
-          "desktop/installer.exe",
-          "checks/native.json",
-        ]
+      ? [...binaries(source.target), "checks/native.json"]
       : []),
     ...selectedModules(catalog, source.module).map((m) => `packs/${m.archive}`),
   ].sort();
@@ -246,8 +318,7 @@ export function publishModules({
       throw Error(`Damaged module ${module.id}`);
   }
   if (source.module === "all") {
-    nativeBinary(directory, "desktop/omniwright.exe");
-    nativeBinary(directory, "desktop/installer.exe");
+    for (const path of binaries(source.target)) nativeBinary(directory, path);
     const result = json(join(directory, "checks/native.json"));
     if (!result.passed || result.build !== catalog.build)
       throw Error("Native module verification is missing");
@@ -261,7 +332,14 @@ export function publishModules({
     throw Error("Build checksums do not match");
   const common = r2Options(env);
   const options = { env: { ...process.env, ...env }, encoding: "utf8" },
-    prefix = `builds/${products[source.module]}/${source.sha}/${source.runId}-${source.runAttempt}/${catalog.target}`;
+    prefix = [
+      "builds",
+      source.target,
+      products[source.module],
+      productVersion,
+      source.sha,
+      source.runId + "-" + source.runAttempt,
+    ].join("/");
   function head(key) {
     const previous = inspect(
       "aws",
@@ -344,7 +422,7 @@ export function publishModules({
   if (env.GITHUB_STEP_SUMMARY)
     appendFileSync(
       env.GITHUB_STEP_SUMMARY,
-      `\n### Verified R2 build\n\n- Repository: ${source.repository}\n- Version: ${productVersion}\n- Commit: ${source.sha}\n- Storage: \`s3://${env.R2_BUCKET}/${prefix}/\`\n- Completion manifest: \`build.json\`\n`,
+      `\n### Verified R2 build\n\n- Repository: ${source.repository}\n- Target: ${source.target}\n- Built UTC: ${manifest.createdAt}\n- Version: ${productVersion}\n- Commit: ${source.sha}\n- Storage: \`s3://${env.R2_BUCKET}/${prefix}/\`\n- Completion manifest: \`build.json\`\n`,
     );
   return prefix;
 }
@@ -352,6 +430,11 @@ if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
+  if (
+    process.env.BUILD_TARGET !==
+    process.platform.replace("win32", "windows") + "-" + process.arch
+  )
+    throw Error("Runner and release target differ");
   if (process.argv.includes("--prepare")) prepareBuild();
   else publishModules();
 }

@@ -1,0 +1,205 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "adminPassword": {
+      "type": "secureString"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 15
+    },
+    "windows": {
+      "type": "bool"
+    },
+    "size": {
+      "type": "string",
+      "allowedValues": [
+        "Standard_D8as_v7",
+        "Standard_E2as_v5"
+      ]
+    }
+  },
+  "variables": {
+    "vmName": "[parameters('name')]",
+    "location": "eastus",
+    "windowsImage": {
+      "publisher": "MicrosoftWindowsServer",
+      "offer": "WindowsServer",
+      "sku": "2025-datacenter-azure-edition",
+      "version": "latest"
+    },
+    "linuxImage": {
+      "publisher": "Canonical",
+      "offer": "ubuntu-24_04-lts",
+      "sku": "server",
+      "version": "latest"
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Network/networkSecurityGroups",
+      "apiVersion": "2024-05-01",
+      "name": "[concat(variables('vmName'),'-nsg')]",
+      "location": "[variables('location')]",
+      "properties": {
+        "securityRules": [
+          {
+            "name": "DenyAllInbound",
+            "properties": {
+              "priority": 100,
+              "direction": "Inbound",
+              "access": "Deny",
+              "protocol": "*",
+              "sourcePortRange": "*",
+              "destinationPortRange": "*",
+              "sourceAddressPrefix": "*",
+              "destinationAddressPrefix": "*"
+            }
+          }
+        ]
+      },
+      "tags": {
+        "purpose": "omniwright-spot",
+        "run": "[parameters('name')]"
+      }
+    },
+    {
+      "type": "Microsoft.Network/publicIPAddresses",
+      "apiVersion": "2024-05-01",
+      "name": "[concat(variables('vmName'),'-ip')]",
+      "location": "[variables('location')]",
+      "sku": {
+        "name": "Standard"
+      },
+      "properties": {
+        "publicIPAllocationMethod": "Static",
+        "publicIPAddressVersion": "IPv4"
+      },
+      "tags": {
+        "purpose": "omniwright-spot",
+        "run": "[parameters('name')]"
+      }
+    },
+    {
+      "type": "Microsoft.Network/virtualNetworks",
+      "apiVersion": "2024-05-01",
+      "name": "[concat(variables('vmName'),'-vnet')]",
+      "location": "[variables('location')]",
+      "properties": {
+        "addressSpace": {
+          "addressPrefixes": [
+            "172.28.0.0/16"
+          ]
+        },
+        "subnets": [
+          {
+            "name": "runner",
+            "properties": {
+              "addressPrefix": "172.28.0.0/24",
+              "defaultOutboundAccess": false
+            }
+          }
+        ]
+      },
+      "tags": {
+        "purpose": "omniwright-spot",
+        "run": "[parameters('name')]"
+      }
+    },
+    {
+      "type": "Microsoft.Network/networkInterfaces",
+      "apiVersion": "2024-05-01",
+      "name": "[concat(variables('vmName'),'-nic')]",
+      "location": "[variables('location')]",
+      "dependsOn": [
+        "[concat(variables('vmName'),'-nsg')]",
+        "[concat(variables('vmName'),'-ip')]",
+        "[concat(variables('vmName'),'-vnet')]"
+      ],
+      "properties": {
+        "enableAcceleratedNetworking": false,
+        "networkSecurityGroup": {
+          "id": "[resourceId('Microsoft.Network/networkSecurityGroups', concat(variables('vmName'),'-nsg'))]"
+        },
+        "ipConfigurations": [
+          {
+            "name": "primary",
+            "properties": {
+              "privateIPAllocationMethod": "Dynamic",
+              "subnet": {
+                "id": "[resourceId('Microsoft.Network/virtualNetworks/subnets', concat(variables('vmName'),'-vnet'), 'runner')]"
+              },
+              "publicIPAddress": {
+                "id": "[resourceId('Microsoft.Network/publicIPAddresses', concat(variables('vmName'),'-ip'))]"
+              }
+            }
+          }
+        ]
+      },
+      "tags": {
+        "purpose": "omniwright-spot",
+        "run": "[parameters('name')]"
+      }
+    },
+    {
+      "type": "Microsoft.Compute/virtualMachines",
+      "apiVersion": "2024-07-01",
+      "name": "[variables('vmName')]",
+      "location": "[variables('location')]",
+      "dependsOn": [
+        "[concat(variables('vmName'),'-nic')]"
+      ],
+      "tags": {
+        "purpose": "omniwright-spot",
+        "run": "[parameters('name')]"
+      },
+      "properties": {
+        "hardwareProfile": {
+          "vmSize": "[parameters('size')]"
+        },
+        "osProfile": {
+          "computerName": "[variables('vmName')]",
+          "adminUsername": "omniadmin",
+          "adminPassword": "[parameters('adminPassword')]"
+        },
+        "storageProfile": {
+          "imageReference": "[if(parameters('windows'),variables('windowsImage'),variables('linuxImage'))]",
+          "osDisk": {
+            "name": "[concat(variables('vmName'),'-os')]",
+            "createOption": "FromImage",
+            "diskSizeGB": "[if(parameters('windows'),128,64)]",
+            "caching": "ReadWrite",
+            "managedDisk": {
+              "storageAccountType": "StandardSSD_LRS"
+            },
+            "deleteOption": "Delete"
+          }
+        },
+        "securityProfile": {
+          "securityType": "TrustedLaunch",
+          "uefiSettings": {
+            "secureBootEnabled": true,
+            "vTpmEnabled": true
+          }
+        },
+        "networkProfile": {
+          "networkInterfaces": [
+            {
+              "id": "[resourceId('Microsoft.Network/networkInterfaces', concat(variables('vmName'),'-nic'))]",
+              "properties": {
+                "deleteOption": "Delete"
+              }
+            }
+          ]
+        },
+        "priority": "Spot",
+        "evictionPolicy": "Delete",
+        "billingProfile": {
+          "maxPrice": "[if(parameters('windows'),json('0.20'),json('0.10'))]"
+        }
+      }
+    }
+  ]
+}

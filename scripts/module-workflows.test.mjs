@@ -6,7 +6,7 @@ import {
   modules,
   renderWorkflow,
 } from "./module-workflows.mjs";
-test("each repository owns a complete build and automatic R2 publisher with PR uploads excluded", () => {
+test("OS branches run one Azure Spot build with cleanup and no PR publication", () => {
   moduleWorkflows();
   const template = readFileSync(
     new URL("../.github/workflows/module-ci.yml", import.meta.url),
@@ -29,7 +29,7 @@ test("each repository owns a complete build and automatic R2 publisher with PR u
     assert(!workflow.includes("inputs."));
     assert.deepEqual(
       [...workflow.matchAll(/runs-on: (.+)/g)].map((m) => m[1]),
-      Array(2).fill("omniwright-windows-x64-8core"),
+      ["ubuntu-24.04", "${{ needs.start.outputs.label }}", "ubuntu-24.04"],
     );
     assert.doesNotMatch(
       workflow,
@@ -41,21 +41,29 @@ test("each repository owns a complete build and automatic R2 publisher with PR u
       module === "code" ? 0 : 1,
     );
     assert(!workflow.includes("secrets: inherit"));
-    assert.match(
+    assert.match(workflow, /branches: \[windows-build, linux-build\]/);
+    assert.doesNotMatch(
       workflow,
-      /publish:\n    needs: build\n    if: >-\n      \(github.event_name == 'push'/,
+      /pull_request:|tags:|windows-latest|omniwright-windows-x64-8core/,
     );
-    assert.match(workflow, /github.event.repository.default_branch/);
+    assert.match(workflow, /always\(\) && needs.start.result != 'skipped'/);
+    assert.match(workflow, /control.py cleanup/);
+    assert.match(workflow, /control.py start/);
+    assert.equal(
+      (workflow.match(/environment: spot-control/g) ?? []).length,
+      2,
+    );
+    assert.match(workflow, /environment: r2-release/);
     assert.match(workflow, /github.event_name == 'workflow_dispatch'/);
     assert.match(
       workflow,
       /name: Automatically save verified binaries and module packs in R2/,
     );
-    assert.match(workflow, /ref: \$\{\{ needs.build.outputs.host-sha \}\}/);
+    assert.match(workflow, /ref: \$\{\{ needs.start.outputs.commit \}\}/);
     assert.match(workflow, new RegExp(`RELEASE_MODULE: ${module}`));
     assert.match(workflow, /node scripts\/publish-modules.mjs --prepare/);
     assert.match(workflow, /secrets.R2_SECRET_ACCESS_KEY/);
-    assert.match(workflow, /repository: Omni-Wright\/Omniwright-Windows/);
+    assert.match(workflow, /repository: Omni-Wright\/Omniwright/);
     assert.match(workflow, /uses: actions\/create-github-app-token@v3/);
     assert.match(workflow, /permission-contents: read/);
     assert.match(
@@ -66,10 +74,7 @@ test("each repository owns a complete build and automatic R2 publisher with PR u
       !workflow.includes("Shubhodippal/"),
       "Transferred repositories must use the current organization",
     );
-    assert.match(
-      workflow,
-      /BUILD_RUN_ATTEMPT: \$\{\{ needs.build.outputs.run-attempt \}\}/,
-    );
+    assert.match(workflow, /BUILD_RUN_ATTEMPT: \$\{\{ github.run_attempt \}\}/);
   }
   assert.throws(() => renderWorkflow(template, "outside"), /Unknown/);
 });

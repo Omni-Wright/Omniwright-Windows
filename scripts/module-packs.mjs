@@ -16,6 +16,8 @@ import { createGzip } from "node:zlib";
 import { once } from "node:events";
 import { finished } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+export const nativeTarget =
+  process.platform === "linux" ? "linux-x64" : "windows-x64";
 export const ids = ["code", "uiux", "image", "video"];
 const repos = { code: "Code", uiux: "UIUX", image: "Image", video: "Video" };
 export const roots = {
@@ -271,6 +273,7 @@ export async function packModules(root, { optional = false, product } = {}) {
   }
   const build = digest(
     JSON.stringify({
+      target: nativeTarget,
       sourceFingerprint,
       archives: modules.map((module) => ({
         id: module.id,
@@ -281,7 +284,7 @@ export async function packModules(root, { optional = false, product } = {}) {
   );
   const catalog = {
     schema: 1,
-    target: "windows-x64",
+    target: nativeTarget,
     host,
     build,
     bundled: !optional,
