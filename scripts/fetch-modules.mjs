@@ -37,7 +37,7 @@ export function unpack(module, data, destination) {
       !safePath(path) ||
       paths.has(path.toLowerCase()) ||
       !(module.id === "code"
-        ? /^(assets\/|module-notices\/code\/)/.test(path)
+        ? /^(assets\/code-v1\/|module-notices\/code\/)/.test(path)
         : path.startsWith(roots[module.id])) ||
       !Number.isSafeInteger(file.bytes) ||
       file.bytes < 0 ||
@@ -50,8 +50,7 @@ export function unpack(module, data, destination) {
     const body = bytes.subarray(offset, offset + file.bytes);
     if (body.length !== file.bytes || digest(body) !== file.sha256)
       throw Error("Damaged module file");
-    // Vite links Code into the host graph. packModules compares its exact files before accepting the downloaded archive.
-    if (module.id !== "code") {
+    {
       const target = join(destination, path);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, body, { flag: "wx" });
@@ -64,8 +63,9 @@ export function unpack(module, data, destination) {
 
 export function fetchModules(root, env = process.env, run = execFileSync) {
   const options = r2Options(env);
-  const target = env.BUILD_TARGET;
-  if (!Object.hasOwn(targets, target)) throw Error("Invalid build target");
+  const target = "portable";
+  if (!["windows-x64", "linux-x64"].includes(env.BUILD_TARGET))
+    throw Error("Invalid build target");
   const pins = json(join(root, "repositories.lock.json"));
   const input = join(root, "artifacts/r2-inputs");
   const publicDir = join(root, "public");
@@ -124,7 +124,7 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
         manifest.sha !== sha ||
         manifest.target !== target ||
         manifest.os !== target.split("-")[0] ||
-        manifest.architecture !== "x64" ||
+        manifest.architecture !== "any" ||
         base + "build.json" !== key ||
         !/^[a-f0-9]{40}$/.test(manifest.hostSha)
       )

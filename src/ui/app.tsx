@@ -48,11 +48,12 @@ import type {
   CodeCollaboration,
 } from "@omniwright/code/src/ui/task-workspace.tsx";
 import { ModuleGate, refreshModules } from "./modules";
-const TaskWorkspace = lazy(() =>
-  import("@omniwright/code/src/ui/task-workspace.tsx").then((module) => ({
-    default: module.TaskWorkspace,
-  })),
-);
+const TaskWorkspace = lazy(async () => {
+  const module = import.meta.env.DEV
+    ? await import("@omniwright/code/src/ui/task-workspace.tsx")
+    : await (await import("./code-plugin")).loadCode();
+  return { default: module.TaskWorkspace };
+});
 import { LanRoom } from "./lan";
 import type { ShareContext } from "./lan-sharing";
 const Panels = lazy(() => import("./panels"));

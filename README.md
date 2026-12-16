@@ -1,4 +1,6 @@
-# Omniwright
+# Omniwright Windows
+
+This repository builds the Windows x64 NSIS base. See the [extension SDK](sdk/README.md) and [portable plugin release guide](docs/desktop-plugins.md).
 
 Customize the desktop in **Settings → Plugins** with optional Code, UI/UX, Images and Video modules, connected to the existing native harness. See [module builds, CI/CD and Cloudflare R2 setup](docs/desktop-plugins.md).
 

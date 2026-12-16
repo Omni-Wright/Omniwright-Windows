@@ -1,10 +1,10 @@
-# Five separate Omniwright repositories
+# Two native hosts and four portable plugins
 
-Keep the five Git checkouts beside each other. Each folder has its own Git history, remote, source, tests and package manifest.
+Check out the active host as Omniwright alongside its four plugin repositories. The Windows and Linux repositories have independent histories and versions. Each folder has its own Git history, remote, source, tests and package manifest.
 
 ```
 Omniwright-Multi/
-  Omniwright/
+  Omniwright/  (Omniwright-Windows or Omniwright-Linux)
   Omniwright-Code/
   Omniwright-UIUX/
   Omniwright-Image/

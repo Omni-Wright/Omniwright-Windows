@@ -1,6 +1,6 @@
 # Independent product version rule
 
-Treat **Omniwright, Omniwright-Code, Omniwright-UIUX, Omniwright-Image and Omniwright-Video as independent products**. Each owns its version in its own `package.json`, starting at **0.1.0**. There is no workspace-wide release number and no requirement that different products have equal versions.
+Treat **Omniwright-Windows, Omniwright-Linux, Omniwright-Code, Omniwright-UIUX, Omniwright-Image and Omniwright-Video as independent products**. Each owns its version in its own `package.json`, starting at **0.1.0**. There is no workspace-wide release number and no requirement that different products have equal versions.
 
 Within a product, its npm manifest, npm root lock entries and in-tree Rust package/workspace versions must agree. Omniwright's Tauri configuration and exact local core dependency also follow Omniwright's own version. A version bump writes only files inside the selected product's repository. The common implementation of the commands does not couple product releases.
 

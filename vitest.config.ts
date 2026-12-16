@@ -1,5 +1,6 @@
 import solid from "vite-plugin-solid";
 import { defineConfig } from "vitest/config";
+import { basename } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 export default defineConfig({
   root: fileURLToPath(new URL("..", import.meta.url)),
@@ -44,7 +45,7 @@ export default defineConfig({
     environment: "jsdom",
     server: { deps: { inline: ["solid-js", "@solidjs/testing-library"] } },
     include: [
-      "Omniwright/tests/**/*.test.{ts,tsx}",
+      basename(import.meta.dirname) + "/tests/**/*.test.{ts,tsx}",
       "Omniwright-Code/tests/**/*.test.{ts,tsx}",
       "Omniwright-UIUX/tests/**/*.test.{ts,tsx}",
       "Omniwright-Image/tests/**/*.test.{ts,tsx}",

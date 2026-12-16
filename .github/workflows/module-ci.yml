@@ -10,32 +10,50 @@ on:
         type: string
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
-    if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !github.event.created)) &&
-      (github.ref == 'refs/heads/windows-build' || github.ref == 'refs/heads/linux-build')
-    runs-on: [self-hosted, "omni-spot-${{ github.run_id }}-${{ github.run_attempt }}"]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: ${{ vars.USE_AZURE_SPOT == 'true' && format('omni-spot-{0}-{1}', github.run_id, github.run_attempt) || 'windows-2025' }}
     environment: r2-release
-    timeout-minutes: 68
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: Omniwright
         shell: pwsh
     env:
       OMNIWRIGHT_OPTIONAL_MODULES: "1"
-      BUILD_TARGET: ${{ github.ref == 'refs/heads/linux-build' && 'linux-x64' || 'windows-x64' }}
+      BUILD_TARGET: windows-x64
     steps:
       - name: Prepare temporary Windows build tools
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && vars.USE_AZURE_SPOT == 'true'
         shell: powershell
         working-directory: ${{ github.workspace }}
         run: C:\OmniwrightCI\tools.ps1
       - name: Prepare temporary Ubuntu build tools
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && vars.USE_AZURE_SPOT == 'true'
         shell: bash
         working-directory: ${{ github.workspace }}
         run: bash /opt/runner/tools.sh
+      - name: Prepare hosted Ubuntu dependencies
+        if: runner.os == 'Linux' && vars.USE_AZURE_SPOT != 'true'
+        working-directory: ${{ github.workspace }}
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libclang-dev binaryen xvfb xauth dbus-x11 webkit2gtk-driver gstreamer1.0-plugins-good gstreamer1.0-libav
+      - name: Record runner queue time
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $run = Invoke-RestMethod -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID/attempts/$env:GITHUB_RUN_ATTEMPT"
+          $jobs = Invoke-RestMethod -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri $run.jobs_url
+          $job = $jobs.jobs | Where-Object status -eq 'in_progress' | Select-Object -First 1
+          if ($job.started_at -and $job.created_at) {
+            $seconds = ([DateTimeOffset]$job.started_at - [DateTimeOffset]$job.created_at).TotalSeconds
+            "Runner queue time (seconds) $seconds" >> $env:GITHUB_STEP_SUMMARY
+          }
       - name: Validate source selections
         working-directory: ${{ github.workspace }}
         env:
@@ -44,6 +62,19 @@ jobs:
         run: |
           if ($env:MODULE -ne 'all') { throw 'Invalid module' }
           if ($env:HOST_REF -ne 'main' -and $env:HOST_REF -notmatch '^[0-9a-f]{40}$') { throw 'Host source must be main or an immutable commit' }
+      # BEGIN host preflight
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: sdk-check
+          sparse-checkout: sdk
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Test SDK before private plugin checkout
+        working-directory: sdk-check
+        run: node --test sdk/runtime.test.mjs
+      # END host preflight
       - name: Create short-lived read-only source token
         if: vars.CI_APP_ID != ''
         id: ci-token
@@ -53,7 +84,7 @@ jobs:
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: Omni-Wright
           repositories: |
-            Omniwright
+            Omniwright-Windows
             Omniwright-Code
             Omniwright-UIUX
             Omniwright-Image
@@ -61,11 +92,10 @@ jobs:
           permission-contents: read
       - uses: actions/checkout@v7
         with:
-          repository: Omni-Wright/Omniwright
+          repository: ${{ github.repository }}
           ref: ${{ inputs.host-ref }}
           path: Omniwright
-          token: ${{ steps.ci-token.outputs.token || github.token }}
-          ssh-key: ${{ steps.ci-token.outputs.token == '' && secrets.HOST_DEPLOY_KEY || '' }}
+          token: ${{ github.token }}
           persist-credentials: false
       - name: Select exact sibling revisions
         id: pins
@@ -121,11 +151,20 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: Omniwright/package-lock.json
-      - name: Verify Azure Rust toolchain
+      - name: Verify Rust toolchain
         run: |
+          rustup target add wasm32-unknown-unknown
           cargo --version
           cargo fmt --version
           rustup target list --installed
+      - name: Restore Rust registry and dependency sources
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
       - name: Use available build CPU and memory
         run: node scripts/ci-resources.mjs
       - name: Install locked JavaScript dependencies
@@ -143,12 +182,13 @@ jobs:
       - run: cargo fmt --all --check
       # BEGIN desktop build
       - name: Restore compiled desktop dependencies
+        id: compiled
         uses: actions/cache@v5
         with:
           path: Omniwright/src-tauri/target
           key: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-${{ github.sha }}
           restore-keys: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-
-      - name: Fetch four matching OS builds pinned by repositories.lock.json
+      - name: Fetch four portable plugins pinned by repositories.lock.json
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -158,12 +198,10 @@ jobs:
       - name: Build the desktop installer with verified R2 packs
         env:
           CI_PRODUCT: all
-        run: |
-          if ($IsLinux) { npm run desktop:build:linux -- --config src-tauri/tauri.r2.conf.json }
-          else { npm run desktop:build -- --config src-tauri/tauri.r2.conf.json }
+        run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
       - name: Install native WebKit test driver
         if: runner.os == 'Linux'
-        run: cargo install tauri-driver --locked
+        run: if (!(Get-Command tauri-driver -ErrorAction SilentlyContinue)) { cargo install tauri-driver --locked }
       - name: Exercise built UIUX engine
         run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
       - name: Exercise parallel design workers

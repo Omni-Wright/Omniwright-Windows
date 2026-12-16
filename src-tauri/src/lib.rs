@@ -10,6 +10,7 @@ mod lan;
 mod lan_shares;
 mod lifecycle;
 mod modules;
+mod platform;
 mod provider_commands;
 mod updates;
 mod workspace;

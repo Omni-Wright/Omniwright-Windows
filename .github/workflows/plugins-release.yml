@@ -1,10 +1,11 @@
-name: Desktop OS release
+name: Windows desktop release
 on:
   push:
-    branches: [windows-build, linux-build]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: spot-${{ github.ref }}
   cancel-in-progress: false

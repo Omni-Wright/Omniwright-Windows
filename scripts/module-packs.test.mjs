@@ -23,37 +23,17 @@ test("trusted editor pages keep styles external under the native CSP nonce polic
     /external/,
   );
 });
-test("packs only lazy Code assets and separates editor engines from shared harness assets", () => {
-  const manifest = {
-    "index.html": {
-      isEntry: true,
-      file: "assets/host.js",
-      imports: ["shared"],
-    },
-    shared: { file: "assets/shared.js" },
-    "../Omniwright-Code/src/ui/task-workspace.tsx": {
-      file: "assets/code.js",
-      imports: ["shared"],
-      css: ["assets/code.css"],
-    },
-  };
+test("Code requires a stable portable entry and CSS isolated from the host", () => {
+  const code = ["assets/code-v1/workspace.css", "assets/code-v1/workspace.js"];
   const files = [
+    ...code,
     "assets/host.js",
-    "assets/shared.js",
-    "assets/code.js",
-    "assets/code.css",
     "design-engine/studio.wasm",
     "graphics-engines/images/editor.wasm",
     "video-engine/editor.wasm",
   ];
-  assert.deepEqual(chooseFiles(manifest, files).code, [
-    "assets/code.css",
-    "assets/code.js",
-  ]);
-  manifest["index.html"].imports.push(
-    "../Omniwright-Code/src/ui/task-workspace.tsx",
-  );
-  assert.throws(() => chooseFiles(manifest, files), /lazy/);
+  assert.deepEqual(chooseFiles(files).code, code);
+  assert.throws(() => chooseFiles(files.slice(1)), /Missing Code/);
   for (const path of [
     "../out",
     "/absolute",

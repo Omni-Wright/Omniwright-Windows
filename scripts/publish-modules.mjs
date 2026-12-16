@@ -25,16 +25,26 @@ const version = /^(0|[1-9]\d*)\.[0-9]\.(0|[1-9]\d?)$/;
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const json = (path) => JSON.parse(readFileSync(path, "utf8"));
 export const targets = {
-  "windows-x64": "refs/heads/windows-build",
-  "linux-x64": "refs/heads/linux-build",
+  "windows-x64": "refs/heads/main",
+  "linux-x64": "refs/heads/main",
+  portable: "refs/heads/main",
 };
+function repository(module, target) {
+  return module === "all"
+    ? target === "linux-x64"
+      ? "Omniwright-Linux"
+      : "Omniwright-Windows"
+    : products[module];
+}
 function identity(env) {
   const selected = env.RELEASE_MODULE;
   if (
     !Object.hasOwn(products, selected) ||
     !Object.hasOwn(targets, env.BUILD_TARGET) ||
     targets[env.BUILD_TARGET] !== env.SOURCE_REF ||
-    env.SOURCE_REPOSITORY !== `Omni-Wright/${products[selected]}` ||
+    (selected === "all") === (env.BUILD_TARGET === "portable") ||
+    env.SOURCE_REPOSITORY !==
+      `Omni-Wright/${repository(selected, env.BUILD_TARGET)}` ||
     !/^[a-f0-9]{40}$/.test(env.SOURCE_SHA ?? "") ||
     !/^[a-f0-9]{40}$/.test(env.HOST_SHA ?? "") ||
     !/^refs\/(heads|tags|pull)\/[A-Za-z0-9_./-]+$/.test(env.SOURCE_REF ?? "") ||
@@ -58,6 +68,7 @@ export function catalogCheck(catalog, selected, ref, target) {
   if (
     catalog.schema !== 1 ||
     !Object.hasOwn(targets, target) ||
+    (selected === "all") === (target === "portable") ||
     catalog.target !== target ||
     !version.test(catalog.host) ||
     !/^[a-f0-9]{64}$/.test(catalog.build) ||
@@ -121,15 +132,18 @@ function nativeBinary(directory, path) {
 function notes(root, source, productVersion) {
   const file = join(
     root,
-    "..",
-    products[source.module],
+    ...(source.module === "all" ? [] : ["..", products[source.module]]),
     "releases",
     productVersion + ".md",
   );
   const text = readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim();
   if (
     !text.startsWith(
-      "# " + products[source.module] + " " + productVersion + "\n",
+      "# " +
+        repository(source.module, source.target) +
+        " " +
+        productVersion +
+        "\n",
     ) ||
     !text.includes("\n- ") ||
     text.length > 64000
@@ -211,7 +225,7 @@ export function prepareBuild({
     createdAt: new Date().toISOString(),
     changelog: notes(root, source, productVersion),
     os: source.target.split("-")[0],
-    architecture: "x64",
+    architecture: source.target === "portable" ? "any" : "x64",
     components: catalog.modules.map(({ id, version, sha256 }) => ({
       id,
       version,
@@ -276,7 +290,7 @@ export function publishModules({
   if (
     manifest.schema !== 1 ||
     manifest.os !== source.target.split("-")[0] ||
-    manifest.architecture !== "x64" ||
+    manifest.architecture !== (source.target === "portable" ? "any" : "x64") ||
     new Date(manifest.createdAt).toISOString() !== manifest.createdAt ||
     manifest.changelog !== notes(root, source, productVersion) ||
     JSON.stringify(manifest.components) !==
@@ -335,7 +349,7 @@ export function publishModules({
     prefix = [
       "builds",
       source.target,
-      products[source.module],
+      repository(source.module, source.target),
       productVersion,
       source.sha,
       source.runId + "-" + source.runAttempt,
@@ -411,11 +425,12 @@ export function publishModules({
     log(`Verified s3://${env.R2_BUCKET}/${key}`);
   }
   for (const file of files) put(file, `${prefix}/${file.path}`);
-  for (const module of selectedModules(catalog, source.module))
-    put(
-      files.find((f) => f.path === `packs/${module.archive}`),
-      `modules/${catalog.target}/${catalog.build}/${module.archive}`,
-    );
+  if (source.module === "all")
+    for (const module of catalog.modules)
+      put(
+        files.find((f) => f.path === `packs/${module.archive}`),
+        `modules/${catalog.target}/${catalog.build}/${module.archive}`,
+      );
   put(fingerprint(directory, "SHA256SUMS.txt"), `${prefix}/SHA256SUMS.txt`);
   // A build becomes complete only after every binary and plugin object has been verified in R2.
   put(buildFile, `${prefix}/build.json`);
@@ -431,8 +446,9 @@ if (
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   if (
+    process.env.BUILD_TARGET !== "portable" &&
     process.env.BUILD_TARGET !==
-    process.platform.replace("win32", "windows") + "-" + process.arch
+      process.platform.replace("win32", "windows") + "-" + process.arch
   )
     throw Error("Runner and release target differ");
   if (process.argv.includes("--prepare")) prepareBuild();

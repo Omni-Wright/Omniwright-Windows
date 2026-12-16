@@ -451,8 +451,15 @@ pub async fn module_install(
     std::fs::create_dir(&staging)?;
     let clone = module.clone();
     let dest = staging.clone();
-    tokio::task::spawn_blocking(move || extract(&archive, &dest, &clone))
-        .await
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("plugin-verify".into())
+        .spawn(move || {
+            crate::platform::background_verification();
+            let _ = tx.send(extract(&archive, &dest, &clone));
+        })
+        .map_err(|_| error("Could not start module verification."))?;
+    rx.await
         .map_err(|_| error("Module verification did not finish."))??;
     if token.is_cancelled() {
         return Err(error("Module installation cancelled."));

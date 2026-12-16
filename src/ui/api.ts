@@ -180,6 +180,17 @@ export type AndroidManagement =
   | { kind: "start"; id: string; cold: boolean; wipe: boolean }
   | { kind: "stop" | "delete"; id: string };
 export interface Commands {
+  plugin_hardware: {
+    args?: never;
+    result: {
+      os: string;
+      arch: string;
+      workers: number;
+      availableMiB: number | null;
+      totalMiB: number | null;
+      displays: number;
+    };
+  };
   desktop_modules: { args?: never; result: import("./modules").ModuleStatus[] };
   module_install: {
     args: {

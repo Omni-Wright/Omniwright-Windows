@@ -1,0 +1,37 @@
+# Omniwright extension SDK 1
+
+A local extension contributes commands to **Settings ? Plugins ? Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. There is no store, publisher authentication, remote update service or signature trust chain yet.
+
+## Try the example
+
+With Node 24 in either host checkout, run
+
+```sh
+npm run sdk:pack -- sdk/example
+npm run sdk:check -- sdk/example/example.echo-0.1.0.owplugin
+node --test sdk/runtime.test.mjs
+```
+
+Choose the generated file in Plugins, review its identity and requested data, approve installation, type text and run **Echo text**. Disable keeps the package and state. Remove erases both. Replacing an existing ID requires removal and fresh review. The optional Binaryen command `wasm-as sdk/example/extension.wat -o sdk/example/extension.wasm` rebuilds the included example.
+
+## Author a command
+
+Create a directory containing `extension.json` and `extension.wasm`. Follow the [example manifest](example/extension.json). Use a lowercase publisher and extension slug separated by a dot, each 2?48 letters, digits or hyphens starting with a letter. The omniwright namespace is reserved. Supply API 1, a display name, version MAJOR.FEATURE.FIX, permissions and 1?16 unique command IDs with titles. The order of commands sets their zero-based indices. Keep order consistent with the binary. Unknown manifest fields and capabilities are rejected.
+
+Import only `env.memory` with initial and maximum size 64 WebAssembly pages (4 MiB). Export `run(commandIndex: i32, inputBytes: i32) -> i32`. Reserve the first 65536 bytes for communication. The host writes a UTF-8 JSON object at address zero. Read exactly inputBytes bytes. Write a UTF-8 result object to address zero and return its byte count. Input and output are each limited to 64 KiB including JSON syntax. No tables, private memory, start function or WASI imports are supported. The example returns the original input length unchanged because input and output for a permission-free echo command share the same shape.
+
+| Field | Direction | Grant | Value |
+| --- | --- | --- | --- |
+| text | Both | None | User-entered text and plain-text result |
+| hardware | Input | hardware.read | os, arch, workers, displays, availableMiB and totalMiB. Memory values may be null |
+| state | Both | storage.local | Private string for this installation. Return up to 4096 characters to replace it or omit to preserve |
+
+Use the smallest permission set. State is stored in the WebView profile and is unsuitable for secrets. The command receives no chat, file, account, network, process, DOM or native IPC handles. Each invocation gets a new worker and memory. The host enforces a five-second timeout, provides Stop, renders output as text and commits valid state only after success. Failed validation, traps and cancellation leave prior state intact.
+
+## Package and distribution
+
+The CLI produces an .owplugin JSON envelope containing the manifest, base64 WebAssembly and lowercase SHA-256 of the binary. The binary limit is 1 MiB and the installer limit is 1.5 MB. The checksum detects corruption. Anyone can recompute it. Only install files from known publishers. A future registry should verify publisher ownership, sign the entire manifest and payload together, track immutable versions and revocation, and prompt again on permission changes.
+
+## First-party plugins
+
+The four application workspaces have a separate trusted contract. Each repository provides plugin.json, package.json and its own build. Run npm run build in one plugin checkout to build its pack using the active host toolchain. The desktop pins exact commits and checks every file and archive. The Code workbench consumes the versioned OmniwrightCodeV1 bridge at assets/code-v1/workspace.js. The three editors use their own JS and WASM entry points. Native services and integrations remain compiled into each base. A third-party .owplugin never receives the first-party bridge.

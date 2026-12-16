@@ -1,3 +1,4 @@
+import { Extensions } from "./extensions";
 import {
   createSignal,
   ErrorBoundary,
@@ -175,6 +176,7 @@ export function DesktopPlugins(props: { beforeRestart?: () => Promise<void> }) {
               </article>
             )}
           </For>
+          <Extensions />
         </div>
         <Show when={busy()}>
           <div role="status">

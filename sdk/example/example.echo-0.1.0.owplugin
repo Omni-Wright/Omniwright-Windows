@@ -1,0 +1,1 @@
+{"manifest":{"api":1,"id":"example.echo","name":"Echo","version":"0.1.0","permissions":[],"commands":[{"id":"echo","title":"Echo text"}]},"wasm":"AGFzbQEAAAABBwFgAn9/AX8CEAEDZW52Bm1lbW9yeQIBQEADAgEABwcBA3J1bgAACgYBBAAgAQs=","sha256":"860001d206ba2a786153a1fab39b6ebc5ec9766a93f0e4715a283841bbcd420a"}

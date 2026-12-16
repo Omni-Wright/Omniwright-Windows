@@ -15,7 +15,7 @@ function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper) {
         repository=@{id=1496156728;name='Omniwright-Code';full_name='Omni-Wright/Omniwright-Code'}
         workflow_job=@{
             id=153228368663;run_id=42;run_attempt=1;labels=@('self-hosted','omni-spot-42-1')
-            head_branch='linux-build';status='queued';created_at=[DateTimeOffset]::UtcNow.ToString('o')
+            head_branch='main';status='queued';created_at=[DateTimeOffset]::UtcNow.ToString('o')
         }
     }
     & $Mutate $event
@@ -36,11 +36,11 @@ Test-Delivery 'tamper' 'Signature mismatch' {} -Tamper
 Test-Delivery 'repository' 'Unexpected repository' {param($e) $e.repository.id = 1}
 Test-Delivery 'wrong owner' 'Unexpected repository' {param($e) $e.repository.full_name = 'other/Omniwright-Code'}
 Test-Delivery 'completed' 'Ignored' {param($e) $e.action = 'completed'}
-Test-Delivery 'main' 'Ignored' {param($e) $e.workflow_job.head_branch = 'main'}
+Test-Delivery 'non-main' 'Ignored' {param($e) $e.workflow_job.head_branch = 'topic'}
 Test-Delivery 'label mismatch' 'Ignored' {param($e) $e.workflow_job.run_attempt = 2}
 Test-Delivery 'expired' 'Expired event' {param($e) $e.workflow_job.created_at = [DateTimeOffset]::UtcNow.AddHours(-1).ToString('o')}
 Test-Delivery 'linux' 'Reached authentication' {}
-Test-Delivery 'windows' 'Reached authentication' {param($e) $e.workflow_job.head_branch = 'windows-build'}
+Test-Delivery 'windows' 'Reached authentication' {param($e) $e.repository=@{id=1496156645;name='Omniwright-Windows';full_name='Omni-Wright/Omniwright-Windows'}}
 
 
 # Run the actual deployment and cleanup block against an in-memory ARM response.

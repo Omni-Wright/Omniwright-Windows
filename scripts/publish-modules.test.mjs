@@ -23,7 +23,7 @@ function fixture(module = "code", linux = false) {
   };
   const catalog = {
     schema: 1,
-    target: linux ? "linux-x64" : "windows-x64",
+    target: module !== "all" ? "portable" : linux ? "linux-x64" : "windows-x64",
     host: "0.2.0",
     build: "a".repeat(64),
     modules: (module === "all"
@@ -66,7 +66,7 @@ function fixture(module = "code", linux = false) {
     );
   }
   const repo = {
-    all: "Omniwright",
+    all: linux ? "Omniwright-Linux" : "Omniwright-Windows",
     code: "Omniwright-Code",
     uiux: "Omniwright-UIUX",
     image: "Omniwright-Image",
@@ -74,7 +74,7 @@ function fixture(module = "code", linux = false) {
   }[module];
   const v = module === "all" ? catalog.host : catalog.modules[0].version;
   put(
-    repo + "/releases/" + v + ".md",
+    (module === "all" ? "Omniwright" : repo) + "/releases/" + v + ".md",
     "# " + repo + " " + v + "\n\n- Release test",
   );
   const env = {
@@ -83,7 +83,7 @@ function fixture(module = "code", linux = false) {
     SOURCE_REPOSITORY: "Omni-Wright/" + repo,
     SOURCE_SHA: "b".repeat(40),
     HOST_SHA: "c".repeat(40),
-    SOURCE_REF: linux ? "refs/heads/linux-build" : "refs/heads/windows-build",
+    SOURCE_REF: "refs/heads/main",
     BUILD_RUN_ID: "12345",
     BUILD_RUN_ATTEMPT: "1",
     R2_ACCOUNT_ID: "d".repeat(32),
@@ -144,7 +144,7 @@ test("all five independent products automatically save their tested packs and on
         prefix ===
           [
             "builds",
-            "windows-x64",
+            f.env.BUILD_TARGET,
             f.env.SOURCE_REPOSITORY.split("/")[1],
             manifest.version,
             f.env.SOURCE_SHA,
@@ -168,7 +168,7 @@ test("all five independent products automatically save their tested packs and on
       );
       assert.equal(
         f.uploads.filter((key) => key.startsWith("modules/")).length,
-        module === "all" ? 4 : 1,
+        module === "all" ? 4 : 0,
       );
       const count = f.uploads.length;
       publishModules(f);
@@ -182,12 +182,12 @@ test("all five independent products automatically save their tested packs and on
     }
   }
 });
-test("wrong OS branches, corrupt files and missing native qualification fail before any R2 upload", () => {
+test("wrong refs, corrupt files and missing native qualification fail before any R2 upload", () => {
   const f = fixture();
   try {
     f.env.SOURCE_REF = "refs/tags/v0.2.0";
     assert.throws(f.prepare, /CI build identity/);
-    f.env.SOURCE_REF = "refs/heads/windows-build";
+    f.env.SOURCE_REF = "refs/heads/main";
     f.prepare();
     const path = join(f.directory, "packs/code-0.1.0.tar.gz"),
       original = readFileSync(path);
@@ -213,7 +213,7 @@ test("Linux has isolated Debian artifacts and version-specific release notes", (
     assert.ok(f.objects.has(prefix + "/desktop/installer.deb"));
     assert.ok(f.objects.has(prefix + "/desktop/omniwright"));
     assert(![...f.objects.keys()].some((k) => k.includes("windows-x64")));
-    f.env.SOURCE_REF = "refs/heads/windows-build";
+    f.env.SOURCE_REPOSITORY = "Omni-Wright/Omniwright-Windows";
     assert.throws(() => publishModules(f), /identity/);
   } finally {
     f.clean();

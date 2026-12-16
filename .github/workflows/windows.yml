@@ -7,28 +7,18 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: >-
-      (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && !github.event.created)) &&
-      (github.ref == 'refs/heads/windows-build')
-    runs-on: [self-hosted, "omni-spot-${{ github.run_id }}-${{ github.run_attempt }}"]
-    timeout-minutes: 68
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: Omniwright
         shell: pwsh
     env:
-      BUILD_TARGET: ${{ github.ref == 'refs/heads/linux-build' && 'linux-x64' || 'windows-x64' }}
+      BUILD_TARGET: windows-x64
     steps:
-      - name: Prepare temporary Windows build tools
-        if: runner.os == 'Windows'
-        shell: powershell
+      - run: rustup target add wasm32-unknown-unknown
         working-directory: ${{ github.workspace }}
-        run: C:\OmniwrightCI\tools.ps1
-      - name: Prepare temporary Ubuntu build tools
-        if: runner.os == 'Linux'
-        shell: bash
-        working-directory: ${{ github.workspace }}
-        run: bash /opt/runner/tools.sh
       - name: Create short-lived read-only source token
         if: vars.CI_APP_ID != ''
         id: ci-token
@@ -38,7 +28,7 @@ jobs:
           private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
           owner: Omni-Wright
           repositories: |
-            Omniwright
+            Omniwright-Windows
             Omniwright-Code
             Omniwright-UIUX
             Omniwright-Image
@@ -99,7 +89,7 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: Omniwright/package-lock.json
-      - name: Verify Azure Rust toolchain
+      - name: Verify Rust toolchain
         run: |
           cargo --version
           cargo fmt --version

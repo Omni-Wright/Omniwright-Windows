@@ -10,6 +10,17 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const workspace = resolve(import.meta.dirname, "../..");
+// In CI the active base is checked out as Omniwright. Locally each base owns its own metadata.
+function productPath(root, file, ...parts) {
+  if (root === workspace && /^Omniwright(?:\/|$)/.test(file))
+    return join(
+      import.meta.dirname,
+      "..",
+      file.slice("Omniwright".length),
+      ...parts,
+    );
+  return join(root, file, ...parts);
+}
 export const repositories = [
   "Omniwright",
   "Omniwright-Code",
@@ -117,7 +128,7 @@ export function planVersions(root, version, repository = "Omniwright") {
   for (const file of requiredCargo.filter((file) =>
     file.startsWith(repository + "/"),
   )) {
-    if (!existsSync(join(root, file)))
+    if (!existsSync(productPath(root, file)))
       throw new Error(`Missing required version manifest: ${file}`);
   }
   const plan = [];
@@ -127,12 +138,12 @@ export function planVersions(root, version, repository = "Omniwright") {
   };
   const owned = new Map();
   const owners = new Map();
-  const cargo = cargoFiles(join(root, repository));
+  const cargo = cargoFiles(productPath(root, repository));
   // Index sibling packages only to resolve real local dependencies, never to version them.
   for (const repo of repositories.filter((repo) =>
-    existsSync(join(root, repo)),
+    existsSync(productPath(root, repo)),
   )) {
-    for (const file of cargoFiles(join(root, repo)).filter((file) =>
+    for (const file of cargoFiles(productPath(root, repo)).filter((file) =>
       file.endsWith(".toml"),
     )) {
       const section = readFileSync(file, "utf8")
@@ -252,7 +263,8 @@ export function planVersions(root, version, repository = "Omniwright") {
   }
   // The desktop pins its local core exactly; external dependency versions stay independent.
   const desktop = plan.find(
-    (entry) => entry.file === join(root, "Omniwright/src-tauri/Cargo.toml"),
+    (entry) =>
+      entry.file === productPath(root, "Omniwright/src-tauri/Cargo.toml"),
   );
   if (
     repository === "Omniwright" &&
@@ -291,7 +303,7 @@ export function planVersions(root, version, repository = "Omniwright") {
   }
   for (const repo of [repository]) {
     for (const name of ["package.json", "package-lock.json"]) {
-      add(join(root, repo, name), (text) => {
+      add(productPath(root, repo, name), (text) => {
         const data = JSON.parse(text);
         if (typeof data.version !== "string")
           throw new Error(`Missing version in ${repo}/${name}`);
@@ -308,7 +320,7 @@ export function planVersions(root, version, repository = "Omniwright") {
     }
   }
   if (repository === "Omniwright")
-    add(join(root, "Omniwright/src-tauri/tauri.conf.json"), (text) => {
+    add(productPath(root, "Omniwright/src-tauri/tauri.conf.json"), (text) => {
       const data = JSON.parse(text);
       if (typeof data.version !== "string")
         throw new Error("Missing Tauri application version.");
@@ -321,7 +333,7 @@ export function planVersions(root, version, repository = "Omniwright") {
 
 function currentVersion(root, repository = "Omniwright") {
   const version = JSON.parse(
-    readFileSync(join(root, repository, "package.json"), "utf8"),
+    readFileSync(productPath(root, repository, "package.json"), "utf8"),
   ).version;
   parseVersion(version);
   return version;

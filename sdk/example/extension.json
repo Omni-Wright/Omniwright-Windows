@@ -1,0 +1,8 @@
+{
+  "api": 1,
+  "id": "example.echo",
+  "name": "Echo",
+  "version": "0.1.0",
+  "permissions": [],
+  "commands": [{ "id": "echo", "title": "Echo text" }]
+}

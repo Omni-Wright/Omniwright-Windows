@@ -6,7 +6,7 @@ import {
   modules,
   renderWorkflow,
 } from "./module-workflows.mjs";
-test("OS branches run one Azure Spot build with cleanup and no PR publication", () => {
+test("main builds one portable plugin without publishing from pull requests", () => {
   moduleWorkflows();
   const template = readFileSync(
     new URL("../.github/workflows/module-ci.yml", import.meta.url),
@@ -27,10 +27,11 @@ test("OS branches run one Azure Spot build with cleanup and no PR publication", 
   for (const module of Object.keys(modules)) {
     const workflow = renderWorkflow(template, module);
     assert(!workflow.includes("inputs."));
-    assert.deepEqual(
-      [...workflow.matchAll(/runs-on: (.+)/g)].map((m) => m[1]),
-      ['[self-hosted, "omni-spot-${{ github.run_id }}-${{ github.run_attempt }}"]'],
-    );
+    assert.equal((workflow.match(/runs-on:/g) ?? []).length, 1);
+    assert.match(workflow, /ubuntu-24.04/);
+    assert.match(workflow, /BUILD_TARGET: portable/);
+    assert.match(workflow, /timeout-minutes: 15/);
+    assert.match(workflow, /Omni-Wright\/Omniwright-Windows/);
     assert.doesNotMatch(
       workflow,
       /fetch-modules|desktop:build|design:prepare|rust-cache/,
@@ -41,19 +42,22 @@ test("OS branches run one Azure Spot build with cleanup and no PR publication", 
       module === "code" ? 0 : 1,
     );
     assert(!workflow.includes("secrets: inherit"));
-    assert.match(workflow, /branches: \[windows-build, linux-build\]/);
+    assert.match(workflow, /branches: \[main\]/);
     assert.doesNotMatch(
       workflow,
       /pull_request:|tags:|windows-latest|omniwright-windows-x64-8core/,
     );
-    assert.doesNotMatch(workflow,/ubuntu-24|spot-control|SPOT_APP_KEY|id-token|azure\/login/);
-    assert.match(workflow,/environment: r2-release/);
+    assert.doesNotMatch(
+      workflow,
+      /spot-control|SPOT_APP_KEY|id-token|azure\/login/,
+    );
+    assert.match(workflow, /environment: r2-release/);
     assert.match(workflow, /github.event_name == 'workflow_dispatch'/);
     assert.match(
       workflow,
       /name: Automatically save verified binaries and module packs in R2/,
     );
-    assert.match(workflow,/ref: .*vars.OMNIWRIGHT_HOST_REF/);
+    assert.match(workflow, /ref: .*vars.OMNIWRIGHT_HOST_REF/);
     assert.match(workflow, new RegExp(`RELEASE_MODULE: ${module}`));
     assert.match(workflow, /node scripts\/publish-modules.mjs --prepare/);
     assert.match(workflow, /secrets.R2_SECRET_ACCESS_KEY/);

@@ -132,6 +132,40 @@ try {
       .count(),
     4,
   );
+  const hardware = await page.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke("plugin_hardware"),
+  );
+  assert.equal(hardware.os, linux ? "linux" : "windows");
+  assert(hardware.workers > 0 && hardware.totalMiB > 0);
+  await page.evaluate(
+    (source) => {
+      const file = new File([source], "example.owplugin");
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      const input = document.querySelector('input[accept=".owplugin"]');
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    readFileSync("sdk/example/example.echo-0.1.0.owplugin", "utf8"),
+  );
+  await page.getByRole("button", { name: "Approve and install" }).click();
+  await page.evaluate(() => {
+    const input = document.querySelector(".settings-block textarea");
+    input.value = "SDK command passed";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Echo text" }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => document.querySelector(".settings-block output")?.textContent,
+      ),
+    )
+    .toBe("SDK command passed");
+  await page
+    .getByRole("button", { name: "Remove and erase extension data" })
+    .click();
+  console.log("Verified native hardware API and local extension lifecycle");
   await page.screenshot({ path: join(artifact, "base-desktop.png") });
   await stop();
   const root = join(dirname(first.path), "modules", catalog.build);

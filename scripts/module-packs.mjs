@@ -66,36 +66,15 @@ function walk(root, base = root) {
         : [relative(base, path).split(sep).join("/")];
     });
 }
-export function chooseFiles(manifest, files, wanted = ids) {
-  const closure = (key, seen = new Set()) => {
-    if (seen.has(key)) return seen;
-    const row = manifest[key];
-    if (!row) throw Error(`Missing build entry ${key}`);
-    seen.add(key);
-    for (const next of row.imports ?? []) closure(next, seen);
-    return seen;
+export function chooseFiles(files, wanted = ids) {
+  const selected = {
+    code: files.filter((path) => path.startsWith("assets/code-v1/")),
   };
-  const main = Object.keys(manifest).find(
-    (key) => manifest[key].isEntry && key.endsWith("index.html"),
-  );
-  const code = Object.keys(manifest).find((key) =>
-    key.endsWith("src/ui/task-workspace.tsx"),
-  );
-  if (!main || !code)
-    throw Error("The host and lazy Code build entries are required");
-  const assets = (keys) =>
-    new Set(
-      [...keys].flatMap((key) => [
-        manifest[key].file,
-        ...(manifest[key].css ?? []),
-        ...(manifest[key].assets ?? []),
-      ]),
-    );
-  const shared = assets(closure(main)),
-    codeFiles = assets(closure(code));
-  if (shared.has(manifest[code].file))
-    throw Error("Code must be a lazy module, not a host startup dependency");
-  const selected = { code: [...codeFiles].filter((path) => !shared.has(path)) };
+  if (wanted.includes("code")) {
+    for (const name of ["workspace.js", "workspace.css"])
+      if (!selected.code.includes("assets/code-v1/" + name))
+        throw Error("Missing Code plugin " + name);
+  }
   for (const id of ids.slice(1))
     selected[id] = files.filter((path) => path.startsWith(roots[id]));
   selected.code.push(
@@ -174,21 +153,23 @@ export async function packModules(root, { optional = false, product } = {}) {
     for (const style of result.styles)
       writeFileSync(join(dist, prefix, style.name), style.css);
   }
-  mkdirSync(join(dist, "module-notices/code"), { recursive: true });
-  cpSync(
-    join(root, "src-tauri/resources/THIRD_PARTY_NOTICES.txt"),
-    join(dist, "module-notices/code/THIRD_PARTY_NOTICES.txt"),
-  );
-  cpSync(
-    join(root, "src-tauri/resources/licenses"),
-    join(dist, "module-notices/code/licenses"),
-    { recursive: true },
-  );
-  const manifest = JSON.parse(
-      readFileSync(join(dist, ".vite/manifest.json"), "utf8"),
-    ),
-    files = walk(dist),
-    selected = chooseFiles(manifest, files, wanted);
+  if (!desktop && wanted.includes("code")) {
+    mkdirSync(join(dist, "module-notices/code"), { recursive: true });
+    cpSync(
+      join(root, "src-tauri/resources/THIRD_PARTY_NOTICES.txt"),
+      join(dist, "module-notices/code/THIRD_PARTY_NOTICES.txt"),
+    );
+    cpSync(
+      join(root, "src-tauri/resources/licenses"),
+      join(dist, "module-notices/code/licenses"),
+      { recursive: true },
+    );
+    const { buildPlugin } =
+      await import("../../Omniwright-Code/scripts/build-plugin.mjs");
+    await buildPlugin(dist);
+  }
+  const files = walk(dist),
+    selected = chooseFiles(files, wanted);
   const nativeHash = createHash("sha256");
   for (const path of [
     "Cargo.lock",
@@ -218,6 +199,20 @@ export async function packModules(root, { optional = false, product } = {}) {
         "utf8",
       ),
     ).version;
+    const plugin = JSON.parse(
+      readFileSync(
+        join(root, "../Omniwright-" + repos[id], "plugin.json"),
+        "utf8",
+      ),
+    );
+    if (
+      plugin.schema !== 1 ||
+      plugin.api !== 1 ||
+      plugin.id !== id ||
+      plugin.kind !== (id === "code" ? "workbench" : "editor") ||
+      !selected[id].includes(plugin.entry)
+    )
+      throw Error("Incompatible plugin contract: " + id);
     const entries = selected[id].map((path) => {
       const bytes = readFileSync(join(dist, path));
       return { path, bytes: bytes.length, sha256: digest(bytes) };
@@ -271,9 +266,10 @@ export async function packModules(root, { optional = false, product } = {}) {
     module.bytes = bytes.length;
     module.sha256 = digest(bytes);
   }
+  const target = wanted.length === 1 ? "portable" : nativeTarget;
   const build = digest(
     JSON.stringify({
-      target: nativeTarget,
+      target,
       sourceFingerprint,
       archives: modules.map((module) => ({
         id: module.id,
@@ -284,7 +280,7 @@ export async function packModules(root, { optional = false, product } = {}) {
   );
   const catalog = {
     schema: 1,
-    target: nativeTarget,
+    target,
     host,
     build,
     bundled: !optional,

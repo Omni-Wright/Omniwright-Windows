@@ -93,7 +93,7 @@ $diff=0
 for($i=0;$i -lt $expected.Length;$i++){$diff=$diff -bor ([int]$actual[$i] -bxor [int]$expected[$i])}
 if($diff){throw 'Signature mismatch'}
 $event=$body|ConvertFrom-Json
-$repos=@{Omniwright=1496156645;'Omniwright-Code'=1496156728;'Omniwright-UIUX'=1496156798;'Omniwright-Image'=1496156883;'Omniwright-Video'=1496156958}
+$repos=@{'Omniwright-Windows'=1496156645;'Omniwright-Linux'=1499642890;'Omniwright-Code'=1496156728;'Omniwright-UIUX'=1496156798;'Omniwright-Image'=1496156883;'Omniwright-Video'=1496156958}
 $repo=$event.repository.name
 $script:repoId=$repos[$repo]
 if(!$script:repoId -or $script:repoId -ne $event.repository.id -or $event.repository.full_name -cne "Omni-Wright/$repo"){throw 'Unexpected repository'}
@@ -109,14 +109,14 @@ if($event.action -eq 'check' -or $event.zen){
 }
 if($event.action -ne 'queued'){return}
 $j=$event.workflow_job
-if($j.head_branch -cnotin 'linux-build','windows-build' -or $j.status -ne 'queued'){return}
+if($j.head_branch -cne 'main' -or $j.status -ne 'queued'){return}
 $label="omni-spot-$($j.run_id)-$($j.run_attempt)"
-if($label -cnotmatch '^omni-spot-[1-9]\d*-[1-9]\d*$' -or $label -cnotin $j.labels -or 'self-hosted' -notin $j.labels){return}
+if($label -cnotmatch '^omni-spot-[1-9]\d*-[1-9]\d*$' -or $label -cnotin $j.labels){return}
 if([Math]::Abs(([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($j.created_at)).TotalMinutes) -gt 12){throw 'Expired event'}
 $script:name='ow'+[string]$j.id
 if($script:name -cnotmatch '^ow\d{1,13}$'){throw 'Unexpected job ID'}
 $name=$script:name
-$windows=$j.head_branch -eq 'windows-build'
+$windows=$repo -ceq 'Omniwright-Windows'
 $script:gh=Get-SpotGitHubHeaders
 $script:arm=Get-SpotAzureHeaders
 $deployment="Microsoft.Resources/deployments/$name`?api-version=2022-09-01"

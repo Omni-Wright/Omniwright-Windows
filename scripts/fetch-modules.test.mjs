@@ -42,7 +42,7 @@ function fixture(id, path) {
 test("archive validation rejects cross-product paths, damaged files and wrong bytes", () => {
   const bad = fixture("uiux", "video-engine/app.js");
   assert.throws(() => unpack(bad.module, bad.data), /Unexpected archive/);
-  const { module, data } = fixture("code", "assets/a.js");
+  const { module, data } = fixture("code", "assets/code-v1/a.js");
   assert.throws(
     () => unpack(module, Buffer.from("different")),
     /Invalid module/,
@@ -63,16 +63,15 @@ for (const os of ["windows", "linux"])
       for (const id of ids) {
         const repo = products[id];
         const sha = (pins[id] = sha256(id).slice(0, 40));
-        const prefix =
-          "builds/" + target + "/" + repo + "/0.1.1/" + sha + "/123-1/";
+        const prefix = "builds/portable/" + repo + "/0.1.1/" + sha + "/123-1/";
         const { module, data } = fixture(
           id,
-          (roots[id] ?? "assets/") + "app.js",
+          (roots[id] ?? "assets/code-v1/") + "app.js",
         );
         const catalog = Buffer.from(
           JSON.stringify({
             schema: 1,
-            target,
+            target: "portable",
             host: "0.2.1",
             build: sha256(id),
             modules: [module],
@@ -85,12 +84,12 @@ for (const os of ["windows", "linux"])
           prefix + "build.json",
           JSON.stringify({
             schema: 1,
-            target,
+            target: "portable",
             module: id,
             repository: "Omni-Wright/" + repo,
-            os,
-            architecture: "x64",
-            ref: "refs/heads/" + os + "-build",
+            os: "portable",
+            architecture: "any",
+            ref: "refs/heads/main",
             sha,
             hostSha: sha,
             version: module.version,
@@ -134,13 +133,15 @@ for (const os of ["windows", "linux"])
         return root;
       };
       const root = restore("success");
-      for (const id of ids.slice(1))
+      for (const id of ids)
         assert.deepEqual(
-          readFileSync(join(root, "public", roots[id], "app.js")),
+          readFileSync(
+            join(root, "public", roots[id] ?? "assets/code-v1/", "app.js"),
+          ),
           bytes,
         );
       const prefix =
-        "builds/" + target + "/Omniwright-Code/0.1.1/" + pins.code + "/123-1/";
+        "builds/portable/Omniwright-Code/0.1.1/" + pins.code + "/123-1/";
       const key = prefix + "build.json";
       const manifest = JSON.parse(objects.get(key));
       for (const change of [{ os: "other" }, { architecture: "arm64" }]) {
@@ -150,7 +151,7 @@ for (const os of ["windows", "linux"])
           /Wrong R2 build identity/,
         );
       }
-      objects.set(key, JSON.stringify({ ...manifest, ref: "refs/heads/main" }));
+      objects.set(key, JSON.stringify({ ...manifest, ref: "refs/heads/dev" }));
       assert.throws(() => restore("wrong-branch"), /No complete/);
       objects.set(key, JSON.stringify(manifest));
       objects.set(prefix + "catalog.json", "corrupt");
@@ -158,7 +159,7 @@ for (const os of ["windows", "linux"])
       objects.delete(prefix + "build.json");
       assert.throws(
         () => restore("incomplete"),
-        new RegExp("No complete " + target + " build"),
+        new RegExp("No complete portable build"),
       );
     },
   );
