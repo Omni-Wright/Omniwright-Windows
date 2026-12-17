@@ -194,15 +194,27 @@ try {
         uiux: "UI/UX",
         video: "Video",
       }[module.id];
-      await page.evaluate((name) => {
-        const article = Array.from(document.querySelectorAll("article")).find(
-          (el) => el.querySelector("h2")?.textContent === name,
-        );
-        const button = Array.from(article.querySelectorAll("button")).find(
-          (b) => b.textContent.trim() === "Download and install",
-        );
-        button.click();
-      }, heading);
+      // The native install may finish before the UI unlocks the next action.
+      await expect
+        .poll(
+          () =>
+            page.evaluate((name) => {
+              const article = Array.from(
+                document.querySelectorAll("article"),
+              ).find((el) => el.querySelector("h2")?.textContent === name);
+              const button = Array.from(
+                article?.querySelectorAll("button") ?? [],
+              ).find((b) => b.textContent.trim() === "Download and install");
+              if (!button || button.disabled) return false;
+              button.click();
+              return true;
+            }, heading),
+          {
+            timeout: 15000,
+            message: "Wait for enabled install button for " + heading,
+          },
+        )
+        .toBe(true);
       await expect
         .poll(
           async () =>
