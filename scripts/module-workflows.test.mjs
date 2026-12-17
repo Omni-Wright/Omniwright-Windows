@@ -100,3 +100,63 @@ test("main builds one portable plugin without publishing from pull requests", ()
   }
   assert.throws(() => renderWorkflow(template, "outside"), /Unknown/);
 });
+
+import { verifyDesktop } from "./verify-desktop-ci.mjs";
+
+test("desktop verification overlaps Rust and editors only with enough resources", async () => {
+  const checks = [];
+  const env = { CARGO_BUILD_JOBS: "4" };
+  const execute = async (name, exe, args, settings) => {
+    checks.push(name);
+    if (exe === "cargo") {
+      assert.equal(settings.CARGO_BUILD_JOBS, checks.length === 2 ? "3" : "4");
+      assert.deepEqual(args, [
+        "test",
+        "--workspace",
+        "--features",
+        "developer-tools",
+        "--locked",
+        "--",
+        "--test-threads=1",
+      ]);
+    }
+  };
+  await verifyDesktop({ execute, cpus: 4, memory: 16 * 1024 ** 3, env });
+  const native = "Native harness and archive verification";
+  assert.deepEqual(checks, [
+    "UIUX",
+    native,
+    "Design workers",
+    "Images",
+    "Video",
+  ]);
+  checks.length = 0;
+  await verifyDesktop({ execute, cpus: 2, memory: 8 * 1024 ** 3, env });
+  assert.deepEqual(checks, [
+    "UIUX",
+    "Design workers",
+    "Images",
+    "Video",
+    native,
+  ]);
+});
+
+test("failed desktop checks prevent publication and wait for the other process", async () => {
+  for (const failure of ["UIUX", "Native harness and archive verification"]) {
+    let finished = false;
+    await assert.rejects(
+      verifyDesktop({
+        cpus: 4,
+        memory: 16 * 1024 ** 3,
+        env: {},
+        execute: async (name) => {
+          if (name === failure) throw Error("fixture");
+          await new Promise((done) => setImmediate(done));
+          finished = true;
+        },
+      }),
+      AggregateError,
+    );
+    assert.equal(finished, true);
+  }
+});

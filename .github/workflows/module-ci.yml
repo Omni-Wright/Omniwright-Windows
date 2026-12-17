@@ -220,16 +220,8 @@ jobs:
       - name: Install native WebKit test driver
         if: runner.os == 'Linux'
         run: if (!(Get-Command tauri-driver -ErrorAction SilentlyContinue)) { cargo install tauri-driver --locked }
-      - name: Exercise built UIUX engine
-        run: node ../Omniwright-UIUX/scripts/verify-design-studio.mjs
-      - name: Exercise parallel design workers
-        run: node scripts/verify-design-parallel.mjs
-      - name: Exercise built Images engine
-        run: node ../Omniwright-Image/scripts/verify-graphics-engines.mjs
-      - name: Exercise built Video engine
-        run: node ../Omniwright-Video/scripts/verify-video-native.mjs
-      - name: Native harness and archive verification
-        run: cargo test --workspace --features developer-tools --locked -- --test-threads=1
+      - name: Verify all editor engines, design workers and native workspace tests
+        run: node scripts/verify-desktop-ci.mjs
       - name: Verify optional modules in the release desktop
         run: |
           if ($IsLinux) { dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download }
