@@ -23,10 +23,33 @@ pub(super) fn version(v: &str) -> Option<(u32, u32, u32)> {
 fn digest(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
+// wasm-bindgen changes this one Image snippet directory when the crate version changes.
+// None represents a single generated slot and cannot collide with a literal file path.
+fn contract_path<'a>(id: &str, path: &'a str) -> Option<&'a str> {
+    if id == "image" {
+        if let Some(tag) = path
+            .strip_prefix("graphics-engines/images/snippets/prompt-router-images-core-")
+            .and_then(|s| s.strip_suffix("/js/files.js"))
+        {
+            if tag.len() == 16
+                && tag
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+            {
+                return None;
+            }
+        }
+    }
+    Some(path)
+}
 fn compatible(base: &Module, d: Descriptor) -> Result<Module> {
     let m = d.module;
     // API 1 patches may replace bytes but cannot introduce new native paths or commands.
-    let mut paths: HashSet<_> = base.files.iter().map(|f| f.path.as_str()).collect();
+    let mut paths: HashSet<_> = base
+        .files
+        .iter()
+        .map(|f| contract_path(&base.id, &f.path))
+        .collect();
     if d.api != 1
         || version(&base.version).map(|v| v.0) != version(&m.version).map(|v| v.0)
         || base.id != m.id
@@ -36,9 +59,11 @@ fn compatible(base: &Module, d: Descriptor) -> Result<Module> {
         || !(1..=MAX_ARCHIVE).contains(&m.bytes)
         || m.files.is_empty()
         || m.files.len() != paths.len()
-        || m.files
-            .iter()
-            .any(|f| !paths.remove(f.path.as_str()) || !digest(&f.sha256) || f.bytes > MAX_ARCHIVE)
+        || m.files.iter().any(|f| {
+            !paths.remove(&contract_path(&m.id, &f.path))
+                || !digest(&f.sha256)
+                || f.bytes > MAX_ARCHIVE
+        })
         || m.files.iter().map(|f| f.bytes).sum::<u64>() > MAX_ARCHIVE
     {
         return Err(error("This plugin requires a different desktop contract."));
@@ -246,6 +271,25 @@ mod checks {
         )
         .is_err())
     }
+    #[test]
+    fn only_the_image_bindgen_hash_may_change() {
+        let snippet = |tag: &str| {
+            format!("graphics-engines/images/snippets/prompt-router-images-core-{tag}/js/files.js")
+        };
+        let old = snippet("784bade576313ba1");
+        let new = snippet("10a539eff45b3f95");
+        assert_eq!(contract_path("image", &old), contract_path("image", &new));
+        assert_ne!(contract_path("code", &old), contract_path("code", &new));
+        for bad in [
+            snippet("short"),
+            snippet("10a539e/../b3f95"),
+            snippet("10a539eff45b3f9z"),
+            new.replace("files.js", "other.js"),
+        ] {
+            assert_ne!(contract_path("image", &old), contract_path("image", &bad));
+        }
+    }
+
     #[test]
     fn compatible_patches_keep_exact_paths_and_identity() {
         let mut m = Module {
