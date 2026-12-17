@@ -80,3 +80,20 @@ try{Get-SpotOutcome $first;throw 'Unsettled attempt released'}catch{if($_.Except
 $phase='queued'
 Assert-Queue ((Get-SpotOutcome $first -WarningAction SilentlyContinue) -eq 'unserved')
 Write-Output 'PASS delayed GitHub completion, unserved attempt and unsettled job fencing'
+
+$script:observations=0
+function Get-SpotRunner {
+    $script:observations++
+    if($script:observations -le $busyCount){return @{id=10;busy=$true;status='offline'}}
+    if($registered){return @{id=10;busy=$false;status='offline'}}
+}
+$busyCount=2
+$registered=$false
+Assert-Queue (!(Wait-SpotRunnerIdle $first) -and $script:observations -eq 3)
+$script:observations=0
+$registered=$true
+Assert-Queue ((Wait-SpotRunnerIdle $first).id -eq 10 -and $script:observations -eq 3)
+$script:observations=0
+$busyCount=40
+try{Wait-SpotRunnerIdle $first;throw 'Busy runner was released'}catch{if($_.Exception.Message -notlike 'GitHub runner remains busy*'){throw}}
+Write-Output 'PASS delayed runner disappearance, idle recovery and busy registration fencing'

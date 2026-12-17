@@ -189,3 +189,15 @@ function Sync-SpotAdmissions {
         Write-Output "Reconciled GitHub job $($entry.repo) $($entry.id)"
     }
 }
+
+# Azure may already have removed the VM while GitHub still reports the
+# ephemeral runner as busy. Never DELETE a busy registration or release its slot.
+function Wait-SpotRunnerIdle($Item) {
+    for($i=0;$i -le 30;$i++){
+        $runner=Get-SpotRunner
+        if(!$runner -or !$runner.busy){return $runner}
+        if(!$i){Write-Warning "Waiting for GitHub runner settlement $($Item.id)"}
+        if($i -lt 30){Start-Sleep -Seconds 10}
+    }
+    throw "GitHub runner remains busy for $($Item.id)"
+}

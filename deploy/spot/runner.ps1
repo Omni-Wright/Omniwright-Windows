@@ -239,7 +239,7 @@ function Confirm-SpotCleanup($Item) {
         Remove-SpotResources
     }
     Select-SpotRepo $Item
-    $runner=Get-SpotRunner
+    $runner=Wait-SpotRunnerIdle $Item
     if($runner){
         if(!$current){throw 'Unverified registration owner'}
         Invoke-RestMethod "$script:api/actions/runners/$($runner.id)" -Method Delete -Headers $script:gh -UserAgent 'Omni-Spot' -TimeoutSec 30 | Out-Null
