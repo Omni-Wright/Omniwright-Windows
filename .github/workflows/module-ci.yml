@@ -225,7 +225,7 @@ jobs:
       - name: Verify optional modules in the release desktop
         run: |
           if ($IsLinux) { dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download }
-          else { node scripts/verify-modules-native.mjs --release --software-gpu --live-download }
+          else { ./scripts/verify-nsis-ci.ps1 }
       # END desktop build
       - name: Prepare verified R2 build payload
         env:

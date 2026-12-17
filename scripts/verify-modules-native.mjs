@@ -26,9 +26,11 @@ const linux = process.platform === "linux";
 const binary = resolve(
   linux
     ? "src-tauri/target/x86_64-unknown-linux-gnu/release/omniwright"
-    : process.argv.includes("--release")
-      ? "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe"
-      : "src-tauri/target/debug/omniwright.exe",
+    : process.argv.includes("--installed")
+      ? join(process.env.RUNNER_TEMP, "Omniwright-test", "omniwright.exe")
+      : process.argv.includes("--release")
+        ? "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe"
+        : "src-tauri/target/debug/omniwright.exe",
 );
 const profile = "module-qa-" + randomUUID(),
   port = 9397,
