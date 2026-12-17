@@ -14,11 +14,21 @@ https://omniwright.in/modules/<target>/<harness-fingerprint>/<module>-<product-v
 
 A missing host alias triggers a request for the same product and version under /modules/downloads. The host checks the same compiled archive and per-file fingerprints on both paths. Interrupted transfers can resume twice in the current operation using a validated byte range. Cancellation discards the temporary file.
 
-The catalog is compiled into the executable rather than fetched from a mutable remote index. Downloads use HTTPS without redirects. Wrong, corrupt or incomplete archives, unknown files, duplicate files, links and escaped paths are rejected. Assets are staged and verified before activation; failed replacements restore the old directory. Concurrent operations are rejected and downloads can be cancelled. Progress is limited to ten updates per second.
+The base catalog is compiled into the executable. Downloads use HTTPS without redirects. Wrong, corrupt or incomplete archives, unknown files, duplicate files, links and escaped paths are rejected. Assets are staged and verified before activation; failed replacements restore the old directory. Concurrent operations are rejected and downloads can be cancelled. Progress is limited to ten updates per second.
 
-Installed assets load from disk through the existing Tauri origin, preserving native IPC. Fixed editor URLs revalidate against the compiled file fingerprint so an update cannot reuse an older engine from the WebView cache. No remote script or iframe origin is introduced. Missing modules show a Plugins link; loading failures have local error boundaries. Removal waits for a full restart, keeps saved work and removes only plugin assets. Failed disabled-file cleanup does not prevent the base desktop from opening.
+Installed assets load from disk through the existing Tauri origin, preserving native IPC. Fixed editor URLs revalidate against the active catalog fingerprint so an update cannot reuse an older engine from the WebView cache. No remote script or iframe origin is introduced. Missing modules show a Plugins link; loading failures have local error boundaries. Removal waits for a full restart, keeps saved work and removes only plugin assets. Failed disabled-file cleanup does not prevent the base desktop from opening.
 
-This is a first-party distribution mechanism. Modules requiring changed host behavior need a matching desktop catalog; they cannot silently replace an older harness or become arbitrary third-party plugins.
+## Compatible first-party updates
+
+Choose Check for updates on an installed optional editor. The desktop fetches an API 1 descriptor from the official HTTPS distribution service. The service cross-checks the promoted version receipt, object metadata and matching portable catalog. The desktop accepts a newer version with the same major version and exactly the same set of asset paths. It rejects any additional paths. Content changes to files at those paths can ship without rebuilding the host. The publisher must retain support for the existing native bridge.
+
+Choosing Install approves the displayed release. The native installer checks the release again against the approved digest, verifies all archive bytes and files, then atomically selects a separate directory. The running process keeps its current assets. On restart the host checks the exact version against the official service and rehashes the files. Unreachable service, missing receipt or damaged files cause fallback to the base version. Restore returns to that original version. Removal clears overrides on restart. A change to native integrations, asset paths or the compatibility contract requires a host release. The current trust boundary is HTTPS and the protected publication channel. No publisher signature is implied.
+
+### Withdraw a release
+
+In the omniwright-modules Worker configuration, append the affected ID and version to REVOKED_RELEASES as a comma-separated list (for example, code@0.3.1,image@0.3.2). Keep the existing entries when redeploying. Confirm that the exact descriptor, public download and host aliases are denied and that discovery omits the withdrawn version. Verify a known good release separately. Retain the version receipt for investigation. Remove an entry only after reviewing its original artifact and resolving the incident.
+
+Withdrawal prevents fresh downloads through this Worker and selection of an override at the next restart. An active session can still have loaded assets. Revoking a compiled base also requires a patched desktop and replacement of already installed assets.
 
 ## Build locally
 

@@ -149,3 +149,35 @@ it("filters editor cards independently of local extensions", async () => {
   expect(screen.getByText("No matching editors.")).toBeTruthy();
   expect(screen.getByText("Local extensions")).toBeTruthy();
 });
+it("updates only the approved release digest and permits return to the base plugin", async () => {
+  const current = rows(true);
+  current[0].baseline = "0.0.9";
+  const next = {
+    id: "code",
+    version: "0.1.1",
+    bytes: 128,
+    sha256: "f".repeat(64),
+  };
+  vi.mocked(call).mockImplementation(
+    async (command) => (command === "module_check" ? next : current) as never,
+  );
+  render(() => <DesktopPlugins />);
+  const card = (await screen.findByRole("heading", { name: "Code" })).closest(
+    "article",
+  )!;
+  fireEvent.click(within(card).getByText("Check for updates"));
+  const approve = await within(card).findByText("Install 0.1.1");
+  expect(call).not.toHaveBeenCalledWith("module_install", expect.anything());
+  fireEvent.click(approve);
+  await waitFor(() =>
+    expect(call).toHaveBeenCalledWith(
+      "module_install",
+      expect.objectContaining({ id: "code", updateHash: next.sha256 }),
+    ),
+  );
+  await waitFor(() =>
+    expect(within(card).getByText("Restore 0.0.9")).not.toBeDisabled(),
+  );
+  fireEvent.click(within(card).getByText("Restore 0.0.9"));
+  expect(call).toHaveBeenCalledWith("module_rollback", { id: "code" });
+});

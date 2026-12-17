@@ -6,6 +6,7 @@
   "compatibility_date": "2026-12-15",
   "workers_dev": false,
   "send_metrics": false,
+  "keep_vars": true,
   "routes": [
     { "pattern": "omniwright.in/modules/*", "zone_name": "omniwright.in" },
   ],

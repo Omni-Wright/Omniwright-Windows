@@ -124,3 +124,65 @@ test("registry serves verified, numerically sorted releases, supports resuming, 
   assert.equal((await get(url.replace(".deb", ".exe"))).status, 404);
   assert.equal((await get("/modules/registry/constructor.json")).status, 404);
 });
+test("desktop update descriptors only follow a matching promoted portable release", async () => {
+  const version = "0.3.1",
+    sha256 = "a".repeat(64);
+  const receipt = {
+    api: 1,
+    product: "code",
+    version,
+    bytes: 10,
+    sha256,
+    sha: "b".repeat(40),
+    date: new Date().toISOString(),
+    build: "123-1",
+  };
+  const m = {
+    id: "code",
+    version,
+    sha256,
+    bytes: 10,
+    archive: "code-0.3.1.tar.gz",
+    files: [{ path: "assets/code-v1/workspace.js", bytes: 1, sha256 }],
+    private: "omit",
+  };
+  const env = {
+    MODULES: {
+      list: async () => ({ objects: [{ key: "releases/code/0.3.1.json" }] }),
+      head: async () => ({ size: 10, customMetadata: { sha256 } }),
+      get: async (key) => ({
+        size: 100,
+        json: async () =>
+          key.endsWith("catalog.json")
+            ? { schema: 1, target: "portable", modules: [m] }
+            : receipt,
+      }),
+    },
+  };
+  const get = (v) =>
+    worker.fetch(
+      new Request("https://omniwright.in/modules/plugins/code/" + v + ".json"),
+      env,
+    );
+  const data = await (await get("latest")).json();
+  assert.equal(data.module.version, version);
+  assert.equal(data.module.private, undefined);
+  assert.equal((await get(version)).status, 200);
+  env.REVOKED_RELEASES = "code@0.3.1";
+  assert.equal((await get("latest")).status, 404);
+  assert.equal((await get(version)).status, 404);
+  for (const path of [
+    "downloads/code/0.3.1/Omniwright-Code-0.3.1.tar.gz",
+    "windows-x64/" + "a".repeat(64) + "/code-0.3.1.tar.gz",
+    "linux-x64/" + "b".repeat(64) + "/code-0.3.1.tar.gz",
+  ]) {
+    const response = await worker.fetch(
+      new Request("https://omniwright.in/modules/" + path),
+      env,
+    );
+    assert.equal(response.status, 404);
+  }
+  env.REVOKED_RELEASES = "";
+  m.sha256 = "f".repeat(64);
+  assert.equal((await get(version)).status, 404);
+});

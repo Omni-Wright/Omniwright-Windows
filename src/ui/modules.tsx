@@ -18,6 +18,13 @@ export type ModuleStatus = {
   bundled: boolean;
   bytes: number;
   pendingRestart: boolean;
+  baseline?: string | null;
+};
+export type PluginUpdate = {
+  id: ModuleId;
+  version: string;
+  sha256: string;
+  bytes: number;
 };
 export type ModuleProgress = { phase: string; received: number; total: number };
 const names = { code: "Code", uiux: "UI/UX", image: "Images", video: "Video" };
@@ -89,7 +96,31 @@ export function DesktopPlugins(props: { beforeRestart?: () => Promise<void> }) {
         setNotice(errorMessage(error));
       });
   });
-  async function change(id: ModuleId, install: boolean) {
+  const [offer, setOffer] = createSignal<PluginUpdate>();
+  async function inspectRelease(id: ModuleId, rollback = false) {
+    if (busy()) return;
+    setBusy(id);
+    setProgress(undefined);
+    setOffer(undefined);
+    setNotice("");
+    try {
+      setFailed(false);
+      if (rollback) {
+        update(await call("module_rollback", { id }));
+        setNotice("Restart to restore the version included with this desktop.");
+      } else {
+        const next = await call("module_check", { id });
+        if (next) setOffer(next);
+        else setNotice(names[id] + " is up to date.");
+      }
+    } catch (e) {
+      setFailed(true);
+      setNotice(errorMessage(e));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+  async function change(id: ModuleId, install: boolean, updateHash?: string) {
     if (busy()) return;
     setBusy(id);
     setNotice("");
@@ -98,7 +129,14 @@ export function DesktopPlugins(props: { beforeRestart?: () => Promise<void> }) {
       if (install) {
         const channel = new Channel<ModuleProgress>();
         channel.onmessage = setProgress;
-        update(await call("module_install", { id, onProgress: channel }));
+        update(
+          await call("module_install", {
+            id,
+            onProgress: channel,
+            ...(updateHash ? { updateHash } : {}),
+          }),
+        );
+        setOffer(undefined);
       } else update(await call("module_remove", { id }));
       setFailed(false);
       setNotice(
@@ -204,6 +242,56 @@ export function DesktopPlugins(props: { beforeRestart?: () => Promise<void> }) {
                       ? "Enable"
                       : "Download and install"}
                 </button>
+                <Show
+                  when={
+                    !row.bundled &&
+                    row.installed &&
+                    row.available &&
+                    !row.pendingRestart
+                  }
+                >
+                  <button
+                    class="button"
+                    disabled={!!busy()}
+                    onClick={() => void inspectRelease(row.id)}
+                  >
+                    Check for updates
+                  </button>
+                  <Show when={offer()?.id === row.id && offer()}>
+                    {(next) => (
+                      <div>
+                        <p>
+                          Version {next().version} (
+                          {(next().bytes / 1_000_000).toFixed(1)} MB) from
+                          omniwright.in
+                        </p>
+                        <button
+                          class="button button-primary"
+                          disabled={!!busy()}
+                          onClick={() =>
+                            void change(row.id, true, next().sha256)
+                          }
+                        >
+                          Install {next().version}
+                        </button>
+                      </div>
+                    )}
+                  </Show>
+                  <Show when={row.baseline}>
+                    <p>
+                      {row.baseline === row.version
+                        ? "Using the original plugin. The saved update could not be verified."
+                        : "Your original plugin is available for recovery."}
+                    </p>
+                    <button
+                      class="button"
+                      disabled={!!busy()}
+                      onClick={() => void inspectRelease(row.id, true)}
+                    >
+                      Restore {row.baseline}
+                    </button>
+                  </Show>
+                </Show>
               </article>
             )}
           </For>

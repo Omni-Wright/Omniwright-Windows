@@ -1,4 +1,5 @@
 //! First-party assets run in the existing host; the compiled catalog is the trust root.
+mod updates;
 use crate::core::errors::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -106,6 +107,7 @@ pub struct Status {
     bundled: bool,
     bytes: u64,
     pending_restart: bool,
+    baseline: Option<String>,
 }
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +120,8 @@ pub struct Modules {
     catalog: Catalog,
     root: PathBuf,
     active: HashSet<String>,
+    originals: HashMap<String, String>,
+    changes: Mutex<HashSet<String>>,
     operation: Mutex<Option<(String, CancellationToken)>>,
     busy: AtomicBool,
 }
@@ -171,7 +175,7 @@ impl Modules {
             )))?,
         )
     }
-    fn from_catalog(root: PathBuf, catalog: Catalog) -> Result<Self> {
+    fn from_catalog(root: PathBuf, mut catalog: Catalog) -> Result<Self> {
         catalog.validate()?;
         let root = root.join(&catalog.build);
         std::fs::create_dir_all(&root)?;
@@ -180,6 +184,7 @@ impl Modules {
             let disabled = root.join(format!("disabled-{}", module.id));
             let directory = root.join(&module.id);
             if disabled.exists() {
+                updates::cleanup(&root, &module.id);
                 if directory.exists() {
                     let removed = std::fs::symlink_metadata(&directory).and_then(|meta| {
                         if meta.file_type().is_symlink() {
@@ -198,7 +203,10 @@ impl Modules {
                 active.insert(module.id.clone());
             }
         }
+        let originals = updates::restore(&root, &mut catalog, &active);
         Ok(Self {
+            originals,
+            changes: Mutex::new(HashSet::new()),
             catalog,
             root,
             active,
@@ -213,6 +221,13 @@ impl Modules {
             .find(|m| m.id == value)
             .ok_or_else(|| error("Unknown desktop module."))
     }
+    fn directory(&self, m: &Module) -> PathBuf {
+        if self.originals.contains_key(&m.id) {
+            updates::dir(&self.root, m)
+        } else {
+            self.root.join(&m.id)
+        }
+    }
     fn status(&self) -> Vec<Status> {
         self.catalog
             .modules
@@ -220,7 +235,7 @@ impl Modules {
             .map(|m| {
                 let disabled = self.root.join(format!("disabled-{}", m.id)).exists();
                 let installed =
-                    !disabled && (self.catalog.bundled || verified(&self.root.join(&m.id), m));
+                    !disabled && (self.catalog.bundled || verified(&self.directory(m), m));
                 Status {
                     id: m.id.clone(),
                     version: m.version.clone(),
@@ -228,7 +243,11 @@ impl Modules {
                     installed,
                     bundled: self.catalog.bundled,
                     bytes: m.bytes,
-                    pending_restart: installed != self.active.contains(&m.id),
+                    baseline: updates::pointer(&self.root, &m.id)
+                        .exists()
+                        .then(|| self.originals.get(&m.id).unwrap_or(&m.version).clone()),
+                    pending_restart: installed != self.active.contains(&m.id)
+                        || self.changes.lock().is_ok_and(|s| s.contains(&m.id)),
                 }
             })
             .collect()
@@ -242,7 +261,7 @@ impl Modules {
                 continue;
             }
             if let Some(file) = module.files.iter().find(|f| f.path == path) {
-                let root = self.root.join(&module.id);
+                let root = self.directory(module);
                 let target = root.join(path);
                 let actual = target.canonicalize().ok()?;
                 if !actual.starts_with(root.canonicalize().ok()?) {
@@ -377,13 +396,40 @@ impl Drop for Busy<'_> {
     }
 }
 #[tauri::command]
+pub async fn module_check(app: tauri::AppHandle, id: String) -> Result<Option<Module>> {
+    let manager = app.state::<Arc<Modules>>();
+    let current = manager.module(&id)?;
+    if manager.catalog.bundled || !manager.active.contains(&id) {
+        return Ok(None);
+    }
+    let next = updates::fetch(current, "latest").await?;
+    Ok((updates::version(&next.version) > updates::version(&current.version)).then_some(next))
+}
+#[tauri::command]
+pub async fn module_rollback(app: tauri::AppHandle, id: String) -> Result<Vec<Status>> {
+    let manager = app.state::<Arc<Modules>>();
+    manager.module(&id)?;
+    if manager.busy.swap(true, Ordering::SeqCst) {
+        return Err(error("Another module operation is in progress."));
+    }
+    let _guard = Busy(&manager);
+    std::fs::remove_file(updates::pointer(&manager.root, &id))?;
+    manager
+        .changes
+        .lock()
+        .map_err(|_| error("Module state unavailable."))?
+        .insert(id);
+    Ok(manager.status())
+}
+#[tauri::command]
 pub async fn module_install(
     app: tauri::AppHandle,
     id: String,
     on_progress: Channel<Progress>,
+    update_hash: Option<String>,
 ) -> Result<Vec<Status>> {
     let manager = app.state::<Arc<Modules>>().inner().clone();
-    let module = manager.module(&id)?.clone();
+    let mut module = manager.module(&id)?.clone();
     if manager.busy.swap(true, Ordering::SeqCst) {
         return Err(error("Another module operation is in progress."));
     }
@@ -395,7 +441,19 @@ pub async fn module_install(
         }
         return Ok(manager.status());
     }
-    if manager.active.contains(&id) {
+    let updating = update_hash.is_some();
+    if let Some(expected) = update_hash {
+        if !manager.active.contains(&id) || manager.root.join(format!("disabled-{id}")).exists() {
+            return Err(error("Restart before updating this plugin."));
+        }
+        let next = updates::fetch(&module, "latest").await?;
+        if next.sha256 != expected
+            || updates::version(&next.version) <= updates::version(&module.version)
+        {
+            return Err(error("The release changed. Check for updates again."));
+        }
+        module = next;
+    } else if manager.active.contains(&id) {
         return Err(error(
             "Restart the desktop to finish removing this module before reinstalling it.",
         ));
@@ -421,14 +479,18 @@ pub async fn module_install(
         .timeout(std::time::Duration::from_secs(1800))
         .build()
         .map_err(|_| error("Could not create the module download client."))?;
-    let mut url = url;
+    let mut url = if updating {
+        portable_url(&module)?
+    } else {
+        url
+    };
     let mut output = tokio::fs::File::create(&archive).await?;
     let mut received = 0;
     let mut sha = Sha256::new();
     let mut last_progress = std::time::Instant::now();
     // Resume only this operation's temporary file. Recheck the complete archive before extraction.
     let mut retries = 0;
-    let mut portable = false;
+    let mut portable = updating;
     'transfer: loop {
         let mut request = client.get(&url);
         if received > 0 {
@@ -531,6 +593,16 @@ pub async fn module_install(
         .map_err(|_| error("Module verification did not finish."))??;
     if token.is_cancelled() {
         return Err(error("Module installation cancelled."));
+    }
+    if updating {
+        activate(&staging, &updates::dir(&manager.root, &module))?;
+        updates::select(&manager.root, &module)?;
+        manager
+            .changes
+            .lock()
+            .map_err(|_| error("Module state unavailable."))?
+            .insert(id);
+        return Ok(manager.status());
     }
     let target = manager.root.join(&id);
     activate(&staging, &target)?;

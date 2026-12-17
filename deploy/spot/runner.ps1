@@ -269,7 +269,14 @@ if($owner -notmatch '^[a-f0-9-]{36}$'){throw 'Missing controller job ID'}
 $stop=[DateTime]::UtcNow.AddMinutes(90)
 while([DateTime]::UtcNow -lt $stop){
     $item=Claim-SpotWork $owner
-    if(!$item){break}
+    if(!$item){
+        $snapshot=(Invoke-QueueStorage).data
+        if($snapshot.active){Write-Output 'Another controller owns the slot';break}
+        $script:arm=Get-SpotAzureHeaders
+        Assert-SpotEmpty
+        Write-Output "Verified idle queue and empty Spot inventory, pending $($snapshot.pending.Count)"
+        break
+    }
     if($item.stage -eq 'cancelled'){Set-SpotStage $item 'cancelled' -Complete;continue}
     $script:arm=Get-SpotAzureHeaders
     $script:name="ow$($item.id)"

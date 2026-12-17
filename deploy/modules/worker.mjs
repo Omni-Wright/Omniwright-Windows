@@ -86,7 +86,7 @@ function artifact(record, product, v) {
     },
   };
 }
-async function registry(bucket, product, revision) {
+async function registry(bucket, revoked, product, revision) {
   const prefix = "releases/" + product + "/";
   let cursor;
   const releases = [];
@@ -102,7 +102,7 @@ async function registry(bucket, product, revision) {
   releases.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
   const history = [];
   for (const v of releases) {
-    const entry = await lookup(bucket, product, v);
+    const entry = await lookup(bucket, revoked, product, v);
     if (!entry) continue;
     if (revision && entry.meta.sha !== revision) continue;
     const file = await bucket.head(entry.key);
@@ -118,7 +118,8 @@ async function registry(bucket, product, revision) {
   }
   return revision ? null : { product, history };
 }
-async function lookup(bucket, product, v) {
+async function lookup(bucket, revoked, product, v) {
+  if (revoked.has(product + "@" + v)) return;
   const object = await bucket.get("releases/" + product + "/" + v + ".json");
   if (!object || object.size > 100000) return;
   let record;
@@ -138,12 +139,94 @@ export default {
       !["HEAD", "GET"].includes(request.method)
     )
       return missing();
+    const revoked = new Set();
+    for (const name of (env.REVOKED_RELEASES ?? "")
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean)) {
+      const pair = name.split("@");
+      if (
+        pair.length !== 2 ||
+        !Object.hasOwn(products, pair[0]) ||
+        !version.test(pair[1])
+      )
+        return missing();
+      revoked.add(name);
+    }
     const head = request.method === "HEAD";
+    const update = url.pathname.match(
+      /^\/modules\/plugins\/(code|image|uiux|video)\/([0-9.]+|latest)\.json$/,
+    );
+    if (update) {
+      const [, id, requested] = update;
+      const v =
+        requested === "latest"
+          ? (await registry(bucket, revoked, id)).history[0]?.version
+          : requested;
+      if (!v || !version.test(v)) return missing();
+      const release = await lookup(bucket, revoked, id, v);
+      if (!release) return missing();
+      const pack = await bucket.head(release.key);
+      if (
+        pack?.size !== release.meta.bytes ||
+        pack.customMetadata?.sha256 !== release.meta.sha256
+      )
+        return missing();
+      const file = await bucket.get(
+        release.key.split("/packs/")[0] + "/catalog.json",
+      );
+      if (!file || file.size > 2_000_000) return missing();
+      let catalog;
+      try {
+        catalog = await file.json();
+      } catch {
+        return missing();
+      }
+      const m = catalog?.modules?.[0];
+      if (
+        catalog?.schema !== 1 ||
+        catalog.target !== "portable" ||
+        catalog.modules?.length !== 1 ||
+        m?.id !== id ||
+        m.version !== v ||
+        m.sha256 !== release.meta.sha256 ||
+        m.bytes !== release.meta.bytes ||
+        m.archive !== id + "-" + v + ".tar.gz" ||
+        !Array.isArray(m.files)
+      )
+        return missing();
+      return new Response(
+        head
+          ? null
+          : JSON.stringify({
+              api: 1,
+              module: {
+                id,
+                version: v,
+                sha256: m.sha256,
+                archive: m.archive,
+                bytes: m.bytes,
+                files: m.files.map(({ path, bytes, sha256 }) => ({
+                  path,
+                  bytes,
+                  sha256,
+                })),
+              },
+            }),
+        {
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          },
+        },
+      );
+    }
     const query = url.pathname.match(
       /^\/modules\/registry\/([a-z]+)(?:\/([a-f0-9]{40}))?\.json$/,
     );
     if (query && Object.hasOwn(products, query[1])) {
-      const data = await registry(bucket, query[1], query[2]);
+      const data = await registry(bucket, revoked, query[1], query[2]);
       return data
         ? new Response(head ? null : JSON.stringify(data), {
             headers: {
@@ -165,7 +248,7 @@ export default {
       Object.hasOwn(products, download[1]) &&
       version.test(download[2])
     ) {
-      entry = await lookup(bucket, download[1], download[2]);
+      entry = await lookup(bucket, revoked, download[1], download[2]);
       if (!entry || url.pathname !== entry.meta.url) return missing();
       key = entry.key;
     } else if (
@@ -174,6 +257,10 @@ export default {
       )
     )
       return missing();
+    if (!entry) {
+      const alias = key.split("/").at(-1).slice(0, -7).replace("-", "@");
+      if (revoked.has(alias)) return missing();
+    }
     let range;
     if (!head && request.headers.has("range")) {
       const match = request.headers.get("range").match(/^bytes=(\d+)-(\d*)$/);

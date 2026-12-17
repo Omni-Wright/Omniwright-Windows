@@ -251,6 +251,23 @@ try {
   }
   const second = await start();
   console.log("Opened desktop with verified packs");
+  if (liveDownload) {
+    for (const m of catalog.modules) {
+      const offered = await page.evaluate(
+        (id) => window.__TAURI_INTERNALS__.invoke("module_check", { id }),
+        m.id,
+      );
+      if (offered) {
+        assert.equal(offered.id, m.id);
+        assert.match(offered.sha256, /^[a-f0-9]{64}$/);
+      }
+      console.log(
+        "Verified live update lookup",
+        m.id,
+        offered?.version ?? "current",
+      );
+    }
+  }
   assert(second.modules.every((row) => row.available && row.installed));
   const status = await page.evaluate(async (catalog) => {
     const results = [];

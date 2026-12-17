@@ -192,9 +192,18 @@ export interface Commands {
     };
   };
   desktop_modules: { args?: never; result: import("./modules").ModuleStatus[] };
+  module_check: {
+    args: { id: string };
+    result: import("./modules").PluginUpdate | null;
+  };
+  module_rollback: {
+    args: { id: string };
+    result: import("./modules").ModuleStatus[];
+  };
   module_install: {
     args: {
       id: string;
+      updateHash?: string;
       onProgress: Channel<import("./modules").ModuleProgress>;
     };
     result: import("./modules").ModuleStatus[];
