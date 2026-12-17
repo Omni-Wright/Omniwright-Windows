@@ -559,6 +559,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         crate::lan::lan_action,
         crate::platform::plugin_hardware,
         crate::modules::desktop_modules,
+        crate::modules::publisher_policy,
         crate::modules::module_check,
         crate::modules::module_rollback,
         crate::modules::module_install,

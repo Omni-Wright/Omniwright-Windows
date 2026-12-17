@@ -1,6 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../deploy/modules/worker.mjs";
+test("publisher policy is uncached and comes from the registry, never an uploaded package", async () => {
+  const url = "https://omniwright.in/modules/publishers/v1.json";
+  const response = await worker.fetch(new Request(url), {});
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const policy = await response.json();
+  assert.equal(policy.schema, 1);
+  for (const k of ["keys", "revoked", "withdrawn"])
+    assert.ok(Array.isArray(policy[k]));
+  assert.equal(
+    (await worker.fetch(new Request(url, { method: "POST" }), {})).status,
+    404,
+  );
+});
 test("R2 route serves only immutable module keys and handles missing modules without caching failures", async () => {
   const key = "modules/windows-x64/" + "a".repeat(64) + "/code-0.1.0.tar.gz";
   const seen = [];

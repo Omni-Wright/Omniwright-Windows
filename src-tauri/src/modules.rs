@@ -396,6 +396,31 @@ impl Drop for Busy<'_> {
     }
 }
 #[tauri::command]
+pub async fn publisher_policy() -> Result<serde_json::Value> {
+    let unavailable = || error("Cannot verify publisher status. Check your connection and retry.");
+    let mut response = reqwest::Client::builder()
+        .user_agent("Omniwright-Desktop-Publisher-Check/1")
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|_| unavailable())?
+        .get("https://omniwright.in/modules/publishers/v1.json")
+        .send()
+        .await
+        .map_err(|_| unavailable())?;
+    if response.status() != reqwest::StatusCode::OK {
+        return Err(unavailable());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| unavailable())? {
+        if body.len() + chunk.len() > 262_144 {
+            return Err(unavailable());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|_| unavailable())
+}
+#[tauri::command]
 pub async fn module_check(app: tauri::AppHandle, id: String) -> Result<Option<Module>> {
     let manager = app.state::<Arc<Modules>>();
     let current = manager.module(&id)?;

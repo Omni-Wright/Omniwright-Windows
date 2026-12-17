@@ -1,6 +1,6 @@
 # Omniwright extension SDK 1
 
-A local extension contributes commands to **Settings > Plugins > Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. The offline release CLI can verify a publisher against a locally pinned key. The desktop has no integrated store, automatic update service or publisher trust chain.
+A local extension contributes commands to **Settings > Plugins > Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. The offline release CLI can verify a publisher against a locally pinned key. The desktop can verify detached publisher receipts online. The public store and automatic updates for SDK commands remain future work.
 
 ## Start a project
 
@@ -25,7 +25,7 @@ npm run sdk:check -- sdk/example/example.echo-0.1.0.owplugin
 node --test sdk/runtime.test.mjs
 ```
 
-Choose the generated file in Plugins, review its identity and requested data, approve installation, type text and run **Echo text**. Disable keeps the package and state. Remove erases both. Select a newer version of the same ID for an explicit update review. Because packages are unsigned, upgrades start with empty storage. The previous package and state remain available for an approved rollback. Removing the extension erases both versions. The optional Binaryen command `wasm-as sdk/example/extension.wat -o sdk/example/extension.wasm` rebuilds the included example.
+Choose the generated file in Plugins, review its identity and requested data, approve installation, type text and run **Echo text**. Disable keeps the package and state. Remove erases both. Select a newer version of the same ID for an explicit update review. Upgrades start with empty storage. The previous package and state remain available for an approved rollback. Removing the extension erases both versions. The optional Binaryen command `wasm-as sdk/example/extension.wat -o sdk/example/extension.wasm` rebuilds the included example.
 
 ## Author a command
 
@@ -74,4 +74,10 @@ The verifier supplies a policy from a separate trusted source. Each key has a pu
 {"schema":1,"keys":[{"publisher":"example","keyId":"<64 lowercase hex digits>","publicKey":"<SPKI public PEM>"}],"revoked":[]}
 ```
 
-For rotation, add a second key for the same publisher. Revoke an old key by adding its fingerprint to revoked. A revoked key always fails verification. Distribute policy changes through a controlled channel. Run verify again before distribution. The desktop development importer still treats every manual installation as untrusted. It does not consume detached receipts or maintain a marketplace trust store.
+For rotation, add a second key for the same publisher. Revoke an old key by adding its fingerprint to revoked. A revoked key always fails verification. Distribute policy changes through a controlled channel. Run verify again before distribution. The desktop uses the registry policy independently of any local CLI policy.
+
+## Desktop publisher checks
+
+Select the .owplugin file and its matching .owplugin.release.json together in Local extensions. Both hosts check the full package and publisher namespace against https://omniwright.in/modules/publishers/v1.json on review, before running a verified command, and when restoring a verified release. Only the policy is requested. Extension data stays local. These checks require online access and a WebView with Ed25519 support. A failed check blocks activation. A verified extension requires a verified update. Unsigned imports still require explicit approval and have no verified identity. Removing data and importing an unsigned package starts a new unverified installation.
+
+Registry operators review publisher identity outside this SDK. Publish approved public keys in the registry Worker policy, retain revoked key fingerprints in revoked and list withdrawn whole-package SHA-256 values in withdrawn. The initial policy grants no publishers. Package files cannot add keys. Key rotation accepts a replacement key only for its approved namespace. A command already running finishes under its original grants.

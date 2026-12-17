@@ -180,6 +180,7 @@ export type AndroidManagement =
   | { kind: "start"; id: string; cold: boolean; wipe: boolean }
   | { kind: "stop" | "delete"; id: string };
 export interface Commands {
+  publisher_policy: { args?: never; result: unknown };
   plugin_hardware: {
     args?: never;
     result: {

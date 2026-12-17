@@ -144,7 +144,7 @@ try {
       const file = new File([source], "example.owplugin");
       const transfer = new DataTransfer();
       transfer.items.add(file);
-      const input = document.querySelector('input[accept=".owplugin"]');
+      const input = document.querySelector('input[accept^=".owplugin"]');
       input.files = transfer.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     },
@@ -170,7 +170,7 @@ try {
       pack.manifest.version = "0.1.1";
       const transfer = new DataTransfer();
       transfer.items.add(new File([JSON.stringify(pack)], "update.owplugin"));
-      const input = document.querySelector('input[accept=".owplugin"]');
+      const input = document.querySelector('input[accept^=".owplugin"]');
       input.files = transfer.files;
       input.dispatchEvent(new Event("change", { bubbles: true }));
     },

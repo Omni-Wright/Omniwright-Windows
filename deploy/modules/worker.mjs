@@ -139,6 +139,19 @@ export default {
       !["HEAD", "GET"].includes(request.method)
     )
       return missing();
+    if (url.pathname === "/modules/publishers/v1.json") {
+      // Only reviewed public keys go here. Keep retired IDs in revoked.
+      const policy = { schema: 1, keys: [], revoked: [], withdrawn: [] };
+      return new Response(
+        request.method === "HEAD" ? null : JSON.stringify(policy),
+        {
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+          },
+        },
+      );
+    }
     const revoked = new Set();
     for (const name of (env.REVOKED_RELEASES ?? "")
       .split(",")
