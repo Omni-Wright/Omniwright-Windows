@@ -40,3 +40,7 @@ Report cold and warm measurements separately, including checkout, tests, build, 
 Normal pushes and manual releases have a 15-minute timeout. The optional manual measure_cold input allows a single measurement up to 45 minutes without changing tests, optimization or release steps. A successful publication beyond 900 seconds still misses the target. Check the cache restore logs to distinguish a cold build from a partially cached build. Use a normal dispatch of the same commit to measure a warm run. Report the full job duration including setup and cache save, and report the queue separately.
 
 Windows runners operating as SYSTEM use the project NSIS directory. A diagnostic run beyond the release target counts as a miss.
+
+## Windows temporary storage
+
+With the four-core D4as v7 setting, Windows preflights D4ads v5 in East US. It uses a 128 GiB ephemeral OS disk on the 150 GiB local resource disk. The existing Windows Spot price ceiling still applies. If Azure reports an unavailable size during preflight, the controller retries validation with the original managed-disk size. A busy quota does not trigger that fallback. Linux selection is unchanged. Delete the disposable VM on completion and verify its registration and resource group are empty before releasing the slot. See [Azure ephemeral OS disks](https://learn.microsoft.com/en-us/azure/virtual-machines/ephemeral-os-disks) and the [Spot deletion requirement](https://learn.microsoft.com/en-us/azure/virtual-machines/ephemeral-os-disks-faq).

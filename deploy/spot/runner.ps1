@@ -150,8 +150,18 @@ $template=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('VM_TEMPL
 $controller=$Item.controller
 $payload=@{properties=@{mode='Incremental';template=$template;parameters=@{controller=@{value=$controller};name=@{value=$name};adminPassword=@{value=('Ow!9'+[guid]::NewGuid().ToString('N'))};windows=@{value=$windows};size=@{value=$size}}}}
 if($size -eq 'Standard_D4as_v7'){
+    # Same Spot core limit, with a local 150 GiB resource disk for Windows setup.
+    if($windows){
+        $size='Standard_D4ads_v5'
+        $payload.properties.parameters.size.value=$size
+    }
     # Validate without creating resources. Do not downgrade when an approved quota is busy.
     $check=Invoke-SpotArm ($deployment.Replace('?', '/validate?')) POST $payload
+    if($windows -and $check.error -and (@($check.error.code) + @($check.error.details.code)) -match '^(SkuNotAvailable|AllocationFailed|ZonalAllocationFailed)$'){
+        $size='Standard_D4as_v7'
+        $payload.properties.parameters.size.value=$size
+        $check=Invoke-SpotArm ($deployment.Replace('?', '/validate?')) POST $payload
+    }
     if($check.error){
         $lowQuota=@($check.error)+@($check.error.details) | Where-Object {
             $_.code -eq 'QuotaExceeded' -and $_.message -match 'LowPriorityCores' -and

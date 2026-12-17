@@ -52,7 +52,10 @@ Test-Delivery 'windows' 'Reached admission' {param($e) $e.repository=@{id=149615
 
 # Run the actual deployment and cleanup block against an in-memory ARM response.
 $source = Get-Content "$PSScriptRoot/runner.ps1" -Raw
-$lifecycle = [scriptblock]::Create($source.Substring($source.IndexOf('$deployment="Microsoft.Resources/'), $source.IndexOf('function Confirm-SpotCleanup')-$source.IndexOf('$deployment="Microsoft.Resources/')-2).Replace('VM_TEMPLATE','e30='))
+$start = $source.IndexOf('$deployment="Microsoft.Resources/')
+$end = $source.LastIndexOf('}', $source.IndexOf('function Confirm-SpotCleanup'))
+if ($start -lt 0 -or $end -le $start) { throw 'Cannot locate the deployment fixture' }
+$lifecycle = [scriptblock]::Create($source.Substring($start, $end - $start).Replace('VM_TEMPLATE','e30='))
 function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
     $item=@{controller='ours';started=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()}
     $stateFixture = @{current=$null;cleanups=0}
@@ -63,7 +66,12 @@ function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
     function Set-SpotStage { $stateFixture.cleanups++ }
     function Invoke-SpotArm($Path,$Method='GET',$Payload) {
         if ($Method -eq 'POST') {
-            if ($Path -notmatch '/validate[?]' -or $Payload.properties.parameters.size.value -ne 'Standard_D4as_v7'){throw 'Incorrect preflight'}
+            $expected=if($Windows -and !$stateFixture.fallback){'Standard_D4ads_v5'}else{'Standard_D4as_v7'}
+            if ($Path -notmatch '/validate[?]' -or $Payload.properties.parameters.size.value -ne $expected){throw 'Incorrect preflight'}
+            if($Scenario -eq 'capacity' -and !$stateFixture.fallback){
+                $stateFixture.fallback=$true
+                return @{error=@{code='InvalidTemplateDeployment';details=@(@{code='SkuNotAvailable'})}}
+            }
             if($Scenario -eq 'waiting' -or $Scenario -eq 'busy'){
                 $quota = if($Scenario -eq 'waiting'){'Current Limit: 3, Current Usage: 0'}else{'Current Limit: 4, Current Usage: 4'}
                 return @{error=@{code='InvalidTemplateDeployment';details=@(@{code='QuotaExceeded';message="LowPriorityCores $quota"})}}
@@ -71,7 +79,7 @@ function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
             return @{}
         }
         if ($Method -eq 'PUT') {
-            $expected = if($Scenario -eq 'waiting'){'Standard_E2as_v5'}else{'Standard_D4as_v7'}
+            $expected = if($Scenario -eq 'waiting'){'Standard_E2as_v5'}elseif($Windows -and !$stateFixture.fallback){'Standard_D4ads_v5'}else{'Standard_D4as_v7'}
             if($Scenario -eq 'busy' -or $Payload.properties.parameters.size.value -ne $expected -or $Payload.properties.parameters.windows.value -ne $Windows){throw 'Unexpected VM request'}
             $owner = $Payload.properties.parameters.controller.value
             if ($Scenario -in 'conflict','superseded') { $owner = 'another-controller' }
@@ -86,7 +94,7 @@ function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
     } catch {
         if ($Scenario -eq 'busy') {
             if ($_.Exception.Message -ne 'Spot validation failed InvalidTemplateDeployment'){throw}
-        } elseif ($Scenario -notin 'waiting','owner' -or $_.Exception.Message -ne 'Spot deployment Failed') { throw }
+        } elseif ($Scenario -notin 'waiting','owner','capacity' -or $_.Exception.Message -ne 'Spot deployment Failed') { throw }
     }
     if ($stateFixture.cleanups -ne $ExpectedCleanup) { throw "Incorrect cleanup $Scenario" }
     Write-Output "PASS $Scenario"
@@ -94,6 +102,7 @@ function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
 Test-Owner 'conflict' 0
 Test-Owner 'superseded' 0
 Test-Owner 'busy' 0
+Test-Owner 'capacity' 1
 foreach($platform in $true,$false){
     Test-Owner 'owner' 1 $platform
     Test-Owner 'waiting' 1 $platform
