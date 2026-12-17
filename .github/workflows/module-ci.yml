@@ -20,7 +20,7 @@ permissions:
 jobs:
   build:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
-    runs-on: ${{ vars.USE_AZURE_SPOT == 'true' && format('omni-spot-{0}-{1}', github.run_id, github.run_attempt) || 'windows-2025' }}
+    runs-on: ${{ format('omni-spot-{0}-{1}', github.run_id, github.run_attempt) }}
     environment: r2-release
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.measure_cold && (inputs.extend_measurement && 60 || 45) || 15 }}
     defaults:
@@ -32,22 +32,15 @@ jobs:
       BUILD_TARGET: windows-x64
     steps:
       - name: Prepare temporary Windows build tools
-        if: runner.os == 'Windows' && vars.USE_AZURE_SPOT == 'true'
+        if: runner.os == 'Windows'
         shell: powershell
         working-directory: ${{ github.workspace }}
         run: C:\OmniwrightCI\tools.ps1
       - name: Prepare temporary Ubuntu build tools
-        if: runner.os == 'Linux' && vars.USE_AZURE_SPOT == 'true'
+        if: runner.os == 'Linux'
         shell: bash
         working-directory: ${{ github.workspace }}
         run: bash /opt/runner/tools.sh
-      - name: Prepare hosted Ubuntu dependencies
-        if: runner.os == 'Linux' && vars.USE_AZURE_SPOT != 'true'
-        working-directory: ${{ github.workspace }}
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libclang-dev binaryen xvfb xauth dbus-x11 webkit2gtk-driver gstreamer1.0-plugins-good gstreamer1.0-libav
       - name: Record runner queue time
         working-directory: ${{ github.workspace }}
         env:
@@ -185,6 +178,12 @@ jobs:
       - run: npm run version:check:all
       - run: npm run repos:check
       - run: npm run modules:test
+      - name: Verify scheduler and packaged runbook
+        run: |
+          ./deploy/spot/test.ps1
+          ./deploy/spot/queue.test.ps1
+          ./deploy/spot/eligibility.test.ps1
+          ./deploy/spot/package.ps1 -OutputFile ../SpotRunner.ps1
       - run: npm run typecheck
       - run: npm test
       - run: npm run test:schema
@@ -233,8 +232,8 @@ jobs:
         run: cargo test --workspace --features developer-tools --locked -- --test-threads=1
       - name: Verify optional modules in the release desktop
         run: |
-          if ($IsLinux) { dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu }
-          else { node scripts/verify-modules-native.mjs --release --software-gpu }
+          if ($IsLinux) { dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download }
+          else { node scripts/verify-modules-native.mjs --release --software-gpu --live-download }
       # END desktop build
       - name: Prepare verified R2 build payload
         env:

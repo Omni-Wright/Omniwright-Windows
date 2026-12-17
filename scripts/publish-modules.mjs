@@ -270,12 +270,35 @@ export function r2Options(env) {
     "--no-cli-pager",
   ];
 }
+export function releaseRecord(manifest) {
+  const product = manifest.module === "all" ? manifest.os : manifest.module;
+  const file = manifest.files.find(
+    (f) =>
+      f.path ===
+      (manifest.module === "all"
+        ? binaries(manifest.target)[1]
+        : "packs/" + product + "-" + manifest.version + ".tar.gz"),
+  );
+  if (!file) throw Error("Missing public artifact");
+  return {
+    api: 1,
+    product,
+    version: manifest.version,
+    sha: manifest.sha,
+    build: manifest.runId + "-" + manifest.runAttempt,
+    bytes: file.bytes,
+    sha256: file.sha256,
+    date: manifest.createdAt,
+    notes: manifest.changelog,
+  };
+}
 export function publishModules({
   root = resolve(import.meta.dirname, ".."),
   directory = resolve("artifacts/r2-release"),
   env = process.env,
   inspect = spawnSync,
   upload = execFileSync,
+  download = execFileSync,
   log = console.log,
 } = {}) {
   const source = identity(env),
@@ -381,6 +404,24 @@ export function publishModules({
   const matches = (object, file) =>
     object?.Metadata?.sha256 === file.sha256 &&
     object.ContentLength === file.bytes;
+  function readBack(key) {
+    const path = join(directory, ".r2-verify");
+    download(
+      "aws",
+      [
+        ...common,
+        "s3api",
+        "get-object",
+        "--bucket",
+        env.R2_BUCKET,
+        "--key",
+        key,
+        path,
+      ],
+      options,
+    );
+    return readFileSync(path);
+  }
   function put(file, key) {
     const previous = head(key);
     if (previous) {
@@ -422,6 +463,9 @@ export function publishModules({
       if (!matches(head(key), file))
         throw Error(`R2 upload verification failed: ${key}`);
     }
+    const bytes = readBack(key);
+    if (bytes.length !== file.bytes || sha(bytes) !== file.sha256)
+      throw Error("R2 content mismatch: " + key);
     log(`Verified s3://${env.R2_BUCKET}/${key}`);
   }
   for (const file of files) put(file, `${prefix}/${file.path}`);
@@ -434,6 +478,23 @@ export function publishModules({
   put(fingerprint(directory, "SHA256SUMS.txt"), `${prefix}/SHA256SUMS.txt`);
   // A build becomes complete only after every binary and plugin object has been verified in R2.
   put(buildFile, `${prefix}/build.json`);
+  const record = releaseRecord(manifest);
+  const key = "releases/" + record.product + "/" + record.version + ".json";
+  if (head(key)) {
+    const old = JSON.parse(readBack(key));
+    if (
+      ["api", "product", "version", "sha", "sha256", "bytes"].some(
+        (k) => old[k] !== record[k],
+      )
+    )
+      throw Error("Conflicting release for " + key);
+  } else {
+    writeFileSync(
+      join(directory, "release.json"),
+      JSON.stringify(record) + "\n",
+    );
+    put(fingerprint(directory, "release.json"), key);
+  }
   if (env.GITHUB_STEP_SUMMARY)
     appendFileSync(
       env.GITHUB_STEP_SUMMARY,

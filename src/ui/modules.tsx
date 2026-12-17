@@ -70,6 +70,8 @@ export function ModuleGate(props: { id: ModuleId; children: JSX.Element }) {
   );
 }
 export function DesktopPlugins(props: { beforeRestart?: () => Promise<void> }) {
+  const [query, search] = createSignal("");
+  const [filter, choose] = createSignal("all");
   const [rows, setRows] = createSignal<ModuleStatus[]>([]),
     [busy, setBusy] = createSignal<ModuleId>(),
     [progress, setProgress] = createSignal<ModuleProgress>(),
@@ -142,8 +144,37 @@ export function DesktopPlugins(props: { beforeRestart?: () => Promise<void> }) {
         <Show when={notice()}>
           <p role={failed() ? "alert" : "status"}>{notice()}</p>
         </Show>
+        <label>
+          Search editor plugins{" "}
+          <input
+            type="search"
+            value={query()}
+            onInput={(e) => search(e.currentTarget.value)}
+          />
+        </label>
+        <label>
+          Show editors{" "}
+          <select
+            value={filter()}
+            onChange={(e) => choose(e.currentTarget.value)}
+          >
+            <option value="all">All</option>
+            <option value="installed">Installed</option>
+            <option value="available">Available to install</option>
+          </select>
+        </label>
         <div class="settings-blocks">
-          <For each={rows()}>
+          <For
+            each={rows().filter(
+              (row) =>
+                (filter() === "all" ||
+                  row.installed === (filter() === "installed")) &&
+                (names[row.id] + " " + row.id)
+                  .toLowerCase()
+                  .includes(query().trim().toLowerCase()),
+            )}
+            fallback={<p>No matching editors.</p>}
+          >
             {(row) => (
               <article class="settings-block">
                 <h2>{names[row.id]}</h2>

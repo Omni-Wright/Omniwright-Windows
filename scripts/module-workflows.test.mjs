@@ -25,12 +25,22 @@ test("main builds one portable plugin without publishing from pull requests", ()
     /design:prepare|rust-cache|windows-latest|ubuntu-latest/,
   );
   assert(template.includes("OMNIWRIGHT_CI_CHROMIUM=1"));
-  assert.match(template, /playwright install chromium[^]*?npm run desktop:build/);
+  assert.match(
+    template,
+    /playwright install chromium[^]*?npm run desktop:build/,
+  );
   for (const module of Object.keys(modules)) {
     const workflow = renderWorkflow(template, module);
     assert.doesNotMatch(workflow, /inputs\.(module|host-ref)/);
     assert.equal((workflow.match(/runs-on:/g) ?? []).length, 1);
-    assert.match(workflow, /ubuntu-24.04/);
+    assert.match(
+      workflow,
+      /runs-on: .*omni-spot-.*github.run_id, github.run_attempt/,
+    );
+    assert.doesNotMatch(
+      workflow,
+      /runs-on: .*ubuntu-|runs-on: .*windows-|concurrency:|USE_AZURE_SPOT/,
+    );
     assert.match(workflow, /BUILD_TARGET: portable/);
     assert.match(workflow, /measure_cold:[^]*?type: boolean\s+default: false/);
     assert.match(

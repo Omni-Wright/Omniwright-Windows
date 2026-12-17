@@ -11,9 +11,6 @@ on:
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: spot-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
   release:
     uses: ./.github/workflows/module-ci.yml

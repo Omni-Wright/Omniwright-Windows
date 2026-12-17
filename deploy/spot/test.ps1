@@ -9,13 +9,14 @@ function Get-AutomationVariable($Name) {
     if ($Name -eq 'SpotPrivateKey') { throw 'Reached authentication' }
     throw "Unexpected variable $Name"
 }
+function Add-SpotWork {throw 'Reached admission'}
 function Invoke-RestMethod { throw 'Unexpected network request' }
 function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper, [switch]$LinuxHook) {
     $event = @{
         action='queued'
         repository=@{id=1496156728;name='Omniwright-Code';full_name='Omni-Wright/Omniwright-Code'}
         workflow_job=@{
-            id=153228368663;run_id=42;run_attempt=1;labels=@('self-hosted','omni-spot-42-1')
+            head_sha=('a'*40);id=153228368663;run_id=42;run_attempt=1;labels=@('self-hosted','omni-spot-42-1')
             head_branch='main';status='queued';created_at=[DateTimeOffset]::UtcNow.ToString('o')
         }
     }
@@ -31,7 +32,7 @@ function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper, [switch]$Linu
     $actual = 'Ignored'
     try {
         & "$PSScriptRoot/runner.ps1" -WebhookData @{WebhookName=$webhook;RequestBody=$body;RequestHeader=@{'X-Hub-Signature-256'="sha256=$sig"}}
-    } catch { $actual = $_.Exception.Message }
+    } catch { if ($_.Exception.Message -ne 'Missing controller job ID') { $actual = $_.Exception.Message } }
     if ($actual -ne $Expected) { throw "$Case failed, expected $Expected, got $actual" }
     Write-Output "PASS $Case"
 }
@@ -42,22 +43,23 @@ Test-Delivery 'completed' 'Ignored' {param($e) $e.action = 'completed'}
 Test-Delivery 'non-main' 'Ignored' {param($e) $e.workflow_job.head_branch = 'topic'}
 Test-Delivery 'label mismatch' 'Ignored' {param($e) $e.workflow_job.run_attempt = 2}
 Test-Delivery 'expired' 'Expired event' {param($e) $e.workflow_job.created_at = [DateTimeOffset]::UtcNow.AddHours(-1).ToString('o')}
-Test-Delivery 'linux' 'Reached authentication' {}
+Test-Delivery 'linux' 'Reached admission' {}
 Test-Delivery 'cross-repository hook' 'Unexpected repository' {} -LinuxHook
-Test-Delivery 'Ubuntu host' 'Reached authentication' {param($e) $e.repository=@{id=1499642890;name='Omniwright-Linux';full_name='Omni-Wright/Omniwright-Linux'}} -LinuxHook
-Test-Delivery 'windows' 'Reached authentication' {param($e) $e.repository=@{id=1496156645;name='Omniwright-Windows';full_name='Omni-Wright/Omniwright-Windows'}}
+Test-Delivery 'Ubuntu host' 'Reached admission' {param($e) $e.repository=@{id=1499642890;name='Omniwright-Linux';full_name='Omni-Wright/Omniwright-Linux'}} -LinuxHook
+Test-Delivery 'windows' 'Reached admission' {param($e) $e.repository=@{id=1496156645;name='Omniwright-Windows';full_name='Omni-Wright/Omniwright-Windows'}}
 
 
 # Run the actual deployment and cleanup block against an in-memory ARM response.
 $source = Get-Content "$PSScriptRoot/runner.ps1" -Raw
-$lifecycle = [scriptblock]::Create($source.Substring($source.IndexOf('$deployment="Microsoft.Resources/')).Replace('VM_TEMPLATE','e30='))
+$lifecycle = [scriptblock]::Create($source.Substring($source.IndexOf('$deployment="Microsoft.Resources/'), $source.IndexOf('function Confirm-SpotCleanup')-$source.IndexOf('$deployment="Microsoft.Resources/')-2).Replace('VM_TEMPLATE','e30='))
 function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
+    $item=@{controller='ours';started=[DateTimeOffset]::UtcNow.ToUnixTimeSeconds()}
     $stateFixture = @{current=$null;cleanups=0}
     $name = 'ow153228368663'
     function Start-Sleep {}
     function Get-SpotAzureHeaders { @{} }
     function Get-SpotRunner {}
-    function Remove-SpotResources { $stateFixture.cleanups++ }
+    function Set-SpotStage { $stateFixture.cleanups++ }
     function Invoke-SpotArm($Path,$Method='GET',$Payload) {
         if ($Method -eq 'POST') {
             if ($Path -notmatch '/validate[?]' -or $Payload.properties.parameters.size.value -ne 'Standard_D4as_v7'){throw 'Incorrect preflight'}

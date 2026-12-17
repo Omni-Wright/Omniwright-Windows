@@ -1,6 +1,6 @@
 # Omniwright extension SDK 1
 
-A local extension contributes commands to **Settings > Plugins > Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. There is no store, publisher authentication, remote update service or signature trust chain yet.
+A local extension contributes commands to **Settings > Plugins > Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. The offline release CLI can verify a publisher against a locally pinned key. The desktop has no integrated store, automatic update service or publisher trust chain.
 
 ## Start a project
 
@@ -25,7 +25,7 @@ npm run sdk:check -- sdk/example/example.echo-0.1.0.owplugin
 node --test sdk/runtime.test.mjs
 ```
 
-Choose the generated file in Plugins, review its identity and requested data, approve installation, type text and run **Echo text**. Disable keeps the package and state. Remove erases both. Replacing an existing ID requires removal and fresh review. The optional Binaryen command `wasm-as sdk/example/extension.wat -o sdk/example/extension.wasm` rebuilds the included example.
+Choose the generated file in Plugins, review its identity and requested data, approve installation, type text and run **Echo text**. Disable keeps the package and state. Remove erases both. Select a newer version of the same ID for an explicit update review. Because packages are unsigned, upgrades start with empty storage. The previous package and state remain available for an approved rollback. Removing the extension erases both versions. The optional Binaryen command `wasm-as sdk/example/extension.wat -o sdk/example/extension.wasm` rebuilds the included example.
 
 ## Author a command
 
@@ -48,3 +48,30 @@ The CLI produces an .owplugin JSON envelope containing the manifest, base64 WebA
 ## First-party plugins
 
 The four application workspaces have a separate trusted contract. Each repository provides plugin.json, package.json and its own build. Run npm run build in one plugin checkout to build its pack using the active host toolchain. The desktop pins exact commits and checks every file and archive. The Code workbench consumes the versioned OmniwrightCodeV1 bridge at assets/code-v1/workspace.js. The three editors use their own JS and WASM entry points. Native services and integrations remain compiled into each base. A third-party .owplugin never receives the first-party bridge.
+
+## Validation and migration
+
+Use [manifest.schema.json](manifest.schema.json) as an external editor schema. The package format rejects extra manifest fields. The CLI also enforces unique command identifiers, exact string lengths in JavaScript and the executable ABI. Treat its check as authoritative. A new required manifest field, a different command ABI or broader default access requires a new API level. Keep the API 1 entry point for existing hosts until you ship a compatible replacement. The current hosts reject other API levels.
+
+In the Windows 0.5.0 and Linux 0.2.0 candidates, users can revoke hardware or storage access independently. A revoked field is omitted. Saving state without storage access fails. A newly approved version gets separate state, and rollback restores the prior package's grants and state. The device profile is not a secret store.
+
+The marketplace, online publisher registry, AI tools, direct file access, network calls and native graphics are unavailable to API 1 commands. First-party plugins require the host adapter and a compiled trusted catalog. Use a new command project for untrusted code rather than the native editor bridge.
+
+## Prepare a signed release offline
+
+Use Node 24. Keep your Ed25519 private key outside the project and outside CI logs. The CLI reads a PEM file on the signing machine. Run these commands from the SDK directory after packing the example.
+
+```sh
+node cli.mjs prepare example/example.echo-0.1.0.owplugin /secure/publisher.pem
+node cli.mjs verify example/example.echo-0.1.0.owplugin /trusted/publishers.json
+```
+
+Prepare writes a new .release.json file alongside the unchanged package. It signs the domain prefix and exact package bytes, including manifest, permissions and Wasm. Verification checks the full digest, size, SDK validation, publisher prefix and signature. Reformatting the package invalidates the signature.
+
+The verifier supplies a policy from a separate trusted source. Each key has a publisher slug, a lowercase SHA-256 fingerprint of the DER SubjectPublicKeyInfo and the corresponding public PEM. Confirm the fingerprint independently with the publisher before enrolling it. Never accept a policy from the package author as proof of identity.
+
+```json
+{"schema":1,"keys":[{"publisher":"example","keyId":"<64 lowercase hex digits>","publicKey":"<SPKI public PEM>"}],"revoked":[]}
+```
+
+For rotation, add a second key for the same publisher. Revoke an old key by adding its fingerprint to revoked. A revoked key always fails verification. Distribute policy changes through a controlled channel. Run verify again before distribution. The desktop development importer still treats every manual installation as untrusted. It does not consume detached receipts or maintain a marketplace trust store.

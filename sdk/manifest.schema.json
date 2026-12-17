@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Omniwright command extension API 1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["api", "id", "name", "version", "permissions", "commands"],
+  "properties": {
+    "api": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^(?!omniwright\\.)[a-z][a-z0-9-]{1,47}\\.[a-z][a-z0-9-]{1,47}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^(?!.*[\\u0000-\\u001f\\u202a-\\u202e\\u2066-\\u2069])(?=.*\\S).+$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,5})\\.[0-9]\\.(0|[1-9][0-9]?)$"
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["hardware.read", "storage.local"]
+      }
+    },
+    "commands": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "required": ["id", "title"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,47}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^(?!.*[\\u0000-\\u001f\\u202a-\\u202e\\u2066-\\u2069])(?=.*\\S).+$"
+          }
+        }
+      }
+    }
+  }
+}

@@ -91,6 +91,7 @@ function fixture(module = "code", linux = false) {
     AWS_ACCESS_KEY_ID: "fixture",
     AWS_SECRET_ACCESS_KEY: "fixture",
   };
+  const bodies = new Map();
   const objects = new Map(),
     uploads = [];
   const value = (args, name) => args[args.indexOf(name) + 1];
@@ -107,6 +108,7 @@ function fixture(module = "code", linux = false) {
     assert(!objects.has(key), "create-only upload must not overwrite");
     const body = readFileSync(value(args, "--body"));
     assert.equal(value(args, "--metadata"), `sha256=${digest(body)}`);
+    bodies.set(key, body);
     objects.set(key, {
       Metadata: { sha256: digest(body) },
       ContentLength: body.length,
@@ -127,6 +129,8 @@ function fixture(module = "code", linux = false) {
     objects,
     uploads,
     inspect,
+    download: (_command, args) =>
+      writeFileSync(args.at(-1), bodies.get(value(args, "--key"))),
     upload,
     log: () => {},
     prepare: () => prepareBuild({ root: host, env }),
@@ -162,13 +166,21 @@ test("all five independent products automatically save their tested packs and on
       assert(f.objects.has(`${prefix}/catalog.json`));
       assert(f.objects.has(`${prefix}/SHA256SUMS.txt`));
       assert.equal(
-        f.uploads.at(-1),
+        f.uploads.at(-2),
         `${prefix}/build.json`,
-        "completion manifest is committed last",
+        "private completion precedes public promotion",
       );
       assert.equal(
         f.uploads.filter((key) => key.startsWith("modules/")).length,
         module === "all" ? 4 : 0,
+      );
+      assert.equal(
+        f.uploads.at(-1),
+        "releases/" +
+          (module === "all" ? "windows" : module) +
+          "/" +
+          manifest.version +
+          ".json",
       );
       const count = f.uploads.length;
       publishModules(f);
@@ -319,6 +331,28 @@ test("unexpected files, traversal, missing installer and mismatched build eviden
     );
     f.env.SOURCE_REPOSITORY = "someone/other-repo";
     assert.throws(() => publishModules(f), /CI build identity/);
+  } finally {
+    f.clean();
+  }
+});
+
+test("bad R2 body prevents publication even if its metadata matches", () => {
+  const f = fixture();
+  try {
+    f.prepare();
+    assert.throws(
+      () =>
+        publishModules({
+          ...f,
+          download: (_cmd, args) => writeFileSync(args.at(-1), "corrupt"),
+        }),
+      /content mismatch/,
+    );
+    assert(
+      !f.uploads.some(
+        (key) => key.startsWith("releases/") || key.endsWith("/build.json"),
+      ),
+    );
   } finally {
     f.clean();
   }

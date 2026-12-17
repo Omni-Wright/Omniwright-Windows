@@ -78,6 +78,18 @@ for (const os of ["windows", "linux"])
           }),
         );
         const archive = "packs/" + module.archive;
+        objects.set(
+          "releases/" + id + "/" + module.version + ".json",
+          JSON.stringify({
+            api: 1,
+            product: id,
+            version: module.version,
+            sha,
+            bytes: module.bytes,
+            sha256: module.sha256,
+            build: "123-1",
+          }),
+        );
         objects.set(prefix + archive, data);
         objects.set(prefix + "catalog.json", catalog);
         objects.set(
@@ -132,6 +144,14 @@ for (const os of ["windows", "linux"])
         );
         return root;
       };
+      const releaseKey = "releases/code/0.1.1.json";
+      const release = objects.get(releaseKey);
+      objects.set(
+        releaseKey,
+        JSON.stringify({ ...JSON.parse(release), sha256: "0".repeat(64) }),
+      );
+      assert.throws(() => restore("unpromoted"), /fingerprint mismatch/);
+      objects.set(releaseKey, release);
       const root = restore("success");
       for (const id of ids)
         assert.deepEqual(

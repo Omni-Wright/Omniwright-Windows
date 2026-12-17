@@ -2,13 +2,10 @@ name: Windows bundled verification
 on: workflow_dispatch
 permissions:
   contents: read
-concurrency:
-  group: spot-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
   build:
     if: github.ref == 'refs/heads/main'
-    runs-on: windows-2025
+    runs-on: ${{ format('omni-spot-{0}-{1}', github.run_id, github.run_attempt) }}
     timeout-minutes: 15
     defaults:
       run:
@@ -17,6 +14,10 @@ jobs:
     env:
       BUILD_TARGET: windows-x64
     steps:
+      - name: Prepare temporary Windows build tools
+        shell: powershell
+        working-directory: ${{ github.workspace }}
+        run: C:\OmniwrightCI\tools.ps1
       - run: rustup target add wasm32-unknown-unknown
         working-directory: ${{ github.workspace }}
       - name: Create short-lived read-only source token

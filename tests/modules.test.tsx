@@ -135,3 +135,17 @@ it("leaves modules unavailable when a download fails integrity verification", as
     screen.getAllByRole("button", { name: "Download and install" }),
   ).toHaveLength(4);
 });
+
+it("filters editor cards independently of local extensions", async () => {
+  vi.mocked(call).mockResolvedValue(rows() as never);
+  render(() => <DesktopPlugins />);
+  await screen.findByRole("heading", { name: "Code" });
+  fireEvent.input(screen.getByRole("searchbox"), { target: { value: "uiux" } });
+  expect(screen.queryByRole("heading", { name: "Code" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "UI/UX" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox"), {
+    target: { value: "installed" },
+  });
+  expect(screen.getByText("No matching editors.")).toBeTruthy();
+  expect(screen.getByText("Local extensions")).toBeTruthy();
+});

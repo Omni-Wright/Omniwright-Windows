@@ -62,3 +62,65 @@ test("R2 route serves only immutable module keys and handles missing modules wit
   assert.equal(missing.status, 404);
   assert.equal(missing.headers.get("cache-control"), "no-store");
 });
+
+test("registry serves verified, numerically sorted releases, supports resuming, and hides private files", async () => {
+  const sha = "a".repeat(40),
+    sha256 = "b".repeat(64);
+  const record = {
+    api: 1,
+    version: "0.2.10",
+    product: "linux",
+    sha,
+    sha256,
+    build: "5-1",
+    date: new Date().toISOString(),
+    bytes: 8,
+    private: "do not expose",
+  };
+  const bucket = {
+    list: async () => ({
+      objects: ["0.2.9", "0.2.10", "0.2.11"].map((v) => ({
+        key: "releases/linux/" + v + ".json",
+      })),
+    }),
+    head: async (key) =>
+      key.includes("0.2.11") ? null : { size: 8, customMetadata: { sha256 } },
+    get: async (key, options) =>
+      key.startsWith("releases/")
+        ? {
+            json: async () => ({
+              ...record,
+              version: key.split("/")[2].slice(0, -5),
+            }),
+          }
+        : {
+            size: 8,
+            customMetadata: { sha256 },
+            httpEtag: '"hash"',
+            body: options?.range ? "test" : "fulltest",
+          },
+  };
+  const get = (path, headers) =>
+    worker.fetch(new Request("https://omniwright.in" + path, { headers }), {
+      MODULES: bucket,
+    });
+  const { history } = await (await get("/modules/registry/linux.json")).json();
+  assert.deepEqual(
+    history.map((r) => r.version),
+    ["0.2.10", "0.2.9"],
+  );
+  assert.equal(history[0].private, undefined);
+  assert.equal(
+    (await (await get("/modules/registry/linux/" + sha + ".json")).json())
+      .version,
+    "0.2.10",
+  );
+  const url = history[0].url;
+  const resp = await get(url, { range: "bytes=4-" });
+  assert.equal(resp.status, 206);
+  assert.equal(resp.headers.get("content-range"), "bytes 4-7/8");
+  assert.equal(await resp.text(), "test");
+  assert.equal((await get(url, { range: "bytes=10-" })).status, 416);
+  assert.equal((await get(url.replace(".deb", ".exe"))).status, 404);
+  assert.equal((await get("/modules/registry/constructor.json")).status, 404);
+});

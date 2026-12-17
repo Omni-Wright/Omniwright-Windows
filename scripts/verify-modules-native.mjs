@@ -162,11 +162,61 @@ try {
       ),
     )
     .toBe("SDK command passed");
+  await page.evaluate(
+    (source) => {
+      const pack = JSON.parse(source);
+      pack.manifest.version = "0.1.1";
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([JSON.stringify(pack)], "update.owplugin"));
+      const input = document.querySelector('input[accept=".owplugin"]');
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    },
+    readFileSync("sdk/example/example.echo-0.1.0.owplugin", "utf8"),
+  );
+  await page.getByRole("button", { name: "Approve update" }).click();
+  await page.getByRole("button", { name: "Disable", exact: true }).click();
+  await page.getByRole("button", { name: "Approve rollback to 0.1.0" }).click();
+  await page.getByRole("button", { name: "Enable", exact: true }).click();
   await page
     .getByRole("button", { name: "Remove and erase extension data" })
     .click();
   console.log("Verified native hardware API and local extension lifecycle");
   await page.screenshot({ path: join(artifact, "base-desktop.png") });
+  const liveDownload = process.argv.includes("--live-download");
+  if (liveDownload) {
+    for (const module of catalog.modules) {
+      const heading = {
+        code: "Code",
+        image: "Images",
+        uiux: "UI/UX",
+        video: "Video",
+      }[module.id];
+      await page.evaluate((name) => {
+        const article = Array.from(document.querySelectorAll("article")).find(
+          (el) => el.querySelector("h2")?.textContent === name,
+        );
+        const button = Array.from(article.querySelectorAll("button")).find(
+          (b) => b.textContent.trim() === "Download and install",
+        );
+        button.click();
+      }, heading);
+      await expect
+        .poll(
+          async () =>
+            page.evaluate(async (id) => {
+              const error = document.querySelector('[role="alert"]');
+              if (error) throw Error(error.textContent);
+              const rows =
+                await window.__TAURI_INTERNALS__.invoke("desktop_modules");
+              return rows.find((r) => r.id === id)?.installed;
+            }, module.id),
+          { timeout: 180000 },
+        )
+        .toBe(true);
+      console.log("Verified native download", module.id, module.sha256);
+    }
+  }
   await stop();
   const root = join(dirname(first.path), "modules", catalog.build);
   for (const module of catalog.modules) {
@@ -177,10 +227,12 @@ try {
       module.sha256,
     );
     const destination = join(root, module.id);
-    mkdirSync(destination, { recursive: true });
-    execFileSync("tar", ["-xzf", archive, "-C", destination], {
-      windowsHide: true,
-    });
+    if (!liveDownload) {
+      mkdirSync(destination, { recursive: true });
+      execFileSync("tar", ["-xzf", archive, "-C", destination], {
+        windowsHide: true,
+      });
+    }
     for (const file of module.files) {
       const data = readFileSync(join(destination, file.path));
       assert.equal(data.length, file.bytes);
@@ -189,10 +241,16 @@ try {
         file.sha256,
       );
     }
-    writeFileSync(join(destination, ".verified"), module.sha256);
+    if (!liveDownload)
+      writeFileSync(join(destination, ".verified"), module.sha256);
+    else
+      assert.equal(
+        readFileSync(join(destination, ".verified"), "utf8"),
+        module.sha256,
+      );
   }
   const second = await start();
-  console.log("Opened desktop with verified local packs");
+  console.log("Opened desktop with verified packs");
   assert(second.modules.every((row) => row.available && row.installed));
   const status = await page.evaluate(async (catalog) => {
     const results = [];
@@ -343,8 +401,16 @@ try {
         passed: true,
         assetChecks: status,
         verified:
-          "base desktop, missing module gates, exact local WASM hashes, native Code/UIUX/Images/Video workspaces, restart removal and preserved chat",
-        notVerified: "live R2 download or deployed GitHub Actions",
+          "base desktop, missing module gates, exact installed asset hashes, native Code/UIUX/Images/Video workspaces, restart removal and preserved chat",
+        liveDownload,
+        packages: catalog.modules.map(({ id, version, sha256 }) => ({
+          id,
+          version,
+          sha256,
+        })),
+        notVerified: liveDownload
+          ? "deployed GitHub Actions"
+          : "live R2 download or deployed GitHub Actions",
       },
       null,
       2,

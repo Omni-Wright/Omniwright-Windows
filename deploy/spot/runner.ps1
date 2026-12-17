@@ -23,7 +23,7 @@ function Get-SpotGitHubHeaders {
     $signature=ConvertTo-SpotBase64 ($rsa.SignData([Text.Encoding]::UTF8.GetBytes($message),'SHA256'))
     $rsa.Dispose()
     $installation=Get-AutomationVariable -Name 'SpotInstallation'
-    $body=@{repository_ids=@($script:repoId);permissions=@{administration='write'}}|ConvertTo-Json -Depth 4 -Compress
+    $body=@{repository_ids=@($script:repoId);permissions=@{administration='write';actions='read';contents='read'}}|ConvertTo-Json -Depth 4 -Compress
     $token=Invoke-RestMethod -Method Post -Uri "https://api.github.com/app/installations/$installation/access_tokens" -Headers @{Authorization="Bearer $message.$signature"} -Body $body -ContentType 'application/json' -UserAgent 'Omni-Spot'
     @{Authorization="Bearer $($token.token)"}
 }
@@ -59,7 +59,13 @@ function Invoke-SpotArm($Path,$Method='GET',$Payload=$null){
     }
 }
 function Get-SpotRunner {
-    (Invoke-RestMethod -Uri "$script:api/actions/runners?per_page=100" -Headers $script:gh -UserAgent 'Omni-Spot').runners | Where-Object name -eq $script:name
+    for($page=1;;$page++){
+        $list=Invoke-RestMethod -Uri "$script:api/actions/runners?per_page=100&page=$page" -Headers $script:gh -UserAgent 'Omni-Spot' -TimeoutSec 30
+        if($null -eq $list.total_count){throw 'Runner inventory unavailable'}
+        $found=$list.runners|Where-Object name -eq $script:name
+        if($found){return $found}
+        if($page*100 -ge $list.total_count){return}
+    }
 }
 function Remove-SpotResources {
     $paths=@(
@@ -73,7 +79,14 @@ function Remove-SpotResources {
     foreach($path in $paths){
         for($i=0;$i -lt 18;$i++){
             try{
-                if(!(Invoke-SpotArm $path)){break}
+                $existing=Invoke-SpotArm $path
+                if(!$existing){break}
+                if($existing.tags.run -cne $script:name -or $existing.tags.purpose -cne 'omniwright-spot'){
+                    if($path -notlike 'Microsoft.Compute/disks/*' -or $existing.managedBy){throw 'Unexpected ownership'}
+                    # An OS disk may lack inherited tags. Require an exact deployment operation.
+                    $ops=Invoke-SpotArm "Microsoft.Resources/deployments/$script:name/operations?api-version=2022-09-01"
+                    if($existing.id -notin $ops.value.properties.targetResource.id){throw 'Unverified disk ownership'}
+                }
                 if($i%4 -eq 0){Invoke-SpotArm $path DELETE | Out-Null}
             }catch {if($i -eq 17){Write-Warning "Check $path"}}
             Start-Sleep -Seconds 5
@@ -83,6 +96,9 @@ function Remove-SpotResources {
     if($left.Count){throw "Leftover resources for $script:name"}
     Write-Output "Verified cleanup $script:name"
 }
+# QUEUE_FUNCTIONS
+$repos=@{'Omniwright-Windows'=1496156645;'Omniwright-Linux'=1499642890;'Omniwright-Code'=1496156728;'Omniwright-UIUX'=1496156798;'Omniwright-Image'=1496156883;'Omniwright-Video'=1496156958}
+function Receive-SpotEvent {
 if(!$WebhookData){throw 'Expected a signed workflow job event'}
 if($WebhookData -is [string]){$WebhookData=$WebhookData|ConvertFrom-Json}
 $body=[string]$WebhookData.RequestBody
@@ -95,13 +111,11 @@ $diff=0
 for($i=0;$i -lt $expected.Length;$i++){$diff=$diff -bor ([int]$actual[$i] -bxor [int]$expected[$i])}
 if($diff){throw 'Signature mismatch'}
 $event=$body|ConvertFrom-Json
-$repos=@{'Omniwright-Windows'=1496156645;'Omniwright-Linux'=1499642890;'Omniwright-Code'=1496156728;'Omniwright-UIUX'=1496156798;'Omniwright-Image'=1496156883;'Omniwright-Video'=1496156958}
 $repo=$event.repository.name
 if($linuxHook -ne ($repo -ceq 'Omniwright-Linux')){throw 'Unexpected repository'}
 $script:repoId=$repos[$repo]
 if(!$script:repoId -or $script:repoId -ne $event.repository.id -or $event.repository.full_name -cne "Omni-Wright/$repo"){throw 'Unexpected repository'}
 $script:api="https://api.github.com/repos/Omni-Wright/$repo"
-$script:base="https://management.azure.com/subscriptions/$(Get-AutomationVariable -Name 'SpotSubscription')/resourceGroups/omniwright-spot/providers/"
 if($event.action -eq 'check' -or $event.zen){
     $script:gh=Get-SpotGitHubHeaders
     $script:arm=Get-SpotAzureHeaders
@@ -117,18 +131,27 @@ $label="omni-spot-$($j.run_id)-$($j.run_attempt)"
 if($label -cnotmatch '^omni-spot-[1-9]\d*-[1-9]\d*$' -or $label -cnotin $j.labels){return}
 if([Math]::Abs(([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($j.created_at)).TotalMinutes) -gt 12){throw 'Expired event'}
 $script:name='ow'+[string]$j.id
-if($script:name -cnotmatch '^ow\d{1,13}$'){throw 'Unexpected job ID'}
+if($script:name -cnotmatch '^ow[1-9]\d{9,12}$'){throw 'Unexpected job ID'}
+if($j.head_sha -cnotmatch '^[a-f0-9]{40}$'){throw 'Invalid source revision'}
+Add-SpotWork ([pscustomobject]@{
+    repo=$repo;id=[string]$j.id;run=[string]$j.run_id;attempt=[string]$j.run_attempt;sha=$j.head_sha
+    queued=([DateTimeOffset]::Parse($j.created_at)).ToUnixTimeSeconds();started=0;bootstrapped=0;cleanup=0;finished=0;seconds=0;waitSeconds=0
+    owner='';controller=[guid]::NewGuid().ToString('N');stage='pending'
+})
+$script:admitted=$true
+}
+function Invoke-SpotBuild($Item) {
 $name=$script:name
+$repo=$Item.repo
 $windows=$repo -ceq 'Omniwright-Windows'
-$script:gh=Get-SpotGitHubHeaders
-$script:arm=Get-SpotAzureHeaders
+$label="omni-spot-$($Item.run)-$($Item.attempt)"
 $deployment="Microsoft.Resources/deployments/$name`?api-version=2022-09-01"
 if(Invoke-SpotArm $deployment){Write-Output 'Duplicate delivery';return}
-$deadline=[DateTime]::UtcNow.AddMinutes(79)
+$deadline=[DateTimeOffset]::FromUnixTimeSeconds($Item.started).UtcDateTime.AddMinutes(50)
 $size=Get-AutomationVariable -Name 'SpotSize'
 $platform=if($windows){'win'}else{'linux'}
 $template=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('VM_TEMPLATE'))|ConvertFrom-Json)
-$controller=[guid]::NewGuid().ToString('N')
+$controller=$Item.controller
 $payload=@{properties=@{mode='Incremental';template=$template;parameters=@{controller=@{value=$controller};name=@{value=$name};adminPassword=@{value=('Ow!9'+[guid]::NewGuid().ToString('N'))};windows=@{value=$windows};size=@{value=$size}}}}
 if($size -eq 'Standard_D4as_v7'){
     # Validate without creating resources. Do not downgrade when an approved quota is busy.
@@ -180,6 +203,7 @@ try {
     $command=@{location='eastus';properties=@{source=@{script=$source};asyncExecution=$true;timeoutInSeconds=900;parameters=@(@{name='download';value=$asset.browser_download_url},@{name='digest';value=$asset.digest.Substring(7)});protectedParameters=@(@{name='jit';value=$config})}}
     $null=Invoke-SpotArm "Microsoft.Compute/virtualMachines/$name/runCommands/bootstrap?api-version=2024-07-01" PUT $command
     Write-Output 'Submitted bootstrap'
+    Set-SpotStage $Item 'running'
     $online=$false
     $refresh=[DateTime]::UtcNow.AddMinutes(40)
     $startup=[DateTime]::UtcNow.AddMinutes(10)
@@ -190,6 +214,7 @@ try {
             $script:arm=Get-SpotAzureHeaders
             $refresh=[DateTime]::UtcNow.AddMinutes(40)
         }
+        if((Get-SpotJob $Item).status -eq 'completed'){break}
         $runner=Get-SpotRunner
         if(!$runner){Write-Output 'One-job registration removed';break}
         if($runner.status -eq 'online' -and !$online){$online=$true;Write-Output 'Runner connected'}
@@ -207,10 +232,61 @@ try {
             Start-Sleep -Seconds 5
         }
     }
-    if($owned){
-        $script:arm=Get-SpotAzureHeaders
+    if($owned){Set-SpotStage $Item 'cleanup'}
+}
+}
+function Confirm-SpotCleanup($Item) {
+    $current=Invoke-SpotArm "Microsoft.Resources/deployments/$script:name`?api-version=2022-09-01"
+    if($current){
+        if($current.properties.parameters.controller.value -ne $Item.controller){throw 'Unexpected deployment owner'}
+        if($current.properties.provisioningState -notin 'Succeeded','Failed','Canceled'){throw 'Waiting for ARM deployment to settle'}
         Remove-SpotResources
-        $runner=Get-SpotRunner
-        if($runner){Invoke-RestMethod "$script:api/actions/runners/$($runner.id)" -Method Delete -Headers $script:gh -UserAgent 'Omni-Spot'|Out-Null}
     }
+    Select-SpotRepo $Item
+    $runner=Get-SpotRunner
+    if($runner){
+        if(!$current){throw 'Unverified registration owner'}
+        Invoke-RestMethod "$script:api/actions/runners/$($runner.id)" -Method Delete -Headers $script:gh -UserAgent 'Omni-Spot' -TimeoutSec 30 | Out-Null
+        if(Get-SpotRunner){throw 'Runner still registered'}
+    }
+    Assert-SpotEmpty
+}
+function Assert-SpotEmpty {
+    $subscription=Get-AutomationVariable -Name 'SpotSubscription'
+    $uri="https://management.azure.com/subscriptions/$subscription/resourceGroups/omniwright-spot/resources?api-version=2021-04-01"
+    $inventory=Invoke-RestMethod -Uri $uri -Headers $script:arm -TimeoutSec 30
+    if($null -eq $inventory.value -or $inventory.nextLink -or $inventory.value.Count){throw 'Spot group is not verified empty'}
+}
+$script:base="https://management.azure.com/subscriptions/$(Get-AutomationVariable -Name 'SpotSubscription')/resourceGroups/omniwright-spot/providers/"
+if($WebhookData){
+    $script:admitted=$false
+    Receive-SpotEvent
+    if(!$script:admitted){return}
+}
+elseif(!$PSPrivateMetadata.JobId){throw 'Expected Automation watchdog or signed webhook'}
+$owner=[string]$PSPrivateMetadata.JobId
+if($owner -notmatch '^[a-f0-9-]{36}$'){throw 'Missing controller job ID'}
+$stop=[DateTime]::UtcNow.AddMinutes(90)
+while([DateTime]::UtcNow -lt $stop){
+    $item=Claim-SpotWork $owner
+    if(!$item){break}
+    if($item.stage -eq 'cancelled'){Set-SpotStage $item 'cancelled' -Complete;continue}
+    $script:arm=Get-SpotAzureHeaders
+    $script:name="ow$($item.id)"
+    if($script:name -cnotmatch '^ow[1-9]\d{9,12}$'){throw 'Invalid queued job'}
+    if($item.stage -eq 'provision'){
+        Assert-SpotEmpty
+        try{
+            Select-SpotRepo $item
+            if((Get-SpotJob $item).status -eq 'queued'){Invoke-SpotBuild $item}
+        }catch{
+            Write-Warning "Build controller failed for $($item.repo) $($item.id) at line $($_.InvocationInfo.ScriptLineNumber)"
+        }
+    }
+    Set-SpotStage $item 'cleanup'
+    $script:arm=Get-SpotAzureHeaders
+    Confirm-SpotCleanup $item
+    $result=Get-SpotOutcome $item
+    Set-SpotStage $item $result -Complete
+    Write-Output "Verified slot release $($item.repo) $($item.id) $result"
 }

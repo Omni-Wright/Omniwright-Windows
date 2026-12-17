@@ -28,6 +28,35 @@ fn hash(bytes: &[u8]) -> String {
 fn id(value: &str) -> bool {
     ["code", "uiux", "image", "video"].contains(&value)
 }
+fn portable_url(module: &Module) -> Result<String> {
+    let name = match module.id.as_str() {
+        "code" => "Code",
+        "uiux" => "UIUX",
+        "image" => "Image",
+        "video" => "Video",
+        _ => return Err(error("Unknown editor.")),
+    };
+    let v = &module.version;
+    if v.is_empty()
+        || v.len() > 24
+        || !v
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        || v.split('.').count() != 3
+    {
+        return Err(error("Invalid editor version."));
+    }
+    Ok(format!(
+        "https://omniwright.in/modules/downloads/{}/{v}/Omniwright-{name}-{v}.tar.gz",
+        module.id
+    ))
+}
+
+fn valid_resume(start: u64, total: u64, range: Option<&str>) -> bool {
+    start > 0
+        && start < total
+        && range == Some(format!("bytes {start}-{}/{total}", total - 1).as_str())
+}
 fn safe(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 240
@@ -392,45 +421,84 @@ pub async fn module_install(
         .timeout(std::time::Duration::from_secs(1800))
         .build()
         .map_err(|_| error("Could not create the module download client."))?;
-    let response = tokio::select! {_=token.cancelled()=>return Err(error("Module download cancelled.")),response=client.get(url).send()=>response.map_err(|_|error("Module download failed. Check the network and try again."))?};
-    if !response.status().is_success() {
-        return Err(error(format!(
-            "This compatible module is not available from omniwright.in (HTTP {}).",
-            response.status().as_u16()
-        )));
-    }
-    if response.content_length().is_some_and(|n| n != module.bytes) {
-        return Err(error(
-            "Module archive size does not match this desktop release.",
-        ));
-    }
-    let mut response = response;
+    let mut url = url;
     let mut output = tokio::fs::File::create(&archive).await?;
     let mut received = 0;
     let mut sha = Sha256::new();
     let mut last_progress = std::time::Instant::now();
-    loop {
-        let chunk = tokio::select! {_=token.cancelled()=>return Err(error("Module download cancelled.")),chunk=response.chunk()=>chunk.map_err(|_|error("Module download was interrupted."))?};
-        let Some(chunk) = chunk else {
-            break;
-        };
-        received += chunk.len() as u64;
-        if received > module.bytes || received > MAX_ARCHIVE {
-            return Err(error("Module download exceeds the expected size."));
+    // Resume only this operation's temporary file. Recheck the complete archive before extraction.
+    let mut retries = 0;
+    let mut portable = false;
+    'transfer: loop {
+        let mut request = client.get(&url);
+        if received > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={received}-"));
         }
-        sha.update(&chunk);
-        tokio::io::AsyncWriteExt::write_all(&mut output, &chunk).await?;
-        if received == module.bytes
-            || last_progress.elapsed() >= std::time::Duration::from_millis(100)
+        let mut response = tokio::select! {
+            _=token.cancelled()=>return Err(error("Module download cancelled.")),
+            response=request.send()=>response.map_err(|_|error("Module download failed. Check the network and try again."))?
+        };
+        if response.status() == reqwest::StatusCode::NOT_FOUND && !portable && received == 0 {
+            // A compatible portable release can precede its per-host alias.
+            url = portable_url(&module)?;
+            portable = true;
+            continue;
+        }
+        if received > 0 {
+            let range = response
+                .headers()
+                .get(reqwest::header::CONTENT_RANGE)
+                .and_then(|v| v.to_str().ok());
+            if response.status() != reqwest::StatusCode::PARTIAL_CONTENT
+                || !valid_resume(received, module.bytes, range)
+            {
+                return Err(error(
+                    "The server could not safely resume this download. Try again.",
+                ));
+            }
+        } else if response.status() != reqwest::StatusCode::OK {
+            return Err(error(format!(
+                "This compatible module is not available from omniwright.in (HTTP {}).",
+                response.status().as_u16()
+            )));
+        }
+        if response
+            .content_length()
+            .is_some_and(|n| n != module.bytes - received)
         {
-            last_progress = std::time::Instant::now();
-            on_progress
-                .send(Progress {
-                    phase: "downloading".into(),
-                    received,
-                    total: module.bytes,
-                })
-                .map_err(|_| error("Module download window closed."))?;
+            return Err(error(
+                "Module archive size does not match this desktop release.",
+            ));
+        }
+        loop {
+            let result = tokio::select! {_=token.cancelled()=>return Err(error("Module download cancelled.")),chunk=response.chunk()=>chunk};
+            let chunk = match result {
+                Ok(Some(chunk)) => chunk,
+                Ok(None) if received == module.bytes => break 'transfer,
+                _ if received > 0 && received < module.bytes && retries < 2 => {
+                    retries += 1;
+                    continue 'transfer;
+                }
+                _ => return Err(error("Module download was interrupted.")),
+            };
+            received += chunk.len() as u64;
+            if received > module.bytes || received > MAX_ARCHIVE {
+                return Err(error("Module download exceeds the expected size."));
+            }
+            sha.update(&chunk);
+            tokio::io::AsyncWriteExt::write_all(&mut output, &chunk).await?;
+            if received == module.bytes
+                || last_progress.elapsed() >= std::time::Duration::from_millis(100)
+            {
+                last_progress = std::time::Instant::now();
+                on_progress
+                    .send(Progress {
+                        phase: "downloading".into(),
+                        received,
+                        total: module.bytes,
+                    })
+                    .map_err(|_| error("Module download window closed."))?;
+            }
         }
     }
     output.sync_all().await?;
@@ -600,6 +668,20 @@ mod tests {
             std::fs::read(root.path().join("project.json")).unwrap(),
             b"keep"
         );
+    }
+    #[test]
+    fn portable_package_and_resume_are_bound_to_the_expected_version_and_bytes() {
+        let mut pack = module("uiux");
+        assert_eq!(
+            portable_url(&pack).unwrap(),
+            "https://omniwright.in/modules/downloads/uiux/0.1.0/Omniwright-UIUX-0.1.0.tar.gz"
+        );
+        pack.version = "../private".into();
+        assert!(portable_url(&pack).is_err());
+        assert!(valid_resume(20, 100, Some("bytes 20-99/100")));
+        assert!(!valid_resume(20, 100, Some("bytes 19-99/100")));
+        assert!(!valid_resume(20, 100, Some("bytes 20-99/101")));
+        assert!(!valid_resume(20, 100, None));
     }
     fn module(id: &str) -> Module {
         let bytes = b"export const nativeHarness=true;";

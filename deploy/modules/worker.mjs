@@ -1,36 +1,243 @@
+const products = {
+  windows: "Windows",
+  linux: "Linux",
+  code: "Code",
+  image: "Image",
+  uiux: "UIUX",
+  video: "Video",
+  sdk: "SDK",
+};
+const version = /^(0|[1-9]\d{0,5})\.\d\.(0|[1-9]\d?)$/;
+const missing = () =>
+  new Response("Release unavailable", {
+    status: 404,
+    headers: { "cache-control": "no-store" },
+  });
+function artifact(record, product, v) {
+  if (
+    !record ||
+    record.api !== 1 ||
+    record.product !== product ||
+    record.version !== v ||
+    !version.test(v) ||
+    !/^[a-f0-9]{40}$/.test(record.sha) ||
+    !/^[a-f0-9]{64}$/.test(record.sha256) ||
+    (product === "sdk"
+      ? record.build !== record.sha
+      : !/^[1-9]\d*-[1-9]\d*$/.test(record.build)) ||
+    !Number.isSafeInteger(record.bytes) ||
+    record.bytes <= 0 ||
+    !Number.isFinite(Date.parse(record.date))
+  )
+    return;
+  const host = product === "windows" || product === "linux";
+  const ext =
+    product === "windows"
+      ? "exe"
+      : product === "linux"
+        ? "deb"
+        : product === "sdk"
+          ? "zip"
+          : "tar.gz";
+  const file = host
+    ? "desktop/installer." + ext
+    : "packs/" + product + "-" + v + "." + ext;
+  const key =
+    product === "sdk"
+      ? "sdk/" + v + "/" + record.sha256 + "/Omniwright-SDK.zip"
+      : "builds/" +
+        (host ? product + "-x64" : "portable") +
+        "/Omniwright-" +
+        products[product] +
+        "/" +
+        v +
+        "/" +
+        record.sha +
+        "/" +
+        record.build +
+        "/" +
+        file;
+  return {
+    key,
+    meta: {
+      api: 1,
+      product,
+      version: v,
+      sha: record.sha,
+      sha256: record.sha256,
+      bytes: record.bytes,
+      date: record.date,
+      build: record.build,
+      signing: "unsigned",
+      architecture: host ? "x64" : "any",
+      notes:
+        typeof record.notes === "string" ? record.notes.slice(0, 64000) : "",
+      url:
+        "/modules/downloads/" +
+        product +
+        "/" +
+        v +
+        "/Omniwright-" +
+        products[product] +
+        "-" +
+        v +
+        "." +
+        ext,
+    },
+  };
+}
+async function registry(bucket, product, revision) {
+  const prefix = "releases/" + product + "/";
+  let cursor;
+  const releases = [];
+  do {
+    const page = await bucket.list({ prefix, cursor });
+    for (const { key } of page.objects) {
+      if (!key.endsWith(".json")) continue;
+      const v = key.slice(prefix.length, -5);
+      if (version.test(v)) releases.push(v);
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  releases.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+  const history = [];
+  for (const v of releases) {
+    const entry = await lookup(bucket, product, v);
+    if (!entry) continue;
+    if (revision && entry.meta.sha !== revision) continue;
+    const file = await bucket.head(entry.key);
+    if (
+      !file ||
+      file.size !== entry.meta.bytes ||
+      (product !== "sdk" && file.customMetadata?.sha256 !== entry.meta.sha256)
+    )
+      continue;
+    if (revision) return entry.meta;
+    history.push(entry.meta);
+    if (history.length === 12) break;
+  }
+  return revision ? null : { product, history };
+}
+async function lookup(bucket, product, v) {
+  const object = await bucket.get("releases/" + product + "/" + v + ".json");
+  if (!object || object.size > 100000) return;
+  let record;
+  try {
+    record = await object.json();
+  } catch {
+    return;
+  }
+  return artifact(record, product, v);
+}
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const bucket = env.MODULES;
     if (
       url.hostname !== "omniwright.in" ||
-      !["GET", "HEAD"].includes(request.method)
+      !["HEAD", "GET"].includes(request.method)
     )
-      return new Response("Not found", { status: 404 });
+      return missing();
+    const head = request.method === "HEAD";
+    const query = url.pathname.match(
+      /^\/modules\/registry\/([a-z]+)(?:\/([a-f0-9]{40}))?\.json$/,
+    );
+    if (query && Object.hasOwn(products, query[1])) {
+      const data = await registry(bucket, query[1], query[2]);
+      return data
+        ? new Response(head ? null : JSON.stringify(data), {
+            headers: {
+              "content-type": "application/json",
+              "cache-control": "public,max-age=30",
+              "access-control-allow-origin": "*",
+              "x-content-type-options": "nosniff",
+            },
+          })
+        : missing();
+    }
+    let key = url.pathname.slice(1),
+      entry;
+    const download = url.pathname.match(
+      /^\/modules\/downloads\/([a-z]+)\/([^/]+)\/[^/]+$/,
+    );
     if (
-      !/^\/modules\/(?:windows|linux)-x64\/[a-f0-9]{64}\/(code|uiux|image|video)-\d+\.[0-9]\.\d{1,2}\.tar\.gz$/.test(
-        url.pathname,
+      download &&
+      Object.hasOwn(products, download[1]) &&
+      version.test(download[2])
+    ) {
+      entry = await lookup(bucket, download[1], download[2]);
+      if (!entry || url.pathname !== entry.meta.url) return missing();
+      key = entry.key;
+    } else if (
+      !/^modules\/(?:windows|linux)-x64\/[a-f0-9]{64}\/(code|uiux|image|video)-\d+\.[0-9]\.\d{1,2}\.tar\.gz$/.test(
+        key,
       )
     )
-      return new Response("Not found", { status: 404 });
-    const object = await env.MODULES.get(
-      url.pathname.slice(1),
-      request.method === "HEAD"
+      return missing();
+    let range;
+    if (!head && request.headers.has("range")) {
+      const match = request.headers.get("range").match(/^bytes=(\d+)-(\d*)$/);
+      const info = await bucket.head(key);
+      if (!info) return missing();
+      const start = Number(match?.[1]),
+        end = Math.min(
+          match?.[2] ? Number(match[2]) : info.size - 1,
+          info.size - 1,
+        );
+      if (!match || !Number.isSafeInteger(start) || start > end)
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */" + info.size },
+        });
+      if (
+        !request.headers.has("if-range") ||
+        request.headers.get("if-range") === info.httpEtag
+      )
+        range = { offset: start, length: end - start + 1 };
+    }
+    const obj = await bucket.get(
+      key,
+      head
         ? { range: { offset: 0, length: 1 } }
-        : undefined,
+        : range
+          ? { range }
+          : undefined,
     );
-    if (!object)
-      return new Response("Module not found", {
-        status: 404,
-        headers: { "cache-control": "no-store" },
-      });
+    if (
+      !obj ||
+      (entry &&
+        (obj.size !== entry.meta.bytes ||
+          (entry.meta.product !== "sdk" &&
+            obj.customMetadata?.sha256 !== entry.meta.sha256)))
+    )
+      return missing();
     const headers = new Headers({
-      "content-type": "application/gzip",
+      "content-type": key.endsWith(".gz")
+        ? "application/gzip"
+        : "application/octet-stream",
       "cache-control": "public, max-age=31536000, immutable",
       "x-content-type-options": "nosniff",
-      etag: object.httpEtag,
-      "content-length": String(object.size),
+      "accept-ranges": "bytes",
+      etag: obj.httpEtag,
+      "content-length": String(range?.length ?? obj.size),
     });
-    return new Response(request.method === "HEAD" ? null : object.body, {
+    if (entry)
+      headers.set(
+        "content-disposition",
+        'attachment; filename="' + url.pathname.split("/").at(-1) + '"',
+      );
+    if (range)
+      headers.set(
+        "content-range",
+        "bytes " +
+          range.offset +
+          "-" +
+          (range.offset + range.length - 1) +
+          "/" +
+          obj.size,
+      );
+    return new Response(head ? null : obj.body, {
+      status: range ? 206 : 200,
       headers,
     });
   },

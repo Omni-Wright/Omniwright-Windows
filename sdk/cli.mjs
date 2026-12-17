@@ -28,6 +28,26 @@ if (action === "init") {
   const file = join(path, manifest.id + "-" + manifest.version + ".owplugin");
   writeFileSync(file, JSON.stringify(pack) + "\n");
   console.log(file);
+} else if (action === "prepare") {
+  const { prepare } = await import("./release.mjs");
+  const receipt = await prepare(readFileSync(path), readFileSync(command));
+  writeFileSync(
+    path + ".release.json",
+    JSON.stringify(receipt, null, 2) + "\n",
+    { flag: "wx" },
+  );
+  console.log(path + ".release.json", receipt.keyId);
+} else if (action === "verify") {
+  const { verifyRelease } = await import("./release.mjs");
+  console.log(
+    JSON.stringify(
+      await verifyRelease(
+        readFileSync(path),
+        json(path + ".release.json"),
+        json(command),
+      ),
+    ),
+  );
 } else if (action === "check") {
   const pack = json(path);
   await inspect(pack);
@@ -49,5 +69,5 @@ if (action === "init") {
   worker.once("message", (result) => console.log(JSON.stringify(result)));
 } else
   throw Error(
-    "Use init <publisher.slug>, pack <directory>, check <file.owplugin> or run <file.owplugin> <command> [text] [state]",
+    "Use init <publisher.slug>, pack <directory>, check <file.owplugin> prepare <file.owplugin> <private.pem>, verify <file.owplugin> <policy.json> or run <file.owplugin> <command> [text] [state]",
   );

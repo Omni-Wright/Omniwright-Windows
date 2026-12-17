@@ -12,6 +12,8 @@ Each executable contains an exact catalog: independent module versions, a harnes
 https://omniwright.in/modules/<target>/<harness-fingerprint>/<module>-<product-version>.tar.gz
 ```
 
+A missing host alias triggers a request for the same product and version under /modules/downloads. The host checks the same compiled archive and per-file fingerprints on both paths. Interrupted transfers can resume twice in the current operation using a validated byte range. Cancellation discards the temporary file.
+
 The catalog is compiled into the executable rather than fetched from a mutable remote index. Downloads use HTTPS without redirects. Wrong, corrupt or incomplete archives, unknown files, duplicate files, links and escaped paths are rejected. Assets are staged and verified before activation; failed replacements restore the old directory. Concurrent operations are rejected and downloads can be cancelled. Progress is limited to ten updates per second.
 
 Installed assets load from disk through the existing Tauri origin, preserving native IPC. Fixed editor URLs revalidate against the compiled file fingerprint so an update cannot reuse an older engine from the WebView cache. No remote script or iframe origin is introduced. Missing modules show a Plugins link; loading failures have local error boundaries. Removal waits for a full restart, keeps saved work and removes only plugin assets. Failed disabled-file cleanup does not prevent the base desktop from opening.

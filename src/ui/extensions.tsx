@@ -3,10 +3,22 @@ import { inspect, type Extension } from "../../sdk/runtime.mjs";
 import { call, errorMessage } from "./api";
 
 const key = "omniwright.extensions.v1";
-type Installed = { pack: Extension; enabled: boolean; state: string };
+type Grants = Extension["manifest"]["permissions"];
+type Release = { pack: Extension; state: string; revoked?: Grants };
+type Installed = Release & { enabled: boolean; previous?: Release };
+function newer(next: string, current: string) {
+  const parts = current.split(".").map(Number);
+  for (const [i, n] of next.split(".").map(Number).entries()) {
+    if (n !== parts[i]) return n > parts[i];
+  }
+  return false;
+}
 export function Extensions() {
   const [rows, setRows] = createSignal<Installed[]>([]);
   const [candidate, review] = createSignal<Extension>();
+  const current = () =>
+    rows().find((row) => row.pack.manifest.id === candidate()?.manifest.id);
+  let scan = 0;
   const [text, setText] = createSignal("");
   const [output, report] = createSignal("");
   const [running, setRunning] = createSignal(false);
@@ -39,20 +51,56 @@ export function Extensions() {
     }
   }
   async function preview(file?: File) {
+    const ticket = ++scan;
     review(undefined);
     if (!file) return;
     try {
       if (file.size > 1500000) throw Error("Package exceeds 1.5 MB");
       const pack: Extension = JSON.parse(await file.text());
       await inspect(pack);
-      if (rows().some((r) => r.pack.manifest.id === pack.manifest.id))
+      if (ticket !== scan) return;
+      const installed = rows().find(
+        (row) => row.pack.manifest.id === pack.manifest.id,
+      );
+      if (
+        installed &&
+        !newer(pack.manifest.version, installed.pack.manifest.version)
+      )
         throw Error(
-          "Remove the previous installation before replacing this extension.",
+          "Choose a newer version or roll back to the saved package.",
         );
       review(pack);
       report("");
     } catch (error) {
+      if (ticket === scan) report(errorMessage(error));
+    }
+  }
+  function replace(row: Installed, next: Release) {
+    const previous = { pack: row.pack, state: row.state, revoked: row.revoked };
+    if (
+      save(
+        rows().map((r) =>
+          r === row ? { ...next, enabled: r.enabled, previous } : r,
+        ),
+      )
+    ) {
+      review(undefined);
+      report("Saved version " + next.pack.manifest.version + ".");
+    }
+  }
+  async function rollback(row: Installed) {
+    if (!row.previous || running()) return;
+    const old = row.previous;
+    setRunning(true);
+    try {
+      await inspect(old.pack);
+      if (old.pack.manifest.id !== row.pack.manifest.id)
+        throw Error("Saved extension identity mismatch.");
+      replace(row, old);
+    } catch (error) {
       report(errorMessage(error));
+    } finally {
+      setRunning(false);
     }
   }
   function stop() {
@@ -67,7 +115,14 @@ export function Extensions() {
     report("");
     setRunning(true);
     try {
-      const { pack, state } = row;
+      const permissions = row.pack.manifest.permissions.filter(
+        (p) => !row.revoked?.includes(p),
+      );
+      const pack = {
+        ...row.pack,
+        manifest: { ...row.pack.manifest, permissions },
+      };
+      const state = permissions.includes("storage.local") ? row.state : "";
       const current = new Worker(
         new URL("./extension-worker.ts", import.meta.url),
         { type: "module" },
@@ -78,6 +133,7 @@ export function Extensions() {
         report("Extension timed out.");
       }, 5000);
       current.onerror = () => {
+        if (worker !== current) return;
         stop();
         report("Extension failed to load.");
       };
@@ -132,9 +188,19 @@ export function Extensions() {
             <h3>
               {pack().manifest.name} ? {pack().manifest.version}
             </h3>
-            <p>{pack().manifest.id}</p>
+            <p>{pack().manifest.id} ? Unsigned package</p>
+            <Show when={current()}>
+              {(installed) => (
+                <p>
+                  Replacing {installed().pack.manifest.version}. A matching ID
+                  does not prove publisher identity. Only approve updates from a
+                  trusted source. The new version starts with empty storage.
+                  Rolling back restores the previous version and its saved data.
+                </p>
+              )}
+            </Show>
             <p>
-              Access requested ?{" "}
+              Requested access ?{" "}
               {pack()
                 .manifest.permissions.map((p) =>
                   p === "hardware.read"
@@ -147,16 +213,15 @@ export function Extensions() {
               class="button button-primary"
               disabled={running()}
               onClick={() => {
-                if (
-                  !rows().some(
-                    (r) => r.pack.manifest.id === pack().manifest.id,
-                  ) &&
+                const installed = current();
+                if (installed) replace(installed, { pack: pack(), state: "" });
+                else if (
                   save([...rows(), { pack: pack(), enabled: true, state: "" }])
                 )
                   review(undefined);
               }}
             >
-              Approve and install
+              {current() ? "Approve update" : "Approve and install"}
             </button>
             <button class="button" onClick={() => review(undefined)}>
               Cancel
@@ -183,6 +248,78 @@ export function Extensions() {
                 {row.pack.manifest.id} ?{" "}
                 {row.pack.manifest.permissions.join(", ") || "No extra access"}
               </p>
+              <For each={row.pack.manifest.permissions}>
+                {(permission) => (
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={running()}
+                      checked={!row.revoked?.includes(permission)}
+                      onChange={(event) => {
+                        const revoked = (row.revoked ?? []).filter(
+                          (value) => value !== permission,
+                        );
+                        if (!event.currentTarget.checked)
+                          revoked.push(permission);
+                        if (
+                          !save(
+                            rows().map((r) =>
+                              r === row ? { ...r, revoked } : r,
+                            ),
+                          )
+                        )
+                          event.currentTarget.checked =
+                            !row.revoked?.includes(permission);
+                      }}
+                    />{" "}
+                    Allow{" "}
+                    {permission === "hardware.read"
+                      ? "hardware information"
+                      : "private storage"}
+                  </label>
+                )}
+              </For>
+              <Show when={row.state || row.previous?.state}>
+                <button
+                  class="button"
+                  disabled={running()}
+                  onClick={() =>
+                    save(
+                      rows().map((r) =>
+                        r === row
+                          ? {
+                              ...r,
+                              state: "",
+                              previous: r.previous
+                                ? { ...r.previous, state: "" }
+                                : undefined,
+                            }
+                          : r,
+                      ),
+                    )
+                  }
+                >
+                  Erase saved state for both versions
+                </button>
+              </Show>
+              <Show when={row.previous}>
+                {(old) => (
+                  <div>
+                    <p>
+                      Saved version {old().pack.manifest.version} ? Unsigned ?{" "}
+                      {old().pack.manifest.permissions.join(", ") ||
+                        "No extra access"}
+                    </p>
+                    <button
+                      class="button"
+                      disabled={running() || !!candidate()}
+                      onClick={() => void rollback(row)}
+                    >
+                      Approve rollback to {old().pack.manifest.version}
+                    </button>
+                  </div>
+                )}
+              </Show>
               <For each={row.pack.manifest.commands}>
                 {(c) => (
                   <button
@@ -210,7 +347,9 @@ export function Extensions() {
               <button
                 class="button"
                 disabled={running()}
-                onClick={() => save(rows().filter((r) => r !== row))}
+                onClick={() => {
+                  if (save(rows().filter((r) => r !== row))) review(undefined);
+                }}
               >
                 Remove and erase extension data
               </button>

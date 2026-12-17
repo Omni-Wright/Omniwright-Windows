@@ -1,0 +1,13 @@
+{
+  "name":"omniwright-web",
+  "main":"domain.mjs",
+  "compatibility_date":"2026-12-15",
+  "workers_dev":false,
+  "send_metrics":false,
+  "routes":[
+    {"pattern":"omniwright.in/","zone_name":"omniwright.in"},
+    {"pattern":"omniwright.in/desktop/*","zone_name":"omniwright.in"},
+    {"pattern":"www.omniwright.in/","zone_name":"omniwright.in"},
+    {"pattern":"www.omniwright.in/desktop/*","zone_name":"omniwright.in"}
+  ]
+}

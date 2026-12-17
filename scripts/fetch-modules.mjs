@@ -112,8 +112,23 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
       aws("get-object", "--key", key, path);
       return readFileSync(path);
     };
+    const promoted = JSON.parse(
+      get(
+        "releases/" + id + "/" + expectedVersion + ".json",
+        id + "-release.json",
+      ),
+    );
+    if (
+      promoted.api !== 1 ||
+      promoted.product !== id ||
+      promoted.sha !== sha ||
+      promoted.version !== expectedVersion ||
+      !/^[1-9]\d*-[1-9]\d*$/.test(promoted.build)
+    )
+      throw Error("Wrong promoted release for " + id);
     let accepted = false;
     for (const key of keys) {
+      if (key !== prefix + promoted.build + "/build.json") continue;
       const manifest = JSON.parse(get(key, id + "-build.json"));
       if (manifest.ref !== targets[target]) continue;
       const base = prefix + manifest.runId + "-" + manifest.runAttempt + "/";
@@ -147,6 +162,8 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
       )
         throw Error("Incompatible R2 release for " + id);
       const module = catalog.modules[0];
+      if (promoted.sha256 !== module.sha256 || promoted.bytes !== module.bytes)
+        throw Error("Published package fingerprint mismatch for " + id);
       unpack(
         module,
         checked("packs/" + module.archive, module.archive),
