@@ -53,6 +53,7 @@ test("main builds one portable plugin without publishing from pull requests", ()
       module === "code" ? 0 : 1,
     );
     assert(!workflow.includes("secrets: inherit"));
+    assert(!workflow.includes("extend_measurement"));
     assert.match(workflow, /branches: \[main\]/);
     assert.doesNotMatch(
       workflow,

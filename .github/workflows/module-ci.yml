@@ -2,6 +2,9 @@ name: Native module test, build and R2 release
 on:
   workflow_call:
     inputs:
+      extend_measurement:
+        type: boolean
+        default: false
       measure_cold:
         type: boolean
         default: false
@@ -19,7 +22,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: ${{ vars.USE_AZURE_SPOT == 'true' && format('omni-spot-{0}-{1}', github.run_id, github.run_attempt) || 'windows-2025' }}
     environment: r2-release
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.measure_cold && 45 || 15 }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.measure_cold && (inputs.extend_measurement && 60 || 45) || 15 }}
     defaults:
       run:
         working-directory: Omniwright

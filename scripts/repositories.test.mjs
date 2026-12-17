@@ -50,3 +50,11 @@ test("installer keeps the Video notices from their source repository", () => {
     ),
   );
 });
+
+test("Windows SYSTEM runners keep NSIS in the project tools directory", () => {
+  const config = JSON.parse(
+    readFileSync(resolve(root, "src-tauri/tauri.conf.json"), "utf8"),
+  );
+  assert.equal(config.bundle.useLocalToolsDir, true);
+  assert.deepEqual(config.bundle.targets, ["nsis"]);
+});

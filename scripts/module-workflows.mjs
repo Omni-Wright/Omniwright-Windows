@@ -71,6 +71,7 @@ export function renderWorkflow(template, module) {
       "",
     )
     .replace(/BUILD_TARGET: (windows|linux)-x64/, "BUILD_TARGET: portable")
+    .replace("(inputs.extend_measurement && 60 || 45)", "45")
     .replace("windows-2025", "ubuntu-24.04")
     .replace(
       "repository: ${{ github.repository }}",

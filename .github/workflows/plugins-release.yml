@@ -19,6 +19,7 @@ jobs:
     uses: ./.github/workflows/module-ci.yml
     with:
       module: all
+      extend_measurement: ${{ github.run_attempt == 1 && vars.WINDOWS_COLD_RETRY_SHA == github.sha }}
       measure_cold: ${{ inputs.measure_cold || false }}
       host-ref: ${{ github.sha }}
     secrets: inherit
