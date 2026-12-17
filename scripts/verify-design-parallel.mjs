@@ -15,7 +15,7 @@ mkdirSync("artifacts/design-parallel", { recursive: true });
 try {
   browser = await chromium.launch({
     executablePath:
-      process.platform === "win32"
+      process.platform === "win32" && !process.env.OMNIWRIGHT_CI_CHROMIUM
         ? "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe"
         : undefined,
     headless: true,

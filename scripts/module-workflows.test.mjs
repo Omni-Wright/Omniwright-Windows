@@ -24,6 +24,8 @@ test("main builds one portable plugin without publishing from pull requests", ()
     template,
     /design:prepare|rust-cache|windows-latest|ubuntu-latest/,
   );
+  assert(template.includes("OMNIWRIGHT_CI_CHROMIUM=1"));
+  assert.match(template, /playwright install chromium[^]*?npm run desktop:build/);
   for (const module of Object.keys(modules)) {
     const workflow = renderWorkflow(template, module);
     assert.doesNotMatch(workflow, /inputs\.(module|host-ref)/);

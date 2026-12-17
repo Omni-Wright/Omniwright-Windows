@@ -190,6 +190,16 @@ jobs:
       - run: npm run test:schema
       - run: cargo fmt --all --check
       # BEGIN desktop build
+      - name: Verify the pinned Windows browser before native compilation
+        if: runner.os == 'Windows'
+        run: |
+          $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $env:RUNNER_TEMP 'playwright'
+          npx --no-install playwright install chromium
+          if ($LASTEXITCODE) { throw 'Playwright browser installation failed' }
+          node -e "require('@playwright/test').chromium.launch().then(async b => { const page = await b.newPage(); await page.setContent('<canvas></canvas>'); await b.close() })"
+          if ($LASTEXITCODE) { throw 'Playwright browser startup failed' }
+          "PLAYWRIGHT_BROWSERS_PATH=$env:PLAYWRIGHT_BROWSERS_PATH" >> $env:GITHUB_ENV
+          "OMNIWRIGHT_CI_CHROMIUM=1" >> $env:GITHUB_ENV
       - name: Restore compiled desktop dependencies
         id: compiled
         uses: actions/cache@v5
