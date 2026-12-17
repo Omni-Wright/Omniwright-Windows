@@ -1,5 +1,6 @@
 # Exercise the webhook admission checks locally without network or Azure credentials.
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/queue.ps1"
 $testSecret = 'fixture'
 function Get-AutomationVariable($Name) {
     if ($Name -eq 'SpotWebhookKey') { return $testSecret }

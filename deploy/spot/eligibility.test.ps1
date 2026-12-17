@@ -35,3 +35,35 @@ foreach($case in 'pull_request','cycle','corrupt'){
 $entry.repo='Omniwright-Code'
 if((Get-SpotEligibility $entry) -ne 'provision'){throw 'Plugin blocked by host dependencies'}
 Write-Output 'PASS job and run eligibility, host pin receipts, dependency shape and unrelated plugin continuation'
+
+# GitHub API recovery is restricted to exact main jobs with run-specific labels.
+$repos=@{'Omniwright-Code'=1496156728}
+function Invoke-QueueStorage { @{data=@{active=@{id='123456789011'};pending=@(@{id='123456789012'});history=@(@{id='123456789013'})}} }
+$added=@()
+function Add-SpotWork($item){$script:added+=$item}
+function Invoke-RestMethod($Uri,$Headers,$UserAgent,$TimeoutSec){
+    if($Uri -match '/runs\?branch=main&status=queued&per_page=100&page=1$'){
+        $runs=foreach($id in 10..15){
+            $r=@{id=$id;status='queued';head_branch='main';event='push';path='.github/workflows/module.yml';head_repository=@{id=1496156728};head_sha=$sha;run_attempt=1}
+            if($id -eq 11){$r.event='pull_request'}
+            if($id -eq 12){$r.head_repository.id=10}
+            if($id -eq 13){$r.path='.github/workflows/unrelated.yml'}
+            if($id -eq 14){$r.head_branch='test'}
+            if($id -eq 15){$r.status='completed'}
+            $r
+        }
+        return @{total_count=6;workflow_runs=$runs}
+    }
+    if($Uri -notmatch '/runs/10/attempts/1/jobs\?per_page=100$'){throw 'Unexpected discovery request'}
+    $jobs=foreach($i in 1..7){
+        $job=@{id="12345678901$i";run_id=10;run_attempt=1;status='queued';head_sha=$sha;head_branch='main';labels=@('omni-spot-10-1');created_at='2026-12-17T10:00:00Z'}
+        if($i -eq 4){$job.labels=@('other')}
+        if($i -eq 5){$job.run_attempt=2}
+        if($i -eq 6){$job.head_sha='b'*40}
+        $job
+    }
+    return @{jobs=$jobs}
+}
+Sync-SpotAdmissions
+if($added.Count -ne 1 -or $added[0].id -ne '123456789017' -or $added[0].stage -ne 'pending' -or $added[0].repo -ne 'Omniwright-Code'){throw 'Wrong set of recovered jobs'}
+Write-Output 'PASS missing event recovery, duplicate histories, branch, repository, workflow, attempt and label checks'

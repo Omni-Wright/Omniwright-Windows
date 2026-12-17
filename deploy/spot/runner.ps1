@@ -133,11 +133,7 @@ if([Math]::Abs(([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse($j.created_at))
 $script:name='ow'+[string]$j.id
 if($script:name -cnotmatch '^ow[1-9]\d{9,12}$'){throw 'Unexpected job ID'}
 if($j.head_sha -cnotmatch '^[a-f0-9]{40}$'){throw 'Invalid source revision'}
-Add-SpotWork ([pscustomobject]@{
-    repo=$repo;id=[string]$j.id;run=[string]$j.run_id;attempt=[string]$j.run_attempt;sha=$j.head_sha
-    queued=([DateTimeOffset]::Parse($j.created_at)).ToUnixTimeSeconds();started=0;bootstrapped=0;cleanup=0;finished=0;seconds=0;waitSeconds=0
-    owner='';controller=[guid]::NewGuid().ToString('N');stage='pending'
-})
+Add-SpotWork (New-SpotEntry $repo $j)
 $script:admitted=$true
 }
 function Invoke-SpotBuild($Item) {
@@ -267,7 +263,9 @@ elseif(!$PSPrivateMetadata.JobId){throw 'Expected Automation watchdog or signed 
 $owner=[string]$PSPrivateMetadata.JobId
 if($owner -notmatch '^[a-f0-9-]{36}$'){throw 'Missing controller job ID'}
 $stop=[DateTime]::UtcNow.AddMinutes(90)
+$reconcile=!$WebhookData
 while([DateTime]::UtcNow -lt $stop){
+    if($reconcile){Sync-SpotAdmissions;$reconcile=$false}
     $item=Claim-SpotWork $owner
     if(!$item){
         $snapshot=(Invoke-QueueStorage).data
@@ -295,5 +293,6 @@ while([DateTime]::UtcNow -lt $stop){
     Confirm-SpotCleanup $item
     $result=Get-SpotOutcome $item
     Set-SpotStage $item $result -Complete
+    $reconcile=$true
     Write-Output "Verified slot release $($item.repo) $($item.id) $result"
 }

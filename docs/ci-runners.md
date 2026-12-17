@@ -13,6 +13,12 @@ The release workflows and manual Windows verification target an ephemeral runner
 
 After a disconnect the controller checks the GitHub job again after cleanup. An in-progress job keeps its slot until GitHub reports completion. The scheduled invocation retries reconciliation. A job still queued after verified removal is marked unserved. Its unique label has no runner. Cancel that attempt in GitHub and dispatch a new attempt. The controller has read-only Actions access.
 
+## Missed webhook recovery
+
+Azure Automation can throttle a burst of workflow_job events before the webhook handler runs. The hourly SpotRunnerRecovery schedule and the controller after each completed build reconcile queued main runs against authenticated GitHub Actions responses. Only the expected release workflows or the manual Windows verifier qualify. The run and job must agree on the source revision, attempt, branch and repository and the job must have the matching unique runner label. Admission uses the same conditional queue update and duplicate checks as webhook delivery. Before provisioning, the controller checks the job and dependencies again. A repository API failure produces a warning and does not authorize work. The next successful scan can recover the job.
+
+After publishing a runbook, verify the schedule by its name and target because the binding ID can change. On 17 December all six main pushes reached the private queue. GitHub redelivery recovered a throttled Video event. A separate read-only test against live GitHub data with an empty pending fixture rediscovered all five waiting jobs. The production watchdog then respected the current owner.
+
 ## Private queue qualification
 
 The existing private storage account has blob versioning, managed identity access and an initialized queue. Do not overwrite queue.json. On 17 December the qualification run used a separate test blob, two overlapping Automation jobs and an independent recovery job. Stale ETags and duplicate claims were rejected. The watchdog waited for a terminal owner, checked the empty Spot inventory and finished cleanup before claiming the second synthetic entry. Qualification of the live release workflow, runner deletion and Spot eviction is pending.

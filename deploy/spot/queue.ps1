@@ -144,3 +144,48 @@ function Get-SpotOutcome($Item) {
     }
     throw "Waiting for GitHub completion of $($Item.id)"
 }
+
+function New-SpotEntry($repo,$j) {
+    [pscustomobject]@{
+    repo=$repo;id=[string]$j.id;run=[string]$j.run_id;attempt=[string]$j.run_attempt;sha=$j.head_sha
+    queued=([DateTimeOffset]::Parse($j.created_at)).ToUnixTimeSeconds();started=0;bootstrapped=0;cleanup=0;finished=0;seconds=0;waitSeconds=0
+    owner='';controller=[guid]::NewGuid().ToString('N');stage='pending'
+}
+}
+
+# Reconcile signed events lost to webhook throttling using the App's authenticated
+# GitHub view. Discovery never provisions. Claim-SpotWork rechecks each attempt.
+function Sync-SpotAdmissions {
+    $q=(Invoke-QueueStorage).data
+    $known=@($q.active.id)+@($q.pending.id)+@($q.history.id)
+    $missed=@()
+    foreach($repo in $repos.Keys){
+        try{
+            $script:repoId=$repos[$repo]
+            $headers=Get-SpotGitHubHeaders
+            $root="https://api.github.com/repos/Omni-Wright/$repo/actions"
+            $expected=if($repo -in 'Omniwright-Windows','Omniwright-Linux'){'.github/workflows/plugins-release.yml'}else{'.github/workflows/module.yml'}
+            for($page=1;$page -le 10;$page++){
+                $runs=Invoke-RestMethod "$root/runs?branch=main&status=queued&per_page=100&page=$page" -Headers $headers -UserAgent 'Omni-Spot' -TimeoutSec 20
+                if($null -eq $runs.total_count){throw 'Run list unavailable'}
+                foreach($run in $runs.workflow_runs){
+                    $bundled=$repo -ceq 'Omniwright-Windows' -and $run.event -eq 'workflow_dispatch' -and $run.path -ceq '.github/workflows/windows.yml'
+                    if(!$bundled -and $run.path -cne $expected){continue}
+                    if($run.status -ne 'queued' -or $run.head_branch -cne 'main' -or $run.event -notin 'push','workflow_dispatch' -or $run.head_repository.id -ne $script:repoId){continue}
+                    if($run.head_sha -cnotmatch '^[a-f0-9]{40}$' -or $run.id -notmatch '^[1-9]\d*$' -or $run.run_attempt -notmatch '^[1-9]\d*$'){continue}
+                    $jobs=Invoke-RestMethod "$root/runs/$($run.id)/attempts/$($run.run_attempt)/jobs?per_page=100" -Headers $headers -UserAgent 'Omni-Spot' -TimeoutSec 20
+                    foreach($j in $jobs.jobs){
+                        if($j.status -ne 'queued' -or $j.head_branch -cne 'main' -or $j.head_sha -cne $run.head_sha -or $j.run_id -ne $run.id -or $j.run_attempt -ne $run.run_attempt){continue}
+                        if([string]$j.id -in $known -or $j.id -cnotmatch '^[1-9]\d{9,12}$' -or "omni-spot-$($j.run_id)-$($j.run_attempt)" -cnotin $j.labels){continue}
+                        $missed+=New-SpotEntry $repo $j
+                    }
+                }
+                if($page*100 -ge $runs.total_count){break}
+            }
+        }catch{Write-Warning "Queue reconciliation unavailable for $repo at line $($_.InvocationInfo.ScriptLineNumber)"}
+    }
+    foreach($entry in ($missed|Sort-Object queued,id)){
+        Add-SpotWork $entry
+        Write-Output "Reconciled GitHub job $($entry.repo) $($entry.id)"
+    }
+}
