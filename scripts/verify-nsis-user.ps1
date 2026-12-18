@@ -1,0 +1,68 @@
+param(
+    [Parameter(Mandatory)][string]$ExpectedSid,
+    [Parameter(Mandatory)][string]$NodeDirectory,
+    [switch]$Preflight
+)
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ($identity.User.Value -ne $ExpectedSid -or $env:USERNAME -notmatch '^owqa[a-f0-9]{12}$' -or
+    ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Refusing to test outside the disposable standard user profile'
+}
+$env:PATH = "$NodeDirectory;$env:PATH"
+$env:RUNNER_TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+New-Item -ItemType Directory -Path $env:RUNNER_TEMP -Force | Out-Null
+Start-Transcript -LiteralPath "artifacts/module-native/$env:USERNAME.log" | Out-Null
+try {
+    Write-Output "Running installed WebView2 checks as $env:USERNAME"
+    if ($Preflight) {
+        if (!(Test-Path "Registry::HKEY_USERS\$ExpectedSid") -or
+            !(Test-Path "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe")) {
+            throw 'Missing user registry or machine WebView2 runtime'
+        }
+        node -e "require('@playwright/test'); require('node:fs').accessSync('scripts/verify-modules-native.mjs')"
+        if ($LASTEXITCODE) { throw 'Cannot use the repository test tools' }
+        Write-Output 'Verified user profile, WebView2 runtime and Playwright access'
+        Stop-Transcript | Out-Null
+        return
+    }
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prompt Router'
+    $target = Join-Path $env:RUNNER_TEMP 'Omniwright-test'
+    if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $target)) {
+        throw 'Refusing to replace an existing installation'
+    }
+    $release = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+    $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+    $setup = (Resolve-Path -LiteralPath "$release/bundle/nsis/Omniwright_$($version)_x64-setup.exe").Path
+    $hash = node scripts/nsis-hash.mjs "$release/omniwright.exe"
+    if ($LASTEXITCODE -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Cannot predict NSIS payload hash' }
+    $binary = Join-Path $target 'omniwright.exe'
+    $uninstall = Join-Path $target 'uninstall.exe'
+    function Invoke-InstallerCheck($Path, $Arguments) {
+        $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru -Wait
+        if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
+    }
+    foreach ($mode in '/S', '/S /UPDATE') {
+        Invoke-InstallerCheck $setup "$mode /D=$target"
+        $entry = Get-ItemProperty -LiteralPath $key
+        if ($entry.DisplayVersion -ne $version) { throw "NSIS version mismatch for $mode" }
+        if ($entry.InstallLocation.Trim('"') -ne $target) { throw "NSIS location mismatch for $mode" }
+        $actual = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+        if ($actual -ne $hash) { throw "NSIS $mode expected SHA256 $hash, found $actual" }
+        Write-Output "Verified NSIS $mode $version SHA256 $hash"
+    }
+    try {
+        node scripts/verify-modules-native.mjs --installed --release --software-gpu --live-download
+        if ($LASTEXITCODE) { throw 'Installed desktop verification failed' }
+    } finally {
+        Invoke-InstallerCheck $uninstall '/S'
+        if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key)) {
+            throw 'NSIS left the application or registration installed'
+        }
+        Write-Output 'Verified NSIS removal'
+    }
+    Stop-Transcript | Out-Null
+} catch {
+    Write-Output $_.Exception.Message
+    throw
+}

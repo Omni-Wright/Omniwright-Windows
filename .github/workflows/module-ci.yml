@@ -236,6 +236,9 @@ jobs:
           OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
           R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
         run: node scripts/fetch-modules.mjs
+      - name: Verify disposable Windows user and WebView2 before compilation
+        if: runner.os == 'Windows'
+        run: ./scripts/verify-nsis-ci.ps1 -Preflight
       - name: Build the desktop installer with verified R2 packs
         env:
           CI_PRODUCT: all
