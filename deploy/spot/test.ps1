@@ -66,7 +66,7 @@ function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
     function Set-SpotStage { $stateFixture.cleanups++ }
     function Invoke-SpotArm($Path,$Method='GET',$Payload) {
         if ($Method -eq 'POST') {
-            $expected=if($Windows -and !$stateFixture.fallback){'Standard_D4ads_v5'}else{'Standard_D4as_v7'}
+            $expected=if($Windows -and !$stateFixture.fallback){'Standard_F4ads_v7'}else{'Standard_D4as_v7'}
             if ($Path -notmatch '/validate[?]' -or $Payload.properties.parameters.size.value -ne $expected){throw 'Incorrect preflight'}
             if($Scenario -eq 'capacity' -and !$stateFixture.fallback){
                 $stateFixture.fallback=$true
@@ -79,7 +79,7 @@ function Test-Owner($Scenario, $ExpectedCleanup, $Windows=$true) {
             return @{}
         }
         if ($Method -eq 'PUT') {
-            $expected = if($Scenario -eq 'waiting'){'Standard_E2as_v5'}elseif($Windows -and !$stateFixture.fallback){'Standard_D4ads_v5'}else{'Standard_D4as_v7'}
+            $expected = if($Scenario -eq 'waiting'){'Standard_E2as_v5'}elseif($Windows -and !$stateFixture.fallback){'Standard_F4ads_v7'}else{'Standard_D4as_v7'}
             if($Scenario -eq 'busy' -or $Payload.properties.parameters.size.value -ne $expected -or $Payload.properties.parameters.windows.value -ne $Windows){throw 'Unexpected VM request'}
             $owner = $Payload.properties.parameters.controller.value
             if ($Scenario -in 'conflict','superseded') { $owner = 'another-controller' }

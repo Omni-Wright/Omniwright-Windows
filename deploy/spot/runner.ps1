@@ -150,9 +150,9 @@ $template=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('VM_TEMPL
 $controller=$Item.controller
 $payload=@{properties=@{mode='Incremental';template=$template;parameters=@{controller=@{value=$controller};name=@{value=$name};adminPassword=@{value=('Ow!9'+[guid]::NewGuid().ToString('N'))};windows=@{value=$windows};size=@{value=$size}}}}
 if($size -eq 'Standard_D4as_v7'){
-    # Same Spot core limit, with a local 150 GiB resource disk for Windows setup.
+    # Four physical cores with an ephemeral NVMe OS disk for Windows builds.
     if($windows){
-        $size='Standard_D4ads_v5'
+        $size='Standard_F4ads_v7'
         $payload.properties.parameters.size.value=$size
     }
     # Validate without creating resources. Do not downgrade when an approved quota is busy.

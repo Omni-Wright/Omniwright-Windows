@@ -20,7 +20,7 @@
       "type": "string",
       "allowedValues": [
         "Standard_D4as_v7",
-        "Standard_D4ads_v5",
+        "Standard_F4ads_v7",
         "Standard_D8as_v7",
         "Standard_E2as_v5"
       ]
@@ -176,10 +176,10 @@
             "name": "[concat(variables('vmName'),'-os')]",
             "createOption": "FromImage",
             "diskSizeGB": "[if(parameters('windows'),128,64)]",
-            "caching": "[if(equals(parameters('size'),'Standard_D4ads_v5'),'ReadOnly','ReadWrite')]",
-            "diffDiskSettings": "[if(equals(parameters('size'),'Standard_D4ads_v5'),createObject('option','Local','placement','ResourceDisk'),json('null'))]",
+            "caching": "[if(equals(parameters('size'),'Standard_F4ads_v7'),'ReadOnly','ReadWrite')]",
+            "diffDiskSettings": "[if(equals(parameters('size'),'Standard_F4ads_v7'),createObject('option','Local','placement','NvmeDisk'),json('null'))]",
             "managedDisk": {
-              "storageAccountType": "[if(equals(parameters('size'),'Standard_D4ads_v5'),'Standard_LRS','StandardSSD_LRS')]"
+              "storageAccountType": "[if(equals(parameters('size'),'Standard_F4ads_v7'),'Standard_LRS','StandardSSD_LRS')]"
             },
             "deleteOption": "Delete"
           }

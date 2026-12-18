@@ -244,11 +244,18 @@ jobs:
         env:
           CI_PRODUCT: all
         run: |
-          npm run providers:catalog
-          if ($LASTEXITCODE) { throw 'Provider catalog failed' }
-          npm run build:prepared
-          if ($LASTEXITCODE) { throw 'Desktop assets failed' }
-          npx --no-install vite build --mode editor-ci
+          $fetch = Start-Process -FilePath (Get-Command cargo.exe).Source -WorkingDirectory (Get-Location).Path -ArgumentList 'fetch --locked --target x86_64-pc-windows-msvc' -WindowStyle Hidden -PassThru
+          try {
+            npm run providers:catalog
+            if ($LASTEXITCODE) { throw 'Provider catalog failed' }
+            npm run build:prepared
+            if ($LASTEXITCODE) { throw 'Desktop assets failed' }
+            npx --no-install vite build --mode editor-ci
+            if ($LASTEXITCODE) { throw 'Editor test bundle failed' }
+          } finally {
+            $fetch.WaitForExit()
+          }
+          if ($fetch.ExitCode) { throw "Cargo fetch failed with exit code $($fetch.ExitCode)" }
       - name: Verify all editor engines, design workers and native workspace tests
         env:
           OMNIWRIGHT_EDITOR_FIXTURE: "1"
