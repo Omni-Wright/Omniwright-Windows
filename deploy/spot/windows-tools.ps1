@@ -3,7 +3,14 @@ $ProgressPreference='SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
 $root='C:\OmniwrightCI'
 New-Item -ItemType Directory -Path $root -Force | Out-Null
-function Download($url,$path){ & curl.exe --fail --location --retry 3 --silent --show-error --output $path $url; if($LASTEXITCODE){throw "Download failed: $url"} }
+function Download($url,$path){
+ for($attempt=1;$attempt -le 4;$attempt++){
+  & curl.exe --fail --location --connect-timeout 20 --max-time 240 --silent --show-error --output $path $url
+  if(!$LASTEXITCODE){return}
+  if($attempt -eq 4){throw "Download failed ($LASTEXITCODE): $url"}
+  Start-Sleep -Seconds (2 * $attempt)
+ }
+}
 function Install($path,$arguments){$p=Start-Process -FilePath $path -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru; if($p.ExitCode -notin 0,3010,1641){throw "Installer failed: $path exit=$($p.ExitCode)"}}
 function Assert-MicrosoftSigned($path){$sig=Get-AuthenticodeSignature $path; if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation'){throw "Invalid Microsoft signature: $path"}}
  $psRelease=Invoke-RestMethod 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest'
@@ -29,9 +36,8 @@ function Assert-MicrosoftSigned($path){$sig=Get-AuthenticodeSignature $path; if(
  $env:RUSTUP_HOME="$root\rustup"; $env:CARGO_HOME="$root\cargo"
  [Environment]::SetEnvironmentVariable('RUSTUP_HOME',$env:RUSTUP_HOME,'Machine')
  [Environment]::SetEnvironmentVariable('CARGO_HOME',$env:CARGO_HOME,'Machine')
- Download 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe' "$root\rustup-init.exe"
- Download 'https://static.rust-lang.org/rustup/dist/x86_64-pc-windows-msvc/rustup-init.exe.sha256' "$root\rustup-init.sha256"
- $expected=(Get-Content "$root\rustup-init.sha256" -Raw).Trim().Split(' ')[0]
+ Download 'https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-pc-windows-msvc/rustup-init.exe' "$root\rustup-init.exe"
+ $expected='0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b'
  if((Get-FileHash "$root\rustup-init.exe" -Algorithm SHA256).Hash -ne $expected){throw 'Rustup checksum mismatch'}
  & "$root\rustup-init.exe" -y --default-host x86_64-pc-windows-msvc --default-toolchain stable --profile minimal --component rustfmt --target wasm32-unknown-unknown
  if($LASTEXITCODE){throw 'Rust installation failed'}
@@ -39,16 +45,6 @@ function Assert-MicrosoftSigned($path){$sig=Get-AuthenticodeSignature $path; if(
  $extra=@("$root\cargo\bin",'C:\Program Files\PowerShell\7','C:\Program Files\Git\cmd','C:\Program Files\nodejs','C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin','C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja')
  [Environment]::SetEnvironmentVariable('Path',(($extra+$machinePath.Split(';')|Select-Object -Unique)-join ';'),'Machine')
  $env:Path=[Environment]::GetEnvironmentVariable('Path','Machine')
-if(!(Get-Command aws -ErrorAction SilentlyContinue)){
- $msi=Join-Path $env:TEMP 'Omniwright-AWSCLIV2.msi'
- & curl.exe --fail --location --retry 2 --silent --show-error --output $msi 'https://awscli.amazonaws.com/AWSCLIV2.msi'
- if($LASTEXITCODE){throw 'AWS CLI download failed'}
- $sig=Get-AuthenticodeSignature $msi
- if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Amazon Web Services'){throw "AWS CLI signature check failed: $($sig.Status), $($sig.SignerCertificate.Subject)"}
- $install=Start-Process -FilePath msiexec.exe -ArgumentList @('/i',$msi,'/quiet','/norestart') -WindowStyle Hidden -Wait -PassThru
- if($install.ExitCode -notin 0,3010){throw "AWS CLI install failed: $($install.ExitCode)"}
-}
-& 'C:\Program Files\Amazon\AWSCLIV2\aws.exe' --version
 "Disk free GB: $([math]::Round((Get-PSDrive C).Free/1GB))"
 
 # Actions uses Git's tar for caches. Keep Windows tools first and let tar find gzip.
@@ -58,5 +54,5 @@ $env:Path+=";$gitBin"
 if($LASTEXITCODE){throw 'Git tar could not create an Actions cache archive'}
 "PATH=$env:Path" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-"$root\cargo\bin","C:\Program Files\PowerShell\7","C:\Program Files\Git\cmd","C:\Program Files\Amazon\AWSCLIV2","C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin","C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+"$root\cargo\bin","C:\Program Files\PowerShell\7","C:\Program Files\Git\cmd","C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin","C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 "RUSTUP_HOME=$root\rustup","CARGO_HOME=$root\cargo" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
