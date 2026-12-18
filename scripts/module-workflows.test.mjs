@@ -42,9 +42,10 @@ test("main builds one portable plugin without publishing from pull requests", ()
     /design:prepare|rust-cache|windows-latest|ubuntu-latest/,
   );
   assert(template.includes("OMNIWRIGHT_CI_CHROMIUM=1"));
-  const preflight = template.indexOf("run: ./scripts/verify-nsis-ci.ps1 -Preflight");
+  const nsis = "shell: powershell\n        run: ./scripts/verify-nsis-ci.ps1";
+  const preflight = template.indexOf(nsis + " -Preflight");
   assert(preflight >= 0 && preflight < template.indexOf("npm run desktop:build"));
-  const lifecycle = template.indexOf("run: ./scripts/verify-nsis-ci.ps1\n");
+  const lifecycle = template.indexOf(nsis + "\n");
   assert(lifecycle > template.indexOf("npm run desktop:build"));
   assert(lifecycle < template.indexOf("node scripts/verify-desktop-ci.mjs"));
   assert.match(template, /env.CARGO_HOME .*\/registry/);

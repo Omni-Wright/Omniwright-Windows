@@ -7,12 +7,6 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
 }
 
 # WebView2 rejects SYSTEM. Give the current-user installer a real HKCU and profile.
-if ($PSVersionTable.PSEdition -eq 'Core') {
-    $options = if ($Preflight) { @('-Preflight') } else { @() }
-    & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath @options
-    if ($LASTEXITCODE) { throw 'NSIS lifecycle failed' }
-    return
-}
 $name = 'owqa' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $password = [guid]::NewGuid().ToString('N') + 'aA!1'
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
