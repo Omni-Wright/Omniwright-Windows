@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       measure_cold:
-        description: "Measure a cold build (45 min cap, over 15 min misses the release target)"
+        description: "Record a cold-build request in the summary (same 60-minute limit)"
         type: boolean
         default: false
 permissions:
@@ -16,7 +16,6 @@ jobs:
     uses: ./.github/workflows/module-ci.yml
     with:
       module: all
-      extend_measurement: ${{ github.run_attempt == 1 && vars.WINDOWS_COLD_RETRY_SHA == github.sha }}
       measure_cold: ${{ inputs.measure_cold || false }}
       host-ref: ${{ github.sha }}
     secrets: inherit

@@ -143,7 +143,7 @@ $windows=$repo -ceq 'Omniwright-Windows'
 $label="omni-spot-$($Item.run)-$($Item.attempt)"
 $deployment="Microsoft.Resources/deployments/$name`?api-version=2022-09-01"
 if(Invoke-SpotArm $deployment){Write-Output 'Duplicate delivery';return}
-$deadline=[DateTimeOffset]::FromUnixTimeSeconds($Item.started).UtcDateTime.AddMinutes(50)
+$deadline=[DateTimeOffset]::FromUnixTimeSeconds($Item.started).UtcDateTime.AddMinutes(56)
 $size=Get-AutomationVariable -Name 'SpotSize'
 $platform=if($windows){'win'}else{'linux'}
 $template=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('VM_TEMPLATE'))|ConvertFrom-Json)

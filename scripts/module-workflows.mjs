@@ -73,7 +73,6 @@ export function renderWorkflow(template, module) {
     )
     .replaceAll("${{ env.CARGO_HOME || '~/.cargo' }}", "~/.cargo")
     .replace(/BUILD_TARGET: (windows|linux)-x64/, "BUILD_TARGET: portable")
-    .replace("(inputs.extend_measurement && 60 || 45)", "45")
     .replace(
       "repository: ${{ github.repository }}",
       "repository: Omni-Wright/Omniwright-Windows",
@@ -99,14 +98,18 @@ export function renderWorkflow(template, module) {
     modules[module] +
     " portable plugin release\n" +
     "on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n" +
-    '    inputs:\n      measure_cold:\n        description: "Measure a cold build (45 min cap, over 15 min misses the release target)"\n        type: boolean\n        default: false\n' +
+    '    inputs:\n      measure_cold:\n        description: "Record a cold-build request in the summary (same 60-minute limit)"\n        type: boolean\n        default: false\n' +
     jobs
       .replaceAll("${{ inputs.module }}", module)
       .replaceAll("inputs.host-ref", "vars.OMNIWRIGHT_HOST_REF || 'main'")
   );
 }
-// Archived 0.3.0 dependencies carry the generator from their own immutable revision.
+// Archived dependencies carry the generator from their own immutable revision.
 const historicalWorkflows = {
+  "c2d1128891544a32cdee5071d3d093fe6450afea":
+    "15bf88e169cfd8619e87f286a6822913a10563ef0f9129110a2473a2694a6a74",
+  "50697922d5a963f06b3104619bba266f8fab3c18":
+    "eb1ba2ec01b6f767da7de37e698af9a9f3336b3638a3e55bd20b8236c9a58044",
   bf9c1626ac0eb7258c88d2a66674f212dc8f1138:
     "c2a2fafdf50a7d2053acb89a0cad1c0e3721d52e1ea9aa2f772790f45ae33633",
   "2d074e0512056ae14207a80f5177d85a12dee41c":

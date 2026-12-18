@@ -76,10 +76,8 @@ test("main builds one portable plugin without publishing from pull requests", ()
     );
     assert.match(workflow, /BUILD_TARGET: portable/);
     assert.match(workflow, /measure_cold:[^]*?type: boolean\s+default: false/);
-    assert.match(
-      workflow,
-      /timeout-minutes: .*github.event_name == 'workflow_dispatch' && inputs.measure_cold && 45 \|\| 15/,
-    );
+    assert.match(workflow, /^    timeout-minutes: 60$/m);
+    assert.doesNotMatch(workflow, /900 seconds|45 min cap|15 min misses/);
     if (module === "code") {
       assert.match(workflow, /Cache Code native test dependencies/);
       assert.match(

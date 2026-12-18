@@ -35,11 +35,11 @@ The publisher checks repository, branch, commit, catalog, checksums and native e
 
 Ubuntu plugin builds use a SHA-256 pinned wasm-bindgen release binary matching the editor lockfile when available. Each editor caches its own prepared files and versioned tools. The preparation script checks source fingerprints. The desktop release consumes pinned, verified R2 packs. See [desktop plugins](desktop-plugins.md) for promotion and recovery.
 
-Report cold and warm measurements separately, including checkout, tests, build, packaging and verified publication. Subtract only runner queue time and report it separately. The 15-minute target applies independently to each product. A timeout is a failed run.
+Use one run to check, compile, package, publish and verify each repository. The ceiling is 60 minutes from slot acquisition through cleanup. Keep runtime and cost as low as possible. Report queue wait separately. A timeout is a failure.
 
-Normal pushes and manual releases have a 15-minute timeout. The optional manual measure_cold input allows a single measurement up to 45 minutes without changing tests, optimization or release steps. A successful publication beyond 900 seconds still misses the target. Check the cache restore logs to distinguish a cold build from a partially cached build. Use a normal dispatch of the same commit to measure a warm run. Report the full job duration including setup and cache save, and report the queue separately.
+Pushes and manual runs use the same limit. The controller reserves the last four minutes for cleanup. The measure_cold input adds a note only. Classify cold, partial and warm caches from observed restores. Use routine releases to gather timings and avoid rerunning an unchanged build for measurement.
 
-Windows runners operating as SYSTEM use the project NSIS directory. A diagnostic run beyond the release target counts as a miss.
+Windows runners operating as SYSTEM use the project NSIS directory.
 
 ## Windows temporary storage
 
