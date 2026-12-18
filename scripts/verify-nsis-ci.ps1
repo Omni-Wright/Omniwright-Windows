@@ -21,6 +21,8 @@ try {
     if ($sid -notin (Get-LocalGroupMember -Group $users).SID.Value) {
         Add-LocalGroupMember -Group $users -Member $user
     }
+    # Server 2025 grants batch logon to Performance Log Users. Keep the task non-admin.
+    Add-LocalGroupMember -Group (Get-LocalGroup -SID 'S-1-5-32-559') -Member $user
     & icacls.exe $output.FullName /grant "*$($sid):(OI)(CI)M" | Out-Null
     if ($LASTEXITCODE) { throw 'Cannot grant access to native evidence directory' }
     $arguments = '-NoProfile -NonInteractive -File "{0}" -ExpectedSid "{1}" -NodeDirectory "{2}"' -f $script,$sid,$nodeDir
@@ -34,7 +36,9 @@ try {
             Start-Sleep -Seconds 2
             $task = Get-ScheduledTask -TaskName $name
             $info = Get-ScheduledTaskInfo -TaskName $name
-            if ((Get-Date) -gt $deadline) { throw 'Installed desktop checks timed out' }
+            if ((Get-Date) -gt $deadline) {
+                throw "Installed desktop checks timed out. State $($task.State), task result $($info.LastTaskResult)"
+            }
         } while ($task.State -in 'Running','Queued' -or $info.LastTaskResult -eq 267011)
         if ($info.LastTaskResult -ne 0 -or !(Test-Path -LiteralPath $log) -or
             (!$Preflight -and !(Test-Path -LiteralPath 'artifacts/module-native/result.json'))) {
