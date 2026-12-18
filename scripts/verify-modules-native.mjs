@@ -42,30 +42,48 @@ async function start() {
     page = await openWebKit(binary, profile, errors);
     browser = page;
   } else {
+    const installed = process.argv.includes("--installed");
+    const userData = installed
+      ? join(process.env.RUNNER_TEMP, profile + "-webview")
+      : undefined;
+    if (installed) mkdirSync(userData, { recursive: true });
     child = spawn(binary, [], {
       env: {
         ...process.env,
         OMNIWRIGHT_PROFILE: profile,
+        ...(installed ? { WEBVIEW2_USER_DATA_FOLDER: userData } : {}),
         WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${process.argv.includes("--software-gpu") ? "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu " : ""}--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
       },
       windowsHide: true,
       stdio: "inherit",
     });
+    let startup = "waiting for the WebView2 endpoint";
     await expect
       .poll(
         async () => {
-          if (child.exitCode !== null) throw Error("QA desktop exited");
+          if (child.exitCode !== null)
+            throw Error("QA desktop exited with code " + child.exitCode);
           try {
-            return (
-              await (await fetch(`http://127.0.0.1:${port}/json`)).json()
-            ).some((t) => t.url.includes("tauri.localhost"));
-          } catch {
+            const response = await fetch(`http://127.0.0.1:${port}/json`, {
+              signal: AbortSignal.timeout(3000),
+            });
+            startup = "HTTP " + response.status;
+            const targets = await response.json();
+            startup += ", targets " + targets.length;
+            return targets.some((t) => t.url.includes("tauri.localhost"));
+          } catch (error) {
+            startup = error.cause?.code ?? error.name;
             return false;
           }
         },
         { timeout: 60000 },
       )
-      .toBe(true);
+      .toBe(true)
+      .catch((error) => {
+        const initialized = installed && existsSync(join(userData, "EBWebView"));
+        console.error("WebView2 startup", { startup, installed, initialized });
+        throw error;
+      });
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     // WebView2 can advertise its target before Playwright sees the first navigation.
     await expect
