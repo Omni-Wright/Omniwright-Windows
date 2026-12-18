@@ -25,6 +25,18 @@ test("main builds one portable plugin without publishing from pull requests", ()
     /design:prepare|rust-cache|windows-latest|ubuntu-latest/,
   );
   assert(template.includes("OMNIWRIGHT_CI_CHROMIUM=1"));
+  const lifecycle = template.indexOf("run: ./scripts/verify-nsis-ci.ps1");
+  assert(lifecycle > template.indexOf("npm run desktop:build"));
+  assert(lifecycle < template.indexOf("node scripts/verify-desktop-ci.mjs"));
+  assert.match(template, /env.CARGO_HOME .*\/registry/);
+  assert.match(
+    template,
+    /cache-hit == 'true'[^]*?npm ls --all[^]*?OMNIWRIGHT_VALIDATED_TREE=1/,
+  );
+  assert.match(
+    template,
+    /key: installed-.*runner.arch.*js-tools.outputs.node.*js-tools.outputs.npm.*package-lock.json.*github.sha/,
+  );
   assert.match(
     template,
     /playwright install chromium[^]*?npm run desktop:build/,
@@ -102,6 +114,26 @@ test("main builds one portable plugin without publishing from pull requests", ()
 });
 
 import { verifyDesktop } from "./verify-desktop-ci.mjs";
+
+test("Windows leaves capacity for Chromium and Vite during Rust tests", async () => {
+  const env = { OMNIWRIGHT_CI_CHROMIUM: "1", CARGO_BUILD_JOBS: "4" };
+  const lanes = [];
+  await verifyDesktop({
+    cpus: 4,
+    memory: 16 * 1024 ** 3,
+    env,
+    execute: async (_, exe, args, settings) => {
+      lanes.push([exe === "cargo", settings.CARGO_BUILD_JOBS]);
+    },
+  });
+  assert.deepEqual(lanes, [
+    [false, "4"],
+    [true, "2"],
+    [false, "4"],
+    [false, "4"],
+    [false, "4"],
+  ]);
+});
 
 test("desktop verification overlaps Rust and editors only with enough resources", async () => {
   const checks = [];

@@ -68,9 +68,10 @@ export function renderWorkflow(template, module) {
   const jobs = template
     .slice(start)
     .replace(
-      /      # BEGIN host preflight[^]*?      # END host preflight\n/,
+      /      # BEGIN host preflight[^]*?      # END host preflight\n/g,
       "",
     )
+    .replaceAll("${{ env.CARGO_HOME || '~/.cargo' }}", "~/.cargo")
     .replace(/BUILD_TARGET: (windows|linux)-x64/, "BUILD_TARGET: portable")
     .replace("(inputs.extend_measurement && 60 || 45)", "45")
     .replace(

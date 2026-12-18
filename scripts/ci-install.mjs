@@ -133,7 +133,12 @@ export function installDependencies(root) {
   const target = join(root, "node_modules");
   if (existsSync(target) && lstatSync(target).isSymbolicLink())
     throw Error("Host dependencies must be a real directory");
-  install(root);
+  if (
+    process.env.OMNIWRIGHT_VALIDATED_TREE !== "1" ||
+    process.env.GITHUB_REPOSITORY !== "Omni-Wright/Omniwright-Windows" ||
+    !existsSync(join(target, ".package-lock.json"))
+  )
+    install(root);
   const host = contract(root);
   for (const name of ["Code", "UIUX", "Image", "Video"]) {
     const directory = resolve(root, `../Omniwright-${name}`);

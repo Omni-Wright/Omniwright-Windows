@@ -163,14 +163,41 @@ jobs:
         uses: actions/cache@v5
         with:
           path: |
-            ~/.cargo/registry
-            ~/.cargo/git
+            ${{ env.CARGO_HOME || '~/.cargo' }}/registry
+            ${{ env.CARGO_HOME || '~/.cargo' }}/git
           key: rust-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
       - name: Use available build CPU and memory
         run: node scripts/ci-resources.mjs
+      # BEGIN host preflight
+      - name: Identify Windows dependency toolchain
+        id: js-tools
+        run: |
+          "node=$(node -v)" >> $env:GITHUB_OUTPUT
+          "npm=$(npm -v)" >> $env:GITHUB_OUTPUT
+      - name: Restore exact Windows installation
+        id: js-tree
+        uses: actions/cache/restore@v5
+        with:
+          path: Omniwright/node_modules
+          key: installed-${{ runner.os }}-${{ runner.arch }}-${{ steps.js-tools.outputs.node }}-${{ steps.js-tools.outputs.npm }}-${{ hashFiles('Omniwright/package-lock.json', 'Omniwright/package.json', 'Omniwright/.npmrc') }}-${{ github.sha }}
+      - name: Validate restored dependencies
+        if: steps.js-tree.outputs.cache-hit == 'true'
+        run: |
+          npm ls --all
+          if ($LASTEXITCODE) { throw 'Invalid cached dependency tree' }
+          "OMNIWRIGHT_VALIDATED_TREE=1" >> $env:GITHUB_ENV
+      # END host preflight
       - name: Install locked JavaScript dependencies
         run: node scripts/ci-install.mjs
+      # BEGIN host preflight
+      - name: Save locked Windows installation before compilation
+        if: steps.js-tree.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: Omniwright/node_modules
+          key: ${{ steps.js-tree.outputs.cache-primary-key }}
+      # END host preflight
       - name: Install OS test browser
         if: runner.os == 'Linux'
         shell: bash
@@ -217,15 +244,17 @@ jobs:
         env:
           CI_PRODUCT: all
         run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
+      - name: Verify Windows installation, update, native modules and removal
+        if: runner.os == 'Windows'
+        run: ./scripts/verify-nsis-ci.ps1
       - name: Install native WebKit test driver
         if: runner.os == 'Linux'
         run: if (!(Get-Command tauri-driver -ErrorAction SilentlyContinue)) { cargo install tauri-driver --locked }
       - name: Verify all editor engines, design workers and native workspace tests
         run: node scripts/verify-desktop-ci.mjs
       - name: Verify optional modules in the release desktop
-        run: |
-          if ($IsLinux) { dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download }
-          else { ./scripts/verify-nsis-ci.ps1 }
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download
       # END desktop build
       - name: Prepare verified R2 build payload
         env:

@@ -7,6 +7,8 @@ import { gzipSync } from "node:zlib";
 import { relative, resolve, sep } from "node:path";
 const publicRoot = fileURLToPath(new URL("./public", import.meta.url));
 const product = process.env.CI_PRODUCT;
+const editorCheck = process.env.OMNIWRIGHT_CI_CHROMIUM === "1";
+const fixture = "scripts/design-studio-fixture.tsx";
 const editorRoots: Record<string, string> = {
   "design-engine": "uiux",
   "graphics-engines": "image",
@@ -26,6 +28,15 @@ const engines = Object.keys(
 export default defineConfig(({ command }) => ({
   plugins: [
     solid(),
+    // All four sequential browser checks load the same fixture on different ports.
+    editorCheck && {
+      name: "shared-editor-check-cache",
+      apply: "serve",
+      config: () => ({
+        cacheDir: "node_modules/.vite-editor-ci",
+        server: { forwardConsole: false },
+      }),
+    },
     {
       name: "supported-public-engines",
       configureServer(server) {
@@ -95,7 +106,7 @@ export default defineConfig(({ command }) => ({
     },
   ],
   build: { copyPublicDir: false, manifest: true },
-  optimizeDeps: { entries: ["index.html"] },
+  optimizeDeps: { entries: [editorCheck ? fixture : "index.html"] },
   resolve: {
     dedupe: ["solid-js"],
     alias: [
@@ -171,16 +182,19 @@ export default defineConfig(({ command }) => ({
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,
-    watch: {
-      ignored: [
-        "**/src-tauri/**",
-        "**/.tools/**",
-        "**/graphify-out/**",
-        "**/vendor/**",
-        "**/artifacts/**",
-        "**/dist/**",
-      ],
-    },
+    warmup: editorCheck ? { clientFiles: [fixture] } : undefined,
+    watch: editorCheck
+      ? null
+      : {
+          ignored: [
+            "**/src-tauri/**",
+            "**/.tools/**",
+            "**/graphify-out/**",
+            "**/vendor/**",
+            "**/artifacts/**",
+            "**/dist/**",
+          ],
+        },
   },
   clearScreen: false,
 }));
