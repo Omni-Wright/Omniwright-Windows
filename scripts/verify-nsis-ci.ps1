@@ -12,7 +12,8 @@ if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $target)) {
 $release = 'src-tauri/target/x86_64-pc-windows-msvc/release'
 $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
 $setup = (Resolve-Path -LiteralPath "$release/bundle/nsis/Omniwright_$($version)_x64-setup.exe").Path
-$hash = (Get-FileHash -LiteralPath "$release/omniwright.exe").Hash
+$hash = node scripts/nsis-hash.mjs "$release/omniwright.exe"
+if ($LASTEXITCODE -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Cannot predict NSIS payload hash' }
 $binary = Join-Path $target 'omniwright.exe'
 $uninstall = Join-Path $target 'uninstall.exe'
 function Invoke-InstallerCheck($Path, $Arguments) {
@@ -22,10 +23,10 @@ function Invoke-InstallerCheck($Path, $Arguments) {
 foreach ($mode in '/S', '/S /UPDATE') {
     Invoke-InstallerCheck $setup "$mode /D=$target"
     $entry = Get-ItemProperty -LiteralPath $key
-    if ($entry.DisplayVersion -ne $version -or $entry.InstallLocation.Trim('"') -ne $target -or
-        (Get-FileHash -LiteralPath $binary).Hash -ne $hash) {
-        throw 'Unexpected installed version, location or executable'
-    }
+    if ($entry.DisplayVersion -ne $version) { throw "NSIS version mismatch for $mode" }
+    if ($entry.InstallLocation.Trim('"') -ne $target) { throw "NSIS location mismatch for $mode" }
+    $actual = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+    if ($actual -ne $hash) { throw "NSIS $mode expected SHA256 $hash, found $actual" }
     Write-Output "Verified NSIS $mode $version SHA256 $hash"
 }
 try {

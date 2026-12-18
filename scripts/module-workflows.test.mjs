@@ -1,11 +1,28 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { nsisHash } from "./nsis-hash.mjs";
 import {
   moduleWorkflows,
   modules,
   renderWorkflow,
 } from "./module-workflows.mjs";
+test("NSIS hashes the whole payload with only the bundle tag changed", () => {
+  const prefix = "__TAURI_BUNDLE_TYPE_VAR_";
+  const before = Buffer.from("MZ" + prefix + "NSS" + prefix + "UNK\0tail");
+  const installed = Buffer.from("MZ" + prefix + "NSS" + prefix + "NSS\0tail");
+  const expected = createHash("sha256").update(installed).digest("hex");
+  assert.equal(nsisHash(before), expected);
+  assert.throws(() => nsisHash(installed), /one unbundled/);
+  assert.throws(
+    () => nsisHash(Buffer.concat([before, before])),
+    /one unbundled/,
+  );
+  before[0] ^= 1;
+  assert.notEqual(nsisHash(before), expected);
+});
+
 test("main builds one portable plugin without publishing from pull requests", () => {
   moduleWorkflows();
   const template = readFileSync(
@@ -31,12 +48,16 @@ test("main builds one portable plugin without publishing from pull requests", ()
   assert.match(template, /env.CARGO_HOME .*\/registry/);
   assert.match(
     template,
-    /cache-hit == 'true'[^]*?npm ls --all[^]*?OMNIWRIGHT_VALIDATED_TREE=1/,
+    /cache-matched-key != ''[^]*?npm ls --all[^]*?OMNIWRIGHT_VALIDATED_TREE=1/,
   );
   assert.match(
     template,
     /key: installed-.*runner.arch.*js-tools.outputs.node.*js-tools.outputs.npm.*package-lock.json.*github.sha/,
   );
+  const primary = template.match(
+    /key: (installed-.*)\$\{\{ github.sha \}\}/,
+  )[1];
+  assert(template.includes("restore-keys: " + primary + "\n"));
   assert.match(
     template,
     /playwright install chromium[^]*?npm run desktop:build/,

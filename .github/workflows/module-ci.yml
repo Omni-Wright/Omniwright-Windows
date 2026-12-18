@@ -181,8 +181,9 @@ jobs:
         with:
           path: Omniwright/node_modules
           key: installed-${{ runner.os }}-${{ runner.arch }}-${{ steps.js-tools.outputs.node }}-${{ steps.js-tools.outputs.npm }}-${{ hashFiles('Omniwright/package-lock.json', 'Omniwright/package.json', 'Omniwright/.npmrc') }}-${{ github.sha }}
+          restore-keys: installed-${{ runner.os }}-${{ runner.arch }}-${{ steps.js-tools.outputs.node }}-${{ steps.js-tools.outputs.npm }}-${{ hashFiles('Omniwright/package-lock.json', 'Omniwright/package.json', 'Omniwright/.npmrc') }}-
       - name: Validate restored dependencies
-        if: steps.js-tree.outputs.cache-hit == 'true'
+        if: steps.js-tree.outputs.cache-matched-key != ''
         run: |
           npm ls --all
           if ($LASTEXITCODE) { throw 'Invalid cached dependency tree' }
@@ -192,7 +193,7 @@ jobs:
         run: node scripts/ci-install.mjs
       # BEGIN host preflight
       - name: Save locked Windows installation before compilation
-        if: steps.js-tree.outputs.cache-hit != 'true'
+        if: steps.js-tree.outputs.cache-matched-key == ''
         uses: actions/cache/save@v5
         with:
           path: Omniwright/node_modules
