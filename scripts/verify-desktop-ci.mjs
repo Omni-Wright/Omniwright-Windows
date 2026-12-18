@@ -1,5 +1,5 @@
 // Browser checks use the built assets. Cargo builds and tests its own debug
-// target, so these two tasks can share the same one-job runner after packaging.
+// target, so both checks can run before the optimized installer build.
 import { spawn } from "node:child_process";
 import { availableParallelism, totalmem } from "node:os";
 import { resolve } from "node:path";

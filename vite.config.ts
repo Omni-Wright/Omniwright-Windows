@@ -7,7 +7,8 @@ import { gzipSync } from "node:zlib";
 import { relative, resolve, sep } from "node:path";
 const publicRoot = fileURLToPath(new URL("./public", import.meta.url));
 const product = process.env.CI_PRODUCT;
-const editorCheck = process.env.OMNIWRIGHT_CI_CHROMIUM === "1";
+const editorCheck = process.env.OMNIWRIGHT_EDITOR_FIXTURE === "1";
+const fixtureDir = "artifacts/editor-fixture";
 const fixture = "scripts/design-studio-fixture.tsx";
 const editorRoots: Record<string, string> = {
   "design-engine": "uiux",
@@ -25,17 +26,36 @@ const engines = Object.keys(
     ),
   ),
 );
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
+  define:
+    mode === "editor-ci"
+      ? { "process.env.NODE_ENV": '"production"' }
+      : undefined,
   plugins: [
     solid(),
-    // All four sequential browser checks load the same fixture on different ports.
+    // Serve the one collected bundle without a dev client or a cold dependency scan.
     editorCheck && {
-      name: "shared-editor-check-cache",
+      name: "compiled-editor-check",
       apply: "serve",
-      config: () => ({
-        cacheDir: "node_modules/.vite-editor-ci",
-        server: { forwardConsole: false },
-      }),
+      transformIndexHtml: {
+        order: "post",
+        handler(html) {
+          if (!html.includes(fixture)) return;
+          return '<html><head><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"></head><body><script type="module" src="/fixture.js"></script></body></html>';
+        },
+      },
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const path = req.url;
+          if (!path || !/^\/(fixture\.(js|css)|assets\/[\w-]+\.js)$/.test(path))
+            return next();
+          res.setHeader(
+            "Content-Type",
+            path.endsWith(".js") ? "text/javascript" : "text/css",
+          );
+          res.end(readFileSync(resolve(fixtureDir, path.slice(1))));
+        });
+      },
     },
     {
       name: "supported-public-engines",
@@ -52,6 +72,7 @@ export default defineConfig(({ command }) => ({
         });
       },
       writeBundle(output) {
+        if (mode === "editor-ci") return;
         const pdfRoot = fileURLToPath(
           new URL("./node_modules/pdfjs-dist/", import.meta.url),
         );
@@ -105,8 +126,23 @@ export default defineConfig(({ command }) => ({
       },
     },
   ],
-  build: { copyPublicDir: false, manifest: true },
-  optimizeDeps: { entries: [editorCheck ? fixture : "index.html"] },
+  build:
+    mode === "editor-ci"
+      ? {
+          outDir: fixtureDir,
+          copyPublicDir: false,
+          lib: {
+            entry: fixture,
+            formats: ["es"],
+            fileName: () => "fixture.js",
+            cssFileName: "fixture",
+          },
+          rolldownOptions: { output: { codeSplitting: false } },
+        }
+      : { copyPublicDir: false, manifest: true },
+  optimizeDeps: editorCheck
+    ? { noDiscovery: true }
+    : { entries: ["index.html"] },
   resolve: {
     dedupe: ["solid-js"],
     alias: [
@@ -182,7 +218,6 @@ export default defineConfig(({ command }) => ({
     host: "127.0.0.1",
     port: 1420,
     strictPort: true,
-    warmup: editorCheck ? { clientFiles: [fixture] } : undefined,
     watch: editorCheck
       ? null
       : {

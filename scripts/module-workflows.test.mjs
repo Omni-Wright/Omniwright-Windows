@@ -44,10 +44,26 @@ test("main builds one portable plugin without publishing from pull requests", ()
   assert(template.includes("OMNIWRIGHT_CI_CHROMIUM=1"));
   const nsis = "shell: powershell\n        run: ./scripts/verify-nsis-ci.ps1";
   const preflight = template.indexOf(nsis + " -Preflight");
-  assert(preflight >= 0 && preflight < template.indexOf("npm run desktop:build"));
+  assert(
+    preflight >= 0 && preflight < template.indexOf("npm run desktop:build"),
+  );
   const lifecycle = template.indexOf(nsis + "\n");
   assert(lifecycle > template.indexOf("npm run desktop:build"));
-  assert(lifecycle < template.indexOf("node scripts/verify-desktop-ci.mjs"));
+  const order = [
+    "node scripts/fetch-modules.mjs",
+    "npm run build:prepared",
+    "vite build --mode editor-ci",
+    'OMNIWRIGHT_EDITOR_FIXTURE: "1"',
+    "node scripts/verify-desktop-ci.mjs",
+    "npm run desktop:build",
+    nsis + "\n",
+    "node scripts/publish-modules.mjs --prepare",
+  ];
+  let previous = -1;
+  for (const step of order) {
+    assert(template.indexOf(step) > previous, step);
+    previous = template.indexOf(step);
+  }
   assert.match(template, /env.CARGO_HOME .*\/registry/);
   assert.match(
     template,

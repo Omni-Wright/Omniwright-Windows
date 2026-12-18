@@ -240,9 +240,20 @@ jobs:
           OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
           R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
         run: node scripts/fetch-modules.mjs
-      - name: Build the desktop installer with verified R2 packs
+      - name: Prepare Windows assets from the verified R2 packs
         env:
           CI_PRODUCT: all
+        run: |
+          npm run providers:catalog
+          if ($LASTEXITCODE) { throw 'Provider catalog failed' }
+          npm run build:prepared
+          if ($LASTEXITCODE) { throw 'Desktop assets failed' }
+          npx --no-install vite build --mode editor-ci
+      - name: Verify all editor engines, design workers and native workspace tests
+        env:
+          OMNIWRIGHT_EDITOR_FIXTURE: "1"
+        run: node scripts/verify-desktop-ci.mjs
+      - name: Build the desktop installer with verified R2 packs
         run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
       - name: Verify Windows installation, update, native modules and removal
         if: runner.os == 'Windows'
@@ -251,8 +262,6 @@ jobs:
       - name: Install native WebKit test driver
         if: runner.os == 'Linux'
         run: if (!(Get-Command tauri-driver -ErrorAction SilentlyContinue)) { cargo install tauri-driver --locked }
-      - name: Verify all editor engines, design workers and native workspace tests
-        run: node scripts/verify-desktop-ci.mjs
       - name: Verify optional modules in the release desktop
         if: runner.os == 'Linux'
         run: dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download

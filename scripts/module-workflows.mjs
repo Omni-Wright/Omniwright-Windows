@@ -106,6 +106,8 @@ export function renderWorkflow(template, module) {
 }
 // Archived dependencies carry the generator from their own immutable revision.
 const historicalWorkflows = {
+  b60a37690e72e2f9a29eb592b29e451ffb257ffd:
+    "a5aaaace5b03bd30f29e20a92ca77e7a12b1c61ec7751a165620992155f40e76",
   "c2d1128891544a32cdee5071d3d093fe6450afea":
     "15bf88e169cfd8619e87f286a6822913a10563ef0f9129110a2473a2694a6a74",
   "50697922d5a963f06b3104619bba266f8fab3c18":
