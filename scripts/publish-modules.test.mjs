@@ -86,10 +86,8 @@ function fixture(module = "code", linux = false) {
     SOURCE_REF: "refs/heads/main",
     BUILD_RUN_ID: "12345",
     BUILD_RUN_ATTEMPT: "1",
-    R2_ACCOUNT_ID: "d".repeat(32),
+    OMNI_API_TOKEN: "d".repeat(64),
     R2_BUCKET: "omniwright-modules",
-    AWS_ACCESS_KEY_ID: "fixture",
-    AWS_SECRET_ACCESS_KEY: "fixture",
   };
   const bodies = new Map();
   const objects = new Map(),

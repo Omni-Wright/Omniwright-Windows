@@ -115,7 +115,8 @@ test("main builds one portable plugin without publishing from pull requests", ()
     assert.match(workflow, /ref: .*vars.OMNIWRIGHT_HOST_REF/);
     assert.match(workflow, new RegExp(`RELEASE_MODULE: ${module}`));
     assert.match(workflow, /node scripts\/publish-modules.mjs --prepare/);
-    assert.match(workflow, /secrets.R2_SECRET_ACCESS_KEY/);
+    assert.match(workflow, /OMNI_API_TOKEN: .*secrets.OMNI_API_PUBLISH/);
+    assert.doesNotMatch(workflow, /AWS_SECRET_ACCESS_KEY|R2_SECRET_ACCESS_KEY/);
     assert.match(workflow, /repository: Omni-Wright\/Omniwright/);
     assert.match(workflow, /uses: actions\/create-github-app-token@v3/);
     assert.match(workflow, /permission-contents: read/);

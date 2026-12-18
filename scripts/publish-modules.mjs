@@ -247,28 +247,10 @@ export function prepareBuild({
   return manifest;
 }
 export function r2Options(env) {
-  for (const name of [
-    "AWS_ACCESS_KEY_ID",
-    "AWS_SECRET_ACCESS_KEY",
-    "R2_ACCOUNT_ID",
-    "R2_BUCKET",
-  ])
-    if (!env[name])
-      throw Error(
-        `Configure ${name} in this repository's r2-release environment`,
-      );
-  if (
-    !/^[a-f0-9]{32}$/.test(env.R2_ACCOUNT_ID) ||
-    !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(env.R2_BUCKET)
-  )
-    throw Error("Invalid R2 account or bucket");
-  return [
-    "--endpoint-url",
-    `https://${env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-    "--region",
-    "auto",
-    "--no-cli-pager",
-  ];
+  if (!/^[a-f0-9]{64}$/.test(env.OMNI_API_TOKEN ?? "") ||
+      env.R2_BUCKET !== "omniwright-modules")
+    throw Error("Missing scoped release API credential or unexpected bucket");
+  return [fileURLToPath(new URL("./release-api.mjs", import.meta.url))];
 }
 export function releaseRecord(manifest) {
   const product = manifest.module === "all" ? manifest.os : manifest.module;
@@ -379,7 +361,7 @@ export function publishModules({
     ].join("/");
   function head(key) {
     const previous = inspect(
-      "aws",
+      process.execPath,
       [
         ...common,
         "s3api",
@@ -397,7 +379,7 @@ export function publishModules({
       !/\(404\)|Not Found|NoSuchKey/.test(previous.stderr ?? "")
     )
       throw Error(
-        "Cannot inspect R2 objects; check AWS CLI and bucket permissions",
+        "Cannot inspect R2 objects; check release API and bucket permissions",
       );
     return undefined;
   }
@@ -407,7 +389,7 @@ export function publishModules({
   function readBack(key) {
     const path = join(directory, ".r2-verify");
     download(
-      "aws",
+      process.execPath,
       [
         ...common,
         "s3api",
@@ -430,7 +412,7 @@ export function publishModules({
     } else {
       try {
         upload(
-          "aws",
+          process.execPath,
           [
             ...common,
             "s3api",

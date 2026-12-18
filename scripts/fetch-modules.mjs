@@ -77,7 +77,7 @@ export function fetchModules(root, env = process.env, run = execFileSync) {
   mkdirSync(input, { recursive: true });
   const aws = (op, ...args) =>
     run(
-      "aws",
+      process.execPath,
       [
         ...options,
         "s3api",

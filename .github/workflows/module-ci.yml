@@ -233,9 +233,7 @@ jobs:
           restore-keys: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-
       - name: Fetch four portable plugins pinned by repositories.lock.json
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID || '45077f9e2f021d9b2e3335096b3fe5fc' }}
+          OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
           R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
         run: node scripts/fetch-modules.mjs
       - name: Build the desktop installer with verified R2 packs
@@ -275,9 +273,7 @@ jobs:
       # END desktop evidence
       - name: Automatically save verified binaries and module packs in R2
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID || '45077f9e2f021d9b2e3335096b3fe5fc' }}
+          OMNI_API_TOKEN: ${{ secrets.OMNI_API_PUBLISH }}
           R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
           RELEASE_MODULE: ${{ inputs.module }}
           SOURCE_REPOSITORY: ${{ github.repository }}

@@ -128,10 +128,8 @@ for (const os of ["windows", "linux"])
           root,
           {
             BUILD_TARGET: target,
-            AWS_ACCESS_KEY_ID: "test",
-            AWS_SECRET_ACCESS_KEY: "test",
-            R2_ACCOUNT_ID: "d".repeat(32),
-            R2_BUCKET: "test",
+            OMNI_API_TOKEN: "d".repeat(64),
+            R2_BUCKET: "omniwright-modules",
           },
           (_, args) => {
             if (args.includes("--prefix"))

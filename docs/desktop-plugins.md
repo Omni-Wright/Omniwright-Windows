@@ -26,7 +26,7 @@ Choosing Install approves the displayed release. The native installer checks the
 
 ### Withdraw a release
 
-In the omniwright-modules Worker configuration, append the affected ID and version to REVOKED_RELEASES as a comma-separated list (for example, code@0.3.1,image@0.3.2). Keep the existing entries when redeploying. Confirm that the exact descriptor, public download and host aliases are denied and that discovery omits the withdrawn version. Verify a known good release separately. Retain the version receipt for investigation. Remove an entry only after reviewing its original artifact and resolving the incident.
+Record the affected product, version and reason in the D1 revocations table in omniwright-database. Confirm that the exact descriptor, public download and host aliases are denied and that discovery omits the withdrawn version. Verify a known good release separately. Retain the version receipt for investigation. Remove an entry only after reviewing its original artifact and resolving the incident.
 
 Withdrawal prevents fresh downloads through this Worker and selection of an override at the next restart. An active session can still have loaded assets. Revoking a compiled base also requires a patched desktop and replacement of already installed assets.
 
@@ -64,7 +64,7 @@ builds/<target>/<repository>/<version>/<source-commit>/<run-id>-<attempt>/
   build.json
 ```
 
-Plugin builds use portable. Desktop builds use windows-x64 or linux-x64. Each product supplies releases/<version>.md with a product and version heading followed by detailed changes. The immutable build.json records the UTC creation time, OS, architecture, release notes, components and the product version, source repository/ref/commit, exact host commit, run identity, harness fingerprint and file lengths/hashes. Uploads use create-only writes. Every upload is checked using R2 object length and SHA-256 metadata; `build.json` is written last, so an interrupted run has no completion manifest. Rerunning identical objects is safe. The public Worker serves only modules/<target>/<harness>/<archive>. Historical Windows objects stay at their previous keys.
+Plugin builds use portable. Desktop builds use windows-x64 or linux-x64. Each product supplies releases/<version>.md with a product and version heading followed by detailed changes. The immutable build.json records the UTC creation time, OS, architecture, release notes, components and the product version, source repository/ref/commit, exact host commit, run identity, harness fingerprint and file lengths/hashes. Uploads use create-only writes. Every upload is checked using R2 object length and SHA-256 metadata; `build.json` is written last, so an interrupted run has no completion manifest. Rerunning identical objects is safe. The public Worker serves verified downloads and keeps the original modules/<target>/<harness>/<archive> links working. Historical Windows objects stay at their previous keys.
 
 One-time configuration in **each of the six repositories**:
 
@@ -74,26 +74,16 @@ One-time configuration in **each of the six repositories**:
 | `CI_APP_PRIVATE_KEY`                                                         | Repository or selected-repository organization secret   | Private key of the read-only checkout App               |
 | `OMNIWRIGHT_HOST_REF`                                                        | Optional feature repository variable                    | Host commit override; defaults to `main`, resolved once |
 | `CODE_DEPLOY_KEY`, `UIUX_DEPLOY_KEY`, `IMAGE_DEPLOY_KEY`, `VIDEO_DEPLOY_KEY` | Repository secrets                                      | Read-only sibling checkouts                             |
-| `R2_ACCOUNT_ID`                                                              | Optional `r2-release` environment variable              | Defaults to the confirmed Cloudflare account            |
-| `R2_BUCKET`                                                                  | Optional `r2-release` environment variable              | Defaults to `omniwright-modules`                        |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`                                   | `r2-release` environment secrets                        | Object read/write key scoped to that bucket             |
+| `OMNI_API_PUBLISH` | Main-only `r2-release` secret | Write only this product's releases (Linux uses `LINUX_R2_PUBLISH`) |
+| `OMNI_API_READ` | Windows `r2-release` secret | Read pinned portable plugins (Linux uses `LINUX_R2_READ`) |
+| `R2_BUCKET` | Optional environment variable | Must be `omniwright-modules` |
 
-Create a private GitHub App named **Omniwright CI Checkout**, owned by `Omni-Wright`, with **Contents: Read-only** and the required **Metadata: Read-only** permission. Disable webhooks; no callback or user authorization is needed. Install it only on `Omniwright-Windows`, `Omniwright-Code`, `Omniwright-UIUX`, `Omniwright-Image` and `Omniwright-Video`. Store its numeric ID as `CI_APP_ID` and its PEM private key as `CI_APP_PRIVATE_KEY`, available only to the six release workflows. Each job mints a short-lived token restricted to those repositories and Contents read access, and revokes it afterward. This avoids a personal access token and works when deploy-key creation is disabled. Existing read-only deploy keys remain a fallback when no App is configured.
+Create a private GitHub App named **Omniwright CI Checkout**, owned by `Omni-Wright`, with **Contents: Read-only** and the required **Metadata: Read-only** permission. Disable webhooks; no callback or user authorization is needed. Install it only on `Omniwright-Windows`, `Omniwright-Linux`, `Omniwright-Code`, `Omniwright-UIUX`, `Omniwright-Image` and `Omniwright-Video`. Store its numeric ID as `CI_APP_ID` and its PEM private key as `CI_APP_PRIVATE_KEY`, available only to the six release workflows. Each job mints a short-lived token restricted to those repositories and Contents read access, and revokes it afterward. This avoids a personal access token and works when deploy-key creation is disabled. Existing read-only deploy keys remain a fallback when no App is configured.
 
-Create the `r2-release` environment and add its two R2 secrets using a key scoped to object read/write on `omniwright-modules`. Allow main in the environment. Leave required reviewers disabled if publishing should run without a manual approval. The workflows check these secrets explicitly and fail instead of reporting a skipped upload as success. The desktop fetch step uses the same environment secrets. Keep credentials out of archives. Keep archives available while any supported desktop catalog references them.
-
-Use the same pinned sources and rerun a failed publish to recover an interrupted upload.
+The Azure runner calls the release API through scripts/release-api.mjs. Each step receives only its scoped token. Keep secrets out of logs and archives. Retry an interrupted publication using the same pinned sources.
 
 ## Cloudflare configuration
 
-The private Standard-class bucket `omniwright-modules` was created with explicit approval in the signed-in account `45077f9e2f021d9b2e3335096b3fe5fc` (Asia Pacific). Public bucket access remains disabled. Use that account ID and bucket for `R2_ACCOUNT_ID` and `R2_BUCKET`; generate a bucket-scoped S3 key and configure the GitHub settings above. No credentials are stored in this repository.
+Omniwright-Website owns the single Worker, routes, database schema and Pages deployment. The Worker verifies uploads and indexes completed builds, public releases and exact host pins in D1. Only the Worker needs a binding to the private R2 bucket. The host repository has no separate Cloudflare deployment.
 
-`deploy/modules/wrangler.jsonc` binds that bucket to a Worker routed only at **`omniwright.in/modules/*`**, preserving the rest of your website. Change `bucket_name` if necessary. Deploy from an authenticated Cloudflare session:
-
-```powershell
-npx wrangler@4 deploy --config deploy/modules/wrangler.jsonc
-```
-
-The route needs an active, proxied Cloudflare zone/DNS record for `omniwright.in`. The Worker serves only GET/HEAD requests for immutable module keys, does not cache missing-object failures, and exposes no listing/upload endpoint. The bucket stays private behind it. Uploads use the [R2 S3 API](https://developers.cloudflare.com/r2/api/s3/api/); native downloads need no credentials or browser CORS access.
-
-Verify remote access and a complete download for each new release. See [verification evidence](desktop-plugin-checks.md) for local results and deployment limits.
+Verify a complete download and its checksum for each new release. See [verification evidence](desktop-plugin-checks.md) for historical results.
