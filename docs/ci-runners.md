@@ -1,5 +1,11 @@
 # Native releases and portable plugins
 
+## Independent language SDKs
+
+The same single-slot queue also serves Omniwright-SDK-Rust, Omniwright-SDK-Python, Omniwright-SDK-TypeScript and Omniwright-SDK-Java. Keep their numeric GitHub IDs in the SDK allowlist, and include each repository in the Spot runner installation. The signed workflow_job webhook SpotSdkJobs uses the encrypted SpotSdkWebhookKey and SpotSdkWebhookUrl variables. Renew it before its configured expiry on 19 December 2027. Send a test ping for each repository and check the Azure job for GitHub and Azure identity verification.
+
+The SDK repositories use the module.yml admission path without desktop dependencies. The main-only r2-release environment contains a different OMNI_API_PUBLISH token in each repository. Each workflow builds the optimized engine and ZIP, exercises the extracted kit, and verifies the immutable R2 archive and the public download. Wait for the queue history to record cleanup before treating a green workflow as a completed release. No SDK job uses a shared dependency cache.
+
 The release workflows and manual Windows verification target an ephemeral runner with a run and attempt label. Deploy the queue controller before switching the six repositories to these workflows. GitHub-hosted fallbacks and repository concurrency groups can bypass the queue or discard a required pending revision.
 
 ## Controller rollout

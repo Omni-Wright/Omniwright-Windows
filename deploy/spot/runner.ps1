@@ -98,6 +98,8 @@ function Remove-SpotResources {
 }
 # QUEUE_FUNCTIONS
 $repos=@{'Omniwright-Windows'=1496156645;'Omniwright-Linux'=1499642890;'Omniwright-Code'=1496156728;'Omniwright-UIUX'=1496156798;'Omniwright-Image'=1496156883;'Omniwright-Video'=1496156958}
+$sdkRepos=@{'Omniwright-SDK-Rust'=1502904752;'Omniwright-SDK-Python'=1502904809;'Omniwright-SDK-TypeScript'=1502904857;'Omniwright-SDK-Java'=1502904908}
+$repos += $sdkRepos
 function Receive-SpotEvent {
 if(!$WebhookData){throw 'Expected a signed workflow job event'}
 if($WebhookData -is [string]){$WebhookData=$WebhookData|ConvertFrom-Json}
@@ -105,7 +107,8 @@ $body=[string]$WebhookData.RequestBody
 $actual=[string]$WebhookData.RequestHeader.'X-Hub-Signature-256'
 if($actual -cnotmatch '^sha256=[a-f0-9]{64}$'){throw 'Missing signature'}
 $linuxHook=$WebhookData.WebhookName -ceq 'SpotLinuxJobs'
-$keyName=if($linuxHook){'SpotLinuxWebhookKey'}else{'SpotWebhookKey'}
+$sdkHook=$WebhookData.WebhookName -ceq 'SpotSdkJobs'
+$keyName=if($sdkHook){'SpotSdkWebhookKey'}elseif($linuxHook){'SpotLinuxWebhookKey'}else{'SpotWebhookKey'}
 $expected=Get-SpotSignature ([Text.Encoding]::UTF8.GetBytes($body)) (Get-AutomationVariable -Name $keyName)
 $diff=0
 for($i=0;$i -lt $expected.Length;$i++){$diff=$diff -bor ([int]$actual[$i] -bxor [int]$expected[$i])}
@@ -113,6 +116,7 @@ if($diff){throw 'Signature mismatch'}
 $event=$body|ConvertFrom-Json
 $repo=$event.repository.name
 if($linuxHook -ne ($repo -ceq 'Omniwright-Linux')){throw 'Unexpected repository'}
+if($sdkHook -ne $sdkRepos.ContainsKey($repo)){throw 'Unexpected repository'}
 $script:repoId=$repos[$repo]
 if(!$script:repoId -or $script:repoId -ne $event.repository.id -or $event.repository.full_name -cne "Omni-Wright/$repo"){throw 'Unexpected repository'}
 $script:api="https://api.github.com/repos/Omni-Wright/$repo"

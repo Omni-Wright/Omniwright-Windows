@@ -5,6 +5,7 @@ $testSecret = 'fixture'
 function Get-AutomationVariable($Name) {
     if ($Name -eq 'SpotWebhookKey') { return $testSecret }
     if ($Name -eq 'SpotLinuxWebhookKey') { return 'linux-fixture' }
+    if ($Name -eq 'SpotSdkWebhookKey') { return 'sdk-fixture' }
     if ($Name -eq 'SpotSize') { return 'Standard_D4as_v7' }
     if ($Name -eq 'SpotSubscription') { return 'fake-subscription' }
     if ($Name -eq 'SpotPrivateKey') { throw 'Reached authentication' }
@@ -12,7 +13,7 @@ function Get-AutomationVariable($Name) {
 }
 function Add-SpotWork {throw 'Reached admission'}
 function Invoke-RestMethod { throw 'Unexpected network request' }
-function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper, [switch]$LinuxHook) {
+function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper, [switch]$LinuxHook, [switch]$SdkHook) {
     $event = @{
         action='queued'
         repository=@{id=1496156728;name='Omniwright-Code';full_name='Omni-Wright/Omniwright-Code'}
@@ -24,8 +25,8 @@ function Test-Delivery($Case, $Expected, $Mutate, [switch]$Tamper, [switch]$Linu
     & $Mutate $event
     $body = $event | ConvertTo-Json -Depth 6 -Compress
     $mac = New-Object System.Security.Cryptography.HMACSHA256
-    $secret = if ($LinuxHook) {'linux-fixture'} else {$testSecret}
-    $webhook = if ($LinuxHook) {'SpotLinuxJobs'} else {'SpotJobs'}
+    $secret = if ($SdkHook) {'sdk-fixture'} elseif ($LinuxHook) {'linux-fixture'} else {$testSecret}
+    $webhook = if ($SdkHook) {'SpotSdkJobs'} elseif ($LinuxHook) {'SpotLinuxJobs'} else {'SpotJobs'}
     $mac.Key = [Text.Encoding]::UTF8.GetBytes($secret)
     $sig = -join ($mac.ComputeHash([Text.Encoding]::UTF8.GetBytes($body)) | ForEach-Object { $_.ToString('x2') })
     $mac.Dispose()
@@ -45,6 +46,10 @@ Test-Delivery 'non-main' 'Ignored' {param($e) $e.workflow_job.head_branch = 'top
 Test-Delivery 'label mismatch' 'Ignored' {param($e) $e.workflow_job.run_attempt = 2}
 Test-Delivery 'expired' 'Expired event' {param($e) $e.workflow_job.created_at = [DateTimeOffset]::UtcNow.AddHours(-1).ToString('o')}
 Test-Delivery 'linux' 'Reached admission' {}
+$sdkEvent={param($e) $e.repository=@{id=1502904752;name='Omniwright-SDK-Rust';full_name='Omni-Wright/Omniwright-SDK-Rust'}}
+Test-Delivery 'SDK' 'Reached admission' $sdkEvent -SdkHook
+Test-Delivery 'SDK via wrong webhook' 'Unexpected repository' $sdkEvent
+Test-Delivery 'other repo via SDK webhook' 'Unexpected repository' {} -SdkHook
 Test-Delivery 'cross-repository hook' 'Unexpected repository' {} -LinuxHook
 Test-Delivery 'Ubuntu host' 'Reached admission' {param($e) $e.repository=@{id=1499642890;name='Omniwright-Linux';full_name='Omni-Wright/Omniwright-Linux'}} -LinuxHook
 Test-Delivery 'windows' 'Reached admission' {param($e) $e.repository=@{id=1496156645;name='Omniwright-Windows';full_name='Omni-Wright/Omniwright-Windows'}}
