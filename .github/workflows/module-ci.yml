@@ -265,9 +265,14 @@ jobs:
           $installer = 'C:\OmniwrightCI\vs_buildtools.exe'
           $signature = Get-AuthenticodeSignature $installer
           if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid build tools signature' }
-          $setup = Start-Process -FilePath $installer -ArgumentList 'modify --installPath C:\BuildTools --quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Component.VC.Tools.ARM64' -Wait -PassThru -WindowStyle Hidden
+          $setup = Start-Process -FilePath $installer -ArgumentList 'modify --installPath C:\BuildTools --quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Llvm.Clang' -Wait -PassThru -WindowStyle Hidden
           if ($setup.ExitCode -notin 0,3010) { throw "ARM64 setup failed $($setup.ExitCode)" }
           if (!(Test-Path C:\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\arm64\link.exe)) { throw 'Missing ARM64 linker' }
+          $clang = 'C:\BuildTools\VC\Tools\Llvm\x64\bin\clang-cl.exe'
+          if (!(Test-Path -LiteralPath $clang)) { throw 'Missing clang-cl for ARM64 assembly' }
+          & $clang --target=aarch64-pc-windows-msvc --version
+          if ($LASTEXITCODE) { throw 'Cannot start ARM64 clang-cl' }
+          "CC_aarch64_pc_windows_msvc=$clang" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           rustup target add aarch64-pc-windows-msvc
       - name: Build the desktop installer with verified R2 packs
         run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
