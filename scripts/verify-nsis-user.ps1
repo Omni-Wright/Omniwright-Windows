@@ -61,6 +61,20 @@ try {
         }
         Write-Output 'Verified NSIS removal'
     }
+    # NSIS can install and remove the ARM64 payload on x64 without launching it.
+    $arm = 'src-tauri/target/aarch64-pc-windows-msvc/release'
+    $setup = (Resolve-Path -LiteralPath "$arm/bundle/nsis/Omniwright_$($version)_arm64-setup.exe").Path
+    $hash = node scripts/nsis-hash.mjs "$arm/omniwright.exe"
+    if ($LASTEXITCODE -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Missing ARM64 payload hash' }
+    Invoke-InstallerCheck $setup "/S /D=$target"
+    try {
+        if ((Get-FileHash -LiteralPath $binary).Hash -ne $hash) { throw 'ARM64 installer payload mismatch' }
+        if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $version) { throw 'ARM64 version mismatch' }
+    } finally {
+        Invoke-InstallerCheck $uninstall '/S'
+    }
+    if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key)) { throw 'ARM64 removal failed' }
+    Write-Output 'Verified ARM64 NSIS install, payload hash and removal'
     Stop-Transcript | Out-Null
 } catch {
     Write-Output $_.Exception.Message

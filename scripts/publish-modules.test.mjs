@@ -65,9 +65,28 @@ function fixture(module = "code", linux = false) {
         : "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/fixture-setup.exe",
       native,
     );
+    const installers = {
+      [linux ? "desktop/installer.deb" : "desktop/installer.exe"]:
+        digest(native),
+    };
+    for (const arm of [false, true]) {
+      const triple =
+        (arm ? "aarch64" : "x86_64") +
+        (linux ? "-unknown-linux-gnu" : "-pc-windows-msvc");
+      const out = "src-tauri/target/" + triple + "/release/bundle/";
+      for (const ext of linux ? ["deb", "rpm"] : ["exe"]) {
+        if (!arm && ext !== "rpm") continue;
+        const bytes = Buffer.from(native);
+        if (ext === "rpm") bytes.writeUInt32BE(0xedabeedb);
+        bytes[110] = Number(arm);
+        put(out + (linux ? ext : "nsis") + "/fixture." + ext, bytes);
+        installers["desktop/installer" + (arm ? "-arm64" : "") + "." + ext] =
+          digest(bytes);
+      }
+    }
     put(
       "artifacts/module-native/result.json",
-      JSON.stringify({ passed: true, build: catalog.build }),
+      JSON.stringify({ passed: true, build: catalog.build, installers }),
     );
   }
   const repo = {
@@ -226,11 +245,33 @@ test("Linux has isolated Debian artifacts and version-specific release notes", (
     assert.ok(Date.parse(m.createdAt));
     assert.match(m.changelog, /Release test/);
     const prefix = publishModules(f);
-    assert.ok(f.objects.has(prefix + "/desktop/installer.deb"));
+    for (const name of [
+      "installer.deb",
+      "installer-arm64.deb",
+      "installer.rpm",
+      "installer-arm64.rpm",
+    ])
+      assert.ok(f.objects.has(prefix + "/desktop/" + name));
     assert.ok(f.objects.has(prefix + "/desktop/omniwright"));
     assert(![...f.objects.keys()].some((k) => k.includes("windows-x64")));
     f.env.SOURCE_REPOSITORY = "Omni-Wright/Omniwright-Windows";
     assert.throws(() => publishModules(f), /identity/);
+  } finally {
+    f.clean();
+  }
+});
+test("changing an installer after verification blocks publication", () => {
+  const f = fixture("all", true);
+  try {
+    const path = join(
+      f.root,
+      "src-tauri/target/aarch64-unknown-linux-gnu/release/bundle/rpm/fixture.rpm",
+    );
+    const bytes = readFileSync(path);
+    bytes[100] = 1;
+    writeFileSync(path, bytes);
+    assert.throws(f.prepare, /Unverified or duplicate installer/);
+    assert.equal(f.uploads.length, 0);
   } finally {
     f.clean();
   }

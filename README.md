@@ -1,6 +1,6 @@
 # Omniwright Windows
 
-This repository builds the Windows x64 NSIS base. See the [extension SDK](sdk/README.md) and [portable plugin release guide](docs/desktop-plugins.md).
+This repository builds Windows NSIS installers for x64 and ARM64. See the [extension SDK](sdk/README.md) and [portable plugin release guide](docs/desktop-plugins.md).
 
 Open **Plugins** in the main sidebar to install Code, UI/UX, Images and Video. See [module builds, CI/CD and Cloudflare R2 setup](docs/desktop-plugins.md).
 

@@ -262,7 +262,7 @@ export function Extensions() {
               )}
             </Show>
             <p>
-              Requested access ?{" "}
+              Requested access ·{" "}
               {pack()
                 .manifest.permissions.map((p) =>
                   p === "hardware.read"
@@ -312,7 +312,7 @@ export function Extensions() {
           {(row) => (
             <section>
               <h3>
-                {row.pack.manifest.name} ? {row.pack.manifest.version}
+                {row.pack.manifest.name} · {row.pack.manifest.version}
               </h3>
               <p>
                 {row.pack.manifest.id} ·{" "}

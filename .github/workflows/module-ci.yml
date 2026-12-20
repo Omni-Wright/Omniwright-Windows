@@ -234,7 +234,12 @@ jobs:
         with:
           path: Omniwright/src-tauri/target
           key: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-
+          restore-keys: |
+            azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-
+            azure-desktop-${{ runner.os }}-v2-
+      - name: Clear previous installer outputs from the restored cache
+        run: |
+          node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/bundle/{deb/*.deb,rpm/*.rpm,nsis/*.exe}')) fs.unlinkSync(file)"
       - name: Fetch four portable plugins pinned by repositories.lock.json
         env:
           OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
@@ -254,8 +259,20 @@ jobs:
         env:
           OMNIWRIGHT_EDITOR_FIXTURE: "1"
         run: node scripts/verify-desktop-ci.mjs
+      - name: Prepare ARM64 cross compiler
+        shell: powershell
+        run: |
+          $installer = 'C:\OmniwrightCI\vs_buildtools.exe'
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid build tools signature' }
+          $setup = Start-Process -FilePath $installer -ArgumentList 'modify --installPath C:\BuildTools --quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Component.VC.Tools.ARM64' -Wait -PassThru -WindowStyle Hidden
+          if ($setup.ExitCode -notin 0,3010) { throw "ARM64 setup failed $($setup.ExitCode)" }
+          if (!(Test-Path C:\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\arm64\link.exe)) { throw 'Missing ARM64 linker' }
+          rustup target add aarch64-pc-windows-msvc
       - name: Build the desktop installer with verified R2 packs
         run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
+      - name: Build ARM64 NSIS with the same verified plugins
+        run: npm run desktop:build:arm64
       - name: Verify Windows installation, update, native modules and removal
         if: runner.os == 'Windows'
         shell: powershell
@@ -266,6 +283,8 @@ jobs:
       - name: Verify optional modules in the release desktop
         if: runner.os == 'Linux'
         run: dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download
+      - name: Check package architectures and record exact installer hashes
+        run: node scripts/verify-installers.mjs
       # END desktop build
       - name: Prepare verified R2 build payload
         env:

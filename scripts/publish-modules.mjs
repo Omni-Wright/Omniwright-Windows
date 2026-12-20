@@ -111,10 +111,58 @@ function fingerprint(directory, path) {
   const data = readFileSync(join(directory, path));
   return { path, bytes: data.length, sha256: sha(data) };
 }
-function binaries(target) {
+export function installerPaths(target) {
   return target === "linux-x64"
-    ? ["desktop/omniwright", "desktop/installer.deb"]
-    : ["desktop/omniwright.exe", "desktop/installer.exe"];
+    ? [
+        "desktop/installer.deb",
+        "desktop/installer-arm64.deb",
+        "desktop/installer.rpm",
+        "desktop/installer-arm64.rpm",
+      ]
+    : ["desktop/installer.exe", "desktop/installer-arm64.exe"];
+}
+function binaries(target) {
+  return [
+    target === "linux-x64" ? "desktop/omniwright" : "desktop/omniwright.exe",
+    ...installerPaths(target),
+  ];
+}
+export function packageInputs(root, target) {
+  const linux = target === "linux-x64";
+  return installerPaths(target).map((path) => {
+    const arm = path.includes("-arm64");
+    const triple =
+      (arm ? "aarch64" : "x86_64") +
+      (linux ? "-unknown-linux-gnu" : "-pc-windows-msvc");
+    const release = join(root, "src-tauri/target", triple, "release");
+    const extension = path.slice(path.lastIndexOf("."));
+    const bundle = join(release, "bundle", linux ? extension.slice(1) : "nsis");
+    const installers = readdirSync(bundle).filter((file) =>
+      file.endsWith(extension),
+    );
+    if (installers.length !== 1)
+      throw Error(
+        "Build exactly one fresh " +
+          (linux ? extension : "NSIS") +
+          " installer per target",
+      );
+    return {
+      path,
+      arm,
+      source: join(bundle, installers[0]),
+      binary: join(release, linux ? "omniwright" : "omniwright.exe"),
+    };
+  });
+}
+function verifyInstallers(directory, target, result) {
+  const seen = new Set();
+  for (const path of installerPaths(target)) {
+    const digest = fingerprint(directory, path).sha256;
+    if (seen.has(digest) || result.installers?.[path] !== digest)
+      throw Error("Unverified or duplicate installer " + path);
+    seen.add(digest);
+    nativeBinary(directory, path);
+  }
 }
 function nativeBinary(directory, path) {
   const data = readFileSync(join(directory, path));
@@ -122,10 +170,12 @@ function nativeBinary(directory, path) {
   if (
     path.endsWith(".exe")
       ? data.toString("ascii", 0, 2) !== "MZ"
-      : path.endsWith(".deb")
-        ? !data.subarray(0, 21).equals(Buffer.from("!<arch>\ndebian-binary"))
-        : !data.subarray(0, 5).equals(Buffer.from([127, 69, 76, 70, 2])) ||
-          data.readUInt16LE(18) !== 62
+      : path.endsWith(".rpm")
+        ? data.readUInt32BE(0) !== 0xedabeedb
+        : path.endsWith(".deb")
+          ? !data.subarray(0, 21).equals(Buffer.from("!<arch>\ndebian-binary"))
+          : !data.subarray(0, 5).equals(Buffer.from([127, 69, 76, 70, 2])) ||
+            data.readUInt16LE(18) !== 62
   )
     throw Error("Wrong native binary format: " + path);
 }
@@ -182,35 +232,17 @@ export function prepareBuild({
     files.push(path);
   }
   if (source.module === "all") {
-    const linux = source.target === "linux-x64";
-    const release = join(
-      root,
-      "src-tauri/target",
-      linux ? "x86_64-unknown-linux-gnu" : "x86_64-pc-windows-msvc",
-      "release",
-    );
-    const bundle = join(release, "bundle", linux ? "deb" : "nsis");
-    const installers = readdirSync(bundle).filter((file) =>
-      file.endsWith(linux ? ".deb" : ".exe"),
-    );
-    if (installers.length !== 1)
-      throw Error(
-        "Build exactly one fresh " +
-          (linux ? "Debian" : "NSIS") +
-          " installer before publishing",
-      );
-    const [binary, installer] = binaries(source.target);
-    files.push(
-      copy(join(release, linux ? "omniwright" : "omniwright.exe"), binary),
-      copy(join(bundle, installers[0]), installer),
-    );
+    const packages = packageInputs(root, source.target);
+    const [binary] = binaries(source.target);
+    files.push(copy(packages[0].binary, binary));
+    for (const pack of packages) files.push(copy(pack.source, pack.path));
     nativeBinary(directory, binary);
-    nativeBinary(directory, installer);
     const result = json(join(root, "artifacts/module-native/result.json"));
     if (result.passed !== true || result.build !== catalog.build)
       throw Error(
         "Native module verification must pass for this exact harness",
       );
+    verifyInstallers(directory, source.target, result);
     files.push(
       copy(
         join(root, "artifacts/module-native/result.json"),
@@ -228,6 +260,7 @@ export function prepareBuild({
       source.module === "all" ? undefined : listing(catalog.modules[0].listing),
     os: source.target.split("-")[0],
     architecture: source.target === "portable" ? "any" : "x64",
+    architectures: source.module === "all" ? ["x64", "arm64"] : undefined,
     components: catalog.modules.map(({ id, version, sha256 }) => ({
       id,
       version,
@@ -347,8 +380,9 @@ export function publishModules({
       throw Error(`Damaged module ${module.id}`);
   }
   if (source.module === "all") {
-    for (const path of binaries(source.target)) nativeBinary(directory, path);
     const result = json(join(directory, "checks/native.json"));
+    nativeBinary(directory, binaries(source.target)[0]);
+    verifyInstallers(directory, source.target, result);
     if (!result.passed || result.build !== catalog.build)
       throw Error("Native module verification is missing");
   }

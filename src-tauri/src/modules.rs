@@ -14,10 +14,11 @@ use std::{
 };
 use tauri::{ipc::Channel, Manager};
 use tokio_util::sync::CancellationToken;
-const MODULE_TARGET: &str = if cfg!(target_os = "linux") {
-    "linux-x64"
-} else {
-    "windows-x64"
+const MODULE_TARGET: &str = match (cfg!(target_os = "linux"), cfg!(target_arch = "aarch64")) {
+    (true, true) => "linux-arm64",
+    (false, true) => "windows-arm64",
+    (true, false) => "linux-x64",
+    (false, false) => "windows-x64",
 };
 const MAX_ARCHIVE: u64 = 512_000_000;
 fn error(message: impl Into<String>) -> AppError {
@@ -527,7 +528,9 @@ pub async fn module_install(
     let archive = temporary.path().join("download.tar.gz");
     // Only the dev server supplies unpublished packs. Both paths use the compiled hashes.
     let local = cfg!(debug_assertions) && tauri::is_dev() && !updating;
-    let mut url = if updating {
+    // ARM64 shares the verified portable archive. Host-specific aliases only exist for x64.
+    let mut portable = updating || (!local && cfg!(target_arch = "aarch64"));
+    let mut url = if portable {
         portable_url(&module)?
     } else if local {
         format!(
@@ -553,7 +556,6 @@ pub async fn module_install(
     let mut last_progress = std::time::Instant::now();
     // Resume only this operation's temporary file. Recheck the complete archive before extraction.
     let mut retries = 0;
-    let mut portable = updating;
     'transfer: loop {
         let mut request = client.get(&url);
         if received > 0 {

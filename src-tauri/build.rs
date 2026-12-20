@@ -8,7 +8,17 @@ fn main() {
                 catalog["bundled"], false,
                 "Run npm run build to regenerate the optional plugin catalog."
             );
-            bytes
+            // Both installers consume the same verified portable files.
+            // The embedded target must describe the binary, not the compiler host.
+            if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
+                let mut catalog = catalog;
+                let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
+                assert_eq!(catalog["target"], format!("{os}-x64"));
+                catalog["target"] = format!("{os}-arm64").into();
+                serde_json::to_vec(&catalog).unwrap()
+            } else {
+                bytes
+            }
         }
         // Standalone debug checks and unit tests may precede the frontend build.
         Err(e)
