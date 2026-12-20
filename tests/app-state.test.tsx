@@ -1,19 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  fireEvent,
-  render,
-  screen,
-  within,
-  waitFor,
-} from "@solidjs/testing-library";
-import { call } from "../src/ui/api";
-import type { LanEvent } from "../src/ui/lan";
-vi.mock("@tauri-apps/api/core", async () => ({
-  ...(await vi.importActual<object>("@tauri-apps/api/core")),
-  Channel: class {
-    onmessage = (_event: unknown) => {};
-  },
-}));
+import { fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { App } from "../src/ui/app";
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
@@ -21,11 +7,24 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("../src/ui/chat.tsx", () => ({ Chat: () => <div>Chat ready</div> }));
 vi.mock("../src/ui/api.ts", () => ({
   call: vi.fn(async (command) =>
-    command === "get_settings"
-      ? { defaultMode: "auto", onboardingComplete: true, providers: [] }
-      : command === "code_agent_state"
-        ? { root: null, files: [], shared: {}, proposals: [], result: null }
-        : [],
+    command === "desktop_modules"
+      ? ["code", "uiux", "image", "video"].map((id) => ({
+          id,
+          available: true,
+          installed: true,
+          version: "0.3.2",
+          bytes: 1000,
+          listing: {
+            name: id === "code" ? "Code" : id,
+            description: "Test workspace",
+            logo: { color: "#4473D9", path: "M1 2L3 4" },
+          },
+        }))
+      : command === "get_settings"
+        ? { defaultMode: "auto", onboardingComplete: true, providers: [] }
+        : command === "code_agent_state"
+          ? { root: null, files: [], shared: {}, proposals: [], result: null }
+          : [],
   ),
   errorMessage: (error: unknown) => String(error),
 }));
@@ -98,130 +97,48 @@ it("keeps navigation usable when appearance storage cannot be written", async ()
     screen.getByRole("complementary", { name: "Navigation" }),
   ).toBeVisible();
   fireEvent.click(navigation.getByRole("link", { name: "Settings" }));
+  await screen.findByRole("heading", { name: "Providers" });
+  expect(screen.queryByRole("link", { name: /Skills & tools/ })).toBeNull();
   expect(navigation.getByRole("link", { name: "Settings" })).toHaveAttribute(
     "aria-current",
     "page",
   );
+  const sections = within(
+    screen.getByRole("navigation", { name: "Settings sections" }),
+  );
+  const workflows = sections.getByRole("link", { name: "Orchestrators" });
+  expect(screen.getAllByRole("link", { name: /Orchestrators/ })).toEqual([
+    workflows,
+  ]);
+  fireEvent.click(workflows);
+  expect(location.hash).toBe("#/settings/orchestrators");
+  expect(workflows).toHaveAttribute("aria-current", "page");
+  expect(sections.getByRole("link", { name: "Providers" })).not.toHaveAttribute(
+    "aria-current",
+  );
+  expect(screen.getByRole("heading", { name: "Orchestrators" })).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: "Create orchestrator" }),
+  ).toBeVisible();
+  fireEvent.click(sections.getByRole("link", { name: "Providers" }));
+  expect(screen.getByRole("heading", { name: "Providers" })).toBeVisible();
+  const plugins = navigation.getByRole("link", { name: "Plugins" });
+  expect(screen.getAllByRole("link", { name: /plugins/i })).toEqual([plugins]);
+  fireEvent.click(plugins);
+  expect(location.hash).toBe("#/plugins");
+  expect(plugins).toHaveAttribute("aria-current", "page");
+  expect(
+    screen.getByRole("heading", { name: "Desktop plugins" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("navigation", { name: "Settings sections" }),
+  ).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Providers" })).toBeNull();
+  fireEvent.click(navigation.getByRole("link", { name: "Settings" }));
+  expect(screen.getAllByRole("link", { name: /plugins/i })).toEqual([plugins]);
+  fireEvent.click(screen.getByRole("link", { name: "Return to Chat" }));
+  expect(location.hash).toBe("#/");
   fireEvent.click(navigation.getByRole("link", { name: "Code" }));
   expect(document.querySelector(".code-workspace")).toBe(codeComponent);
   expect(screen.queryByRole("group", { name: "Code view" })).toBeNull();
 }, 20000);
-
-it("keeps one room across Chat, Design, Settings and Code and never relays private file offers", async () => {
-  location.hash = "#/";
-  localStorage.clear();
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    value: () => ({
-      matches: false,
-      addEventListener() {},
-      removeEventListener() {},
-    }),
-  });
-  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
-    configurable: true,
-    value: function (this: HTMLDialogElement) {
-      this.open = true;
-    },
-  });
-  Object.defineProperty(HTMLDialogElement.prototype, "close", {
-    configurable: true,
-    value: function (this: HTMLDialogElement) {
-      this.open = false;
-    },
-  });
-  const channels: {
-    id: string;
-    onEvent: { onmessage: (event: LanEvent) => void };
-  }[] = [];
-  vi.mocked(call).mockImplementation(async (command, args) => {
-    if (command === "get_settings")
-      return {
-        defaultMode: "auto",
-        onboardingComplete: true,
-        providers: [],
-      } as never;
-    if (command === "lan_interfaces") return ["127.0.0.1"] as never;
-    if (command === "lan_open") {
-      channels.push(args as (typeof channels)[number]);
-      return null as never;
-    }
-    if (command === "code_agent_state")
-      return {
-        root: null,
-        files: [],
-        shared: {},
-        proposals: [],
-        result: null,
-      } as never;
-    return [] as never;
-  });
-  render(App);
-  const launch = () =>
-    fireEvent.click(
-      screen.getByRole("button", { name: "App-wide local collaboration" }),
-    );
-  launch();
-  fireEvent.input(screen.getByLabelText("Your display name"), {
-    target: { value: "Host" },
-  });
-  await waitFor(() =>
-    expect(
-      screen.getByRole("button", { name: "Start room" }),
-    ).not.toBeDisabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Start room" }));
-  await waitFor(() => expect(channels).toHaveLength(1));
-  channels[0]!.onEvent.onmessage({
-    kind: "verify",
-    name: "Ada",
-    code: "123456",
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Codes match" }));
-  channels[0]!.onEvent.onmessage({ kind: "connected" });
-  fireEvent.click(screen.getByRole("button", { name: "Invite another" }));
-  await waitFor(() => expect(channels).toHaveLength(2));
-  channels[1]!.onEvent.onmessage({
-    kind: "verify",
-    name: "Mo",
-    code: "123456",
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Codes match" }));
-  channels[1]!.onEvent.onmessage({ kind: "connected" });
-  const sends = () =>
-    vi
-      .mocked(call)
-      .mock.calls.filter(
-        (args) =>
-          args[0] === "lan_action" &&
-          (args[1] as { action: { op: string } }).action.op === "send",
-      );
-  const previous = sends().length;
-  channels[0]!.onEvent.onmessage({
-    kind: "received",
-    message: {
-      type: "offer",
-      id: crypto.randomUUID(),
-      name: "brief.pdf",
-      kind: "file",
-      bytes: 42,
-      sha256: "a".repeat(64),
-    },
-  });
-  expect(screen.getByText("Ada offers brief.pdf")).toBeVisible();
-  expect(sends()).toHaveLength(previous);
-  expect(screen.queryByRole("button", { name: "Save a copy" })).toBeNull();
-  const room = document.querySelector(".lan-room");
-  for (const destination of ["Design", "Settings", "Code"]) {
-    fireEvent.click(screen.getByRole("button", { name: "Back to workspace" }));
-    const nav = within(screen.getByRole("navigation", { name: "Workspace" }));
-    fireEvent.click(nav.getByRole("link", { name: destination }));
-    launch();
-    expect(document.querySelector(".lan-room")).toBe(room);
-    expect(screen.getAllByText("Connected")).toHaveLength(2);
-    expect(screen.getByText("Ada offers brief.pdf")).toBeVisible();
-  }
-  expect(channels).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "End room" }));
-  expect(screen.queryByText("Ada offers brief.pdf")).toBeNull();
-});

@@ -51,6 +51,7 @@ fn compatible(base: &Module, d: Descriptor) -> Result<Module> {
         .map(|f| contract_path(&base.id, &f.path))
         .collect();
     if d.api != 1
+        || !m.listing.valid()
         || version(&base.version).map(|v| v.0) != version(&m.version).map(|v| v.0)
         || base.id != m.id
         || version(&m.version).is_none()
@@ -82,7 +83,7 @@ pub(super) async fn fetch(base: &Module, v: &str) -> Result<Module> {
         .build()
         .map_err(|_| fail())?
         .get(format!(
-            "https://omniwright.in/modules/plugins/{}/{v}.json",
+            "https://omniwright.in/modules/plugins/{}/{v}.json?listing=1",
             base.id
         ))
         .send()
@@ -149,9 +150,6 @@ fn restore_with(
     resolve: impl Fn(&Module, &str) -> Option<Module> + Send + Copy,
 ) -> HashMap<String, String> {
     let mut originals = HashMap::new();
-    if catalog.bundled {
-        return originals;
-    }
     std::thread::scope(|scope| {
         let mut handles = Vec::new();
         for m in &mut catalog.modules {
@@ -215,6 +213,7 @@ mod checks {
         let root = tempfile::tempdir().unwrap();
         let path = root.path();
         let mut next = Module {
+            listing: test_listing(),
             id: "code".into(),
             version: "0.3.1".into(),
             files: vec![File {
@@ -293,6 +292,7 @@ mod checks {
     #[test]
     fn compatible_patches_keep_exact_paths_and_identity() {
         let mut m = Module {
+            listing: test_listing(),
             id: "code".into(),
             version: "0.3.1".into(),
             sha256: "a".repeat(64),

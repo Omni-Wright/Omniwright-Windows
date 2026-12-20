@@ -46,10 +46,10 @@ export function Skills() {
   }
   return (
     <section class="connection-card api-models" aria-label="Skills and tools">
-      <h2>Built-in skills</h2>
+      <h2>Skill defaults</h2>
       <p class="muted">
-        Relevant skills are included automatically when your request names the
-        document type or task. Skills provide guidance; tools perform the work.
+        Choose which skills to use automatically in all chats. An @ mention
+        requests a skill for one message, even when automatic use is off.
       </p>
       <Show when={notice()}>
         <p
@@ -62,7 +62,11 @@ export function Skills() {
       <Show
         when={settings()}
         fallback={
-          <button class="button button-outline" onClick={() => void load()}>
+          <button
+            type="button"
+            class="button button-outline"
+            onClick={() => void load()}
+          >
             Retry loading
           </button>
         }
@@ -112,20 +116,20 @@ export function Skills() {
                     })
                   }
                 />
-                Allow native web search
+                Allow native web search by default
               </label>
               <p class="muted">
-                Available for Codex and API models explicitly configured for
-                OpenAI Responses or Anthropic web search. Queries go to the
-                selected provider; tool charges may apply. Enabling search does
-                not run a request.
+                Use @web-search for a single message. Available for Codex and
+                API models explicitly configured for OpenAI Responses or
+                Anthropic web search. Queries go to the selected provider and
+                tool charges may apply. Enabling search does not run a request.
               </p>
               <label>
                 Codex web search
                 <select
                   aria-label="Codex web search"
                   value={value().codexSearchMode}
-                  disabled={pending() || !value().nativeWebSearch}
+                  disabled={pending()}
                   onChange={(event) =>
                     void save({
                       ...value(),

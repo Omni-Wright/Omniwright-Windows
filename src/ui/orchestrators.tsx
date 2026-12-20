@@ -150,9 +150,9 @@ function RoleChoice(props: {
         </select>
       </label>
       <label>
-        {props.title} reasoning
+        {props.title} reasoning effort
         <select
-          aria-label={`${props.title} reasoning`}
+          aria-label={`${props.title} reasoning effort`}
           disabled={!model()?.reasoningEfforts.length}
           value={props.target.reasoningEffort ?? ""}
           onChange={(event) =>
@@ -162,7 +162,13 @@ function RoleChoice(props: {
             })
           }
         >
-          <option value="">Provider default</option>
+          <option value="">
+            {!model()
+              ? "Choose a model first"
+              : model()?.reasoningEfforts.length
+                ? "Provider default"
+                : "Not configurable for this model"}
+          </option>
           <For each={model()?.reasoningEfforts ?? []}>
             {(effort) => <option value={effort}>{effort}</option>}
           </For>
@@ -180,6 +186,9 @@ export function Orchestrators(props: {
   const [loaded, setLoaded] = createSignal(false);
   const [pending, setPending] = createSignal(false);
   const [draft, setDraft] = createSignal<OrchestratorProfile | null>(null);
+  const editing = createMemo(() =>
+    profiles().some((profile) => profile.id === draft()?.id),
+  );
   const [notice, setNotice] = createSignal<{
     error: boolean;
     text: string;
@@ -215,7 +224,7 @@ export function Orchestrators(props: {
     const account = props.accounts.find(
       (row) => row.provider === target.provider && row.id === target.accountId,
     );
-    return `${providerName(target.provider)} · ${account?.email || account?.label || "Account unavailable"} · ${target.modelId}${target.reasoningEffort ? ` · ${target.reasoningEffort}` : ""}`;
+    return `${providerName(target.provider)} · ${account?.email || account?.label || "Account unavailable"} · ${target.modelId} · ${target.reasoningEffort ?? "Provider default"}`;
   };
   return (
     <section
@@ -226,27 +235,28 @@ export function Orchestrators(props: {
         <div>
           <h2>Your orchestrators</h2>
           <p class="muted">
-            Name a workflow and pin both roles to exact accounts and models.
-            Each stage uses its selected account's allowance or API billing.
+            Name your orchestrator and choose a model and reasoning effort for
+            each role. Each role uses its selected account's allowance or API
+            billing.
           </p>
         </div>
-        <button
-          class="button button-primary button-small"
-          disabled={!loaded() || pending() || !!draft()}
-          onClick={() =>
-            setDraft({
-              id: crypto.randomUUID(),
-              name: "",
-              enabled: true,
-              orchestrator: emptyTarget(),
-              executor: emptyTarget(),
-              review: true,
-              maxRevisions: 2,
-            })
-          }
-        >
-          Add orchestrator
-        </button>
+        <Show when={!draft()}>
+          <button
+            class="button button-primary button-small"
+            disabled={!loaded() || pending()}
+            onClick={() =>
+              setDraft({
+                id: crypto.randomUUID(),
+                name: "",
+                enabled: true,
+                orchestrator: emptyTarget(),
+                executor: emptyTarget(),
+              })
+            }
+          >
+            Create orchestrator
+          </button>
+        </Show>
       </div>
       <Show when={!loaded()}>
         <button class="button button-outline" onClick={() => void load()}>
@@ -267,12 +277,13 @@ export function Orchestrators(props: {
         {(value) => (
           <form
             class="api-model-form"
-            aria-label="Edit orchestrator"
+            aria-label={editing() ? "Edit orchestrator" : "Create orchestrator"}
             onSubmit={(event) => {
               event.preventDefault();
-              const row = draft()!;
+              const row = { ...value(), name: value().name.trim() };
+              if (!row.name) return;
               void save(
-                profiles().some((old) => old.id === row.id)
+                editing()
                   ? profiles().map((old) => (old.id === row.id ? row : old))
                   : [...profiles(), row],
               );
@@ -304,58 +315,22 @@ export function Orchestrators(props: {
               target={value().executor}
               onChange={(target) => setDraft({ ...value(), executor: target })}
             />
-            <label>
-              Workflow
-              <select
-                aria-label="Workflow"
-                value={value().review ? "review" : "plan"}
-                onChange={(event) =>
-                  setDraft({
-                    ...value(),
-                    review: event.currentTarget.value === "review",
-                  })
-                }
-              >
-                <option value="review">Plan, execute and review</option>
-                <option value="plan">Plan and execute</option>
-              </select>
-            </label>
-            <Show when={value().review}>
-              <label>
-                Maximum revision rounds
-                <select
-                  aria-label="Maximum revision rounds"
-                  value={value().maxRevisions}
-                  onChange={(event) =>
-                    setDraft({
-                      ...value(),
-                      maxRevisions: Number(event.currentTarget.value),
-                    })
-                  }
-                >
-                  <option value={0}>0 — review only</option>
-                  <option value={1}>1</option>
-                  <option value={2}>2</option>
-                </select>
-              </label>
-            </Show>
-            <p class="muted api-field-wide">
-              Planning and review cannot authorize workspace actions. The
-              executor keeps the existing tool permissions. Runs stop if a
-              pinned account or model becomes unavailable; no substitute is
-              selected.
-            </p>
             <div class="button-row api-field-wide">
               <button
                 class="button button-primary"
                 type="submit"
                 disabled={
                   pending() ||
+                  !value().name.trim() ||
                   !ready(props.accounts, value().orchestrator) ||
                   !ready(props.accounts, value().executor)
                 }
               >
-                {pending() ? "Saving…" : "Save orchestrator"}
+                {pending()
+                  ? "Saving…"
+                  : editing()
+                    ? "Save changes"
+                    : "Create orchestrator"}
               </button>
               <button
                 class="button button-ghost"
@@ -413,11 +388,6 @@ export function Orchestrators(props: {
               </div>
               <p class="muted">Orchestrator: {describe(row.orchestrator)}</p>
               <p class="muted">Executor: {describe(row.executor)}</p>
-              <p class="muted">
-                {row.review
-                  ? `Plan, execute and review · up to ${row.maxRevisions} revision ${row.maxRevisions === 1 ? "round" : "rounds"}`
-                  : "Plan and execute"}
-              </p>
               <Show
                 when={
                   !ready(props.accounts, row.orchestrator) ||
@@ -425,7 +395,7 @@ export function Orchestrators(props: {
                 }
               >
                 <p class="notice" role="status">
-                  A selected account, model or reasoning level is unavailable.
+                  A selected account, model or reasoning effort is unavailable.
                   Edit this orchestrator or reconnect its account.
                 </p>
               </Show>

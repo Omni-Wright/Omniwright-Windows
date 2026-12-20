@@ -219,7 +219,7 @@ export function Extensions() {
   }
   return (
     <article class="settings-block">
-      <h2>Local extensions</h2>
+      <h2>Install from a file</h2>
       <p>
         Install a WebAssembly command package from a publisher you trust. Select
         its matching .release.json receipt too for online publisher checks.
@@ -243,7 +243,7 @@ export function Extensions() {
         {(pack) => (
           <div>
             <h3>
-              {pack().manifest.name} ? {pack().manifest.version}
+              {pack().manifest.name} · {pack().manifest.version}
             </h3>
             <p>
               {pack().manifest.id} ·{" "}

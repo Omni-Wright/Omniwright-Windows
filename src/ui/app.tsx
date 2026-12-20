@@ -11,9 +11,9 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 import {
-  CodeXml,
   House,
   Paintbrush,
+  Puzzle,
   MessageSquare,
   SquarePen,
   Search,
@@ -28,7 +28,6 @@ import {
   ListFilter,
   Folder,
   Eye,
-  Users,
 } from "lucide-solid";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
@@ -43,19 +42,23 @@ import type {
 } from "../bindings";
 import { Chat } from "./chat";
 import { Design } from "./design";
-import type {
-  CodeLayout,
-  CodeCollaboration,
-} from "@omniwright/code/src/ui/task-workspace.tsx";
-import { ModuleGate, refreshModules } from "./modules";
+import type { CodeLayout } from "@omniwright/code/src/ui/task-workspace.tsx";
+import {
+  DesktopPlugins,
+  ModuleGate,
+  refreshModules,
+  PluginLogo,
+  inSidebar,
+  moduleStatus,
+  hasDesign,
+  modulesLoaded,
+} from "./modules";
 const TaskWorkspace = lazy(async () => {
   const module = import.meta.env.DEV
     ? await import("@omniwright/code/src/ui/task-workspace.tsx")
     : await (await import("./code-plugin")).loadCode();
   return { default: module.TaskWorkspace };
 });
-import { LanRoom } from "./lan";
-import type { ShareContext } from "./lan-sharing";
 const Panels = lazy(() => import("./panels"));
 type ThemePreference = "system" | "light" | "dark";
 type Persisted = {
@@ -152,7 +155,7 @@ export function App() {
   const [designDraft, setDesignDraft] = createSignal(false);
   const hasDrafts = () => homeDraft() || codeDraft() || designDraft();
   const [restoring, setRestoring] = createSignal(false);
-  async function beforeRestore() {
+  async function checkSavedWork(action: string) {
     if (
       codeDirty() ||
       hasDrafts() ||
@@ -163,7 +166,7 @@ export function App() {
       hasDrafts()
     )
       throw Error(
-        "Save your Code and Design edits, send or clear chat drafts, and stop active requests before restoring a backup.",
+        `Save your Code and Design edits, send or clear chat drafts, and stop active requests before ${action}.`,
       );
   }
   let checkDesignRelease: (() => Promise<boolean>) | undefined;
@@ -218,64 +221,45 @@ export function App() {
   const normalize = (path: string) =>
     path === "/desktop"
       ? "/"
-      : path === "/settings/context"
-        ? "/settings/preferences"
-        : path === "/connections"
-          ? "/settings"
-          : path === "/memories"
-            ? "/settings/memory"
-            : path === "/data"
-              ? "/settings/data"
-              : path;
+      : path === "/settings/plugins"
+        ? "/plugins"
+        : path === "/settings/context"
+          ? "/settings/preferences"
+          : path === "/connections"
+            ? "/settings"
+            : path === "/memories"
+              ? "/settings/memory"
+              : path === "/data"
+                ? "/settings/data"
+                : path;
   const navigate = (path: string) => {
     path = normalize(path);
-    if (path.startsWith("/settings") && !page().startsWith("/settings"))
-      setSettingsReturn(page());
     location.hash = path;
     setPage(path);
     setMobile(false);
   };
-  const [settingsReturn, setSettingsReturn] = createSignal("/");
-  const [lanVisible, setLanVisible] = createSignal(false);
-  const [lanStatus, setLanStatus] = createSignal({ online: 0, unread: 0 });
-  const [lanCode, setLanCode] = createSignal<CodeCollaboration>();
-  const [lanImports, setLanImports] = createSignal(0);
-  let lanDialog!: HTMLDialogElement;
-  const lanPage = () =>
-    page().startsWith("/settings") ? settingsReturn() : page();
-  const lanContext = (): ShareContext | undefined => {
-    const workspace =
-      lanPage() === "/design"
-        ? "design"
-        : lanPage() === "/code"
-          ? "code"
-          : "chat";
-    const owner =
-      workspace === "design"
-        ? designSelected()
-        : workspace === "code"
-          ? codeSelected()
-          : selected();
-    return owner
-      ? {
-          owner,
-          workspace,
-          label:
-            workspace === "design"
-              ? "design snapshot"
-              : workspace === "code"
-                ? "Code conversation"
-                : "conversation",
-        }
-      : undefined;
+  const followLink = (
+    event: MouseEvent & { currentTarget: HTMLAnchorElement },
+  ) => {
+    event.preventDefault();
+    navigate(event.currentTarget.hash.slice(1));
   };
-  createEffect(() => {
-    if (lanVisible()) {
-      if (!lanDialog.open) lanDialog.showModal();
-    } else if (lanDialog.open) lanDialog.close();
-  });
+  const [settingsReturn, setSettingsReturn] = createSignal("/");
+  const codeName = () => moduleStatus("code")?.listing.name ?? "Code";
+  const unavailable = (path: string) =>
+    (path === "/code" && !inSidebar("code")) ||
+    (path === "/design" && !hasDesign());
   const isChatPage = () => ["/", "/code", "/design"].includes(page());
   createEffect(() => {
+    if (modulesLoaded() && unavailable(page())) {
+      history.replaceState(null, "", "#/plugins");
+      setPage("/plugins");
+      setMobile(false);
+      return;
+    }
+    if (isChatPage() && !unavailable(page())) setSettingsReturn(page());
+    if (modulesLoaded() && unavailable(settingsReturn()))
+      setSettingsReturn("/");
     if (page() === "/code") setCodeVisited(true);
   });
   const hasSidebar = () =>
@@ -290,14 +274,14 @@ export function App() {
             conversation.workspace === "code" &&
             !codeOptions()[conversation.id]?.archived,
         )
-      : conversations();
+      : conversations().filter((c) => !unavailable("/" + c.workspace));
   async function refreshChats() {
     const version = ++searchVersion;
     try {
       const [rows, jobs, metadata] = await Promise.all([
         call("list_conversations", { query: query() }),
         call("active_chats"),
-        call("code_session_index"),
+        inSidebar("code") ? call("code_session_index") : {},
       ]);
       if (version === searchVersion)
         batch(() => {
@@ -611,8 +595,6 @@ export function App() {
       .catch((error) => setNotice(errorMessage(error)));
     const hash = () => {
       const next = normalize(location.hash.slice(1) || "/");
-      if (next.startsWith("/settings") && !page().startsWith("/settings"))
-        setSettingsReturn(page());
       if (location.hash !== `#${next}`) location.hash = next;
       setPage(next);
       setMobile(false);
@@ -786,45 +768,46 @@ export function App() {
         >
           <House size={20} />
         </button>
+        <Show when={inSidebar("code")}>
+          <a
+            class="rail-control"
+            classList={{ active: page() === "/code" }}
+            aria-current={page() === "/code" ? "page" : undefined}
+            href="#/code"
+            aria-label={codeName()}
+            title={codeName()}
+            onClick={followLink}
+          >
+            <PluginLogo listing={moduleStatus("code")?.listing} size={22} />
+            <span class="rail-label">{codeName()}</span>
+          </a>
+        </Show>
+        <Show when={hasDesign()}>
+          <a
+            class="rail-control"
+            classList={{ active: page() === "/design" }}
+            aria-current={page() === "/design" ? "page" : undefined}
+            href="#/design"
+            aria-label="Design"
+            title="Design"
+            onClick={followLink}
+          >
+            <Paintbrush size={20} />
+            <span class="rail-label">Design</span>
+          </a>
+        </Show>
         <a
           class="rail-control"
-          classList={{ active: page() === "/code" }}
-          aria-current={page() === "/code" ? "page" : undefined}
-          href="#/code"
-          aria-label="Code"
-          title="Code"
-          onClick={() => {
-            navigate("/code");
-          }}
+          classList={{ active: page() === "/plugins" }}
+          aria-current={page() === "/plugins" ? "page" : undefined}
+          href="#/plugins"
+          aria-label="Plugins"
+          title="Plugins"
+          onClick={followLink}
         >
-          <CodeXml size={23} />
-          <span class="rail-label">Code</span>
+          <Puzzle size={20} />
+          <span class="rail-label">Plugins</span>
         </a>
-        <a
-          class="rail-control"
-          classList={{ active: page() === "/design" }}
-          aria-current={page() === "/design" ? "page" : undefined}
-          href="#/design"
-          aria-label="Design"
-          title="Design"
-          onClick={() => {
-            navigate("/design");
-          }}
-        >
-          <Paintbrush size={20} />
-          <span class="rail-label">Design</span>
-        </a>
-        <button
-          class="rail-control"
-          aria-label="App-wide local collaboration"
-          title={`Local collaboration · ${lanStatus().online} connected · ${lanStatus().unread} unread`}
-          onClick={() => setLanVisible(true)}
-        >
-          <Users size={20} />
-          <span class="rail-label">
-            Collaborate{lanStatus().unread ? ` (${lanStatus().unread})` : ""}
-          </span>
-        </button>
         <a
           class="rail-control rail-settings"
           classList={{ active: page().startsWith("/settings") }}
@@ -832,9 +815,9 @@ export function App() {
           href="#/settings"
           aria-label="Settings"
           title="Settings"
-          onClick={() => {
+          onClick={(event) => {
             setSidebarCollapsed(false);
-            navigate("/settings");
+            followLink(event);
           }}
         >
           <SettingsIcon size={20} />
@@ -943,16 +926,22 @@ export function App() {
                       <MessageSquare size={12} /> Chats
                     </a>
                     <a href="#/code" aria-current="page">
-                      <CodeXml size={12} /> Coding tasks
+                      <PluginLogo
+                        listing={moduleStatus("code")?.listing}
+                        size={14}
+                      />{" "}
+                      Coding tasks
                     </a>
-                    <a href="#/design">
-                      <Paintbrush size={12} /> Design studio
-                    </a>
+                    <Show when={hasDesign()}>
+                      <a href="#/design">
+                        <Paintbrush size={12} /> Design studio
+                      </a>
+                    </Show>
                     <a href="#/settings/memory">
                       <Brain size={12} /> Context &amp; memory
                     </a>
                     <a href="#/settings">
-                      <Plug size={12} /> Integrations catalog
+                      <Plug size={12} /> Providers
                     </a>
                   </nav>
                 </Show>
@@ -1059,7 +1048,7 @@ export function App() {
               <a
                 class="settings-return"
                 href={`#${settingsReturn()}`}
-                onClick={() => navigate(settingsReturn())}
+                onClick={followLink}
               >
                 Return to{" "}
                 {settingsReturn() === "/code"
@@ -1072,8 +1061,8 @@ export function App() {
               <For
                 each={[
                   ["/settings", "Providers"],
+                  ["/settings/orchestrators", "Orchestrators"],
                   ["/settings/theme", "Theme"],
-                  ["/settings/plugins", "Plugins"],
                   ["/settings/memory", "Memory"],
                   ["/settings/preferences", "Preferences"],
                   ["/settings/data", "Data & backups"],
@@ -1093,7 +1082,7 @@ export function App() {
                         ? "page"
                         : undefined
                     }
-                    onClick={() => navigate(href)}
+                    onClick={followLink}
                   >
                     {label}
                   </a>
@@ -1135,7 +1124,7 @@ export function App() {
             refreshProviders={refreshProviders}
           />
         </div>
-        <Show when={codeVisited()}>
+        <Show when={codeVisited() && inSidebar("code")}>
           <For each={["code"] as const}>
             {(kind) => (
               <div
@@ -1153,9 +1142,6 @@ export function App() {
                       initialLayout={initial.codeLayout}
                       onLayoutChange={setCodeLayout}
                       onProjectChange={setCodeProject}
-                      onOpenCollaboration={() => setLanVisible(true)}
-                      onCollaborationContext={(value) => setLanCode(value)}
-                      collaborationStatus={lanStatus()}
                       onDirty={setCodeDirty}
                       onNavigationBlocked={setCodeNavigationBlocked}
                       onToggleNavigation={() => {
@@ -1214,7 +1200,6 @@ export function App() {
               checkDesignRelease = check;
             }}
             createRequest={designReset()}
-            importedRequest={lanImports()}
             active={page() === "/design"}
             mode={mode()}
             setMode={(value) => {
@@ -1233,7 +1218,10 @@ export function App() {
             refreshProviders={refreshProviders}
           />
         </div>
-        <Show when={!isChatPage()}>
+        <Show when={page() === "/plugins"}>
+          <DesktopPlugins checkSavedWork={checkSavedWork} />
+        </Show>
+        <Show when={!isChatPage() && page() !== "/plugins"}>
           <Suspense
             fallback={
               <div class="panel-loading" role="status">
@@ -1242,7 +1230,7 @@ export function App() {
             }
           >
             <Panels
-              beforeRestore={beforeRestore}
+              beforeRestore={() => checkSavedWork("restoring a backup")}
               onRestoreState={setRestoring}
               onRestored={() => location.reload()}
               page={page()}
@@ -1330,36 +1318,6 @@ export function App() {
           )}
         </Show>
       </main>
-      <dialog
-        class="lan-dialog"
-        ref={lanDialog}
-        aria-label="Local collaboration room"
-        onCancel={(event) => {
-          event.preventDefault();
-          setLanVisible(false);
-        }}
-      >
-        <LanRoom
-          active={lanVisible()}
-          back={() => setLanVisible(false)}
-          context={lanContext()}
-          project={lanPage() === "/code" ? lanCode()?.project : undefined}
-          busy={
-            lanPage() === "/code"
-              ? (lanCode()?.busy ?? false)
-              : lanPage() === "/design"
-                ? designDirty() ||
-                  activeChats().includes(designSelected() ?? "")
-                : activeChats().includes(selected() ?? "")
-          }
-          changed={() => lanCode()?.changed()}
-          status={(online, unread) => setLanStatus({ online, unread })}
-          imported={(_id, workspace) => {
-            void refreshChats();
-            if (workspace === "design") setLanImports((n) => n + 1);
-          }}
-        />
-      </dialog>
     </div>
   );
 }

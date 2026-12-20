@@ -11,7 +11,7 @@ import {
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
-import { ids, safePath } from "./module-packs.mjs";
+import { ids, listing, safePath } from "./module-packs.mjs";
 import { fileURLToPath } from "node:url";
 
 export const products = {
@@ -224,6 +224,8 @@ export function prepareBuild({
     version: productVersion,
     createdAt: new Date().toISOString(),
     changelog: notes(root, source, productVersion),
+    listing:
+      source.module === "all" ? undefined : listing(catalog.modules[0].listing),
     os: source.target.split("-")[0],
     architecture: source.target === "portable" ? "any" : "x64",
     components: catalog.modules.map(({ id, version, sha256 }) => ({
@@ -247,8 +249,10 @@ export function prepareBuild({
   return manifest;
 }
 export function r2Options(env) {
-  if (!/^[a-f0-9]{64}$/.test(env.OMNI_API_TOKEN ?? "") ||
-      env.R2_BUCKET !== "omniwright-modules")
+  if (
+    !/^[a-f0-9]{64}$/.test(env.OMNI_API_TOKEN ?? "") ||
+    env.R2_BUCKET !== "omniwright-modules"
+  )
     throw Error("Missing scoped release API credential or unexpected bucket");
   return [fileURLToPath(new URL("./release-api.mjs", import.meta.url))];
 }
@@ -298,6 +302,12 @@ export function publishModules({
     manifest.architecture !== (source.target === "portable" ? "any" : "x64") ||
     new Date(manifest.createdAt).toISOString() !== manifest.createdAt ||
     manifest.changelog !== notes(root, source, productVersion) ||
+    JSON.stringify(manifest.listing) !==
+      JSON.stringify(
+        source.module === "all"
+          ? undefined
+          : listing(catalog.modules[0].listing),
+      ) ||
     JSON.stringify(manifest.components) !==
       JSON.stringify(
         catalog.modules.map(({ id, version, sha256 }) => ({

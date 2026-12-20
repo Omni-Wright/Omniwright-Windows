@@ -1,6 +1,10 @@
 # Skills and provider-native tools
 
-Open **Settings → Skills & tools** to enable or disable the four built-in skills and inspect their instructions. They are enabled by default. A request naming a document type or task, or attaching a document with a matching extension, includes the relevant enabled guidance in the model prompt. For example, ask for a Word report, PDF summary, PowerPoint presentation or Excel table. Ordinary chat does not load every skill.
+Type `@` at the start of a message or after a space in Chat, Code or Design. Filter by name and click an item, or use the arrow keys and press Enter or Tab. Escape dismisses the list. Selecting a skill inserts a mention at the cursor and leaves the draft unsent.
+
+Use `@documents`, `@pdf`, `@presentations` or `@spreadsheets` to request guidance for this message. You can combine mentions, for example `@pdf @spreadsheets Turn the attached invoice into a table`. Explicit mentions work even when automatic selection is off.
+
+Type `@` and choose **Manage defaults** to inspect instructions or change automatic selection. All four skills are enabled for automatic selection by default. A request naming a document type or task, or attaching a document with a matching extension, includes the relevant enabled guidance in the model prompt. For example, ask for a Word report, PDF summary, PowerPoint presentation or Excel table. Ordinary chat does not load every skill.
 
 In Code, the same enabled built-ins also appear in skill discovery alongside project and personal skills. Built-in instructions are packaged with the application; they do not install global provider skills, grant filesystem access or bypass existing tool permissions. Skills and native search preferences persist in the application profile database. Saving settings does not send inference.
 
@@ -23,13 +27,15 @@ PDF export escapes all content as text and does not execute HTML or fetch remote
 
 ## Native web search
 
-**Allow native web search** is off by default. Enabling it permits supported models to search when needed, using the selected account or endpoint's billing. It does not guarantee that a model will search or that an account has access.
+Use `@web-search` to request native search for one message without changing your preferences. Auto uses an eligible Codex account for this request. You can also choose a compatible API model or an orchestrator with a compatible executor. If the selected model lacks search support, choose a supported model or remove the mention.
+
+**Allow native web search by default** is off initially. Enabling it permits supported models to search when needed, using the selected account or endpoint's billing. It does not guarantee that a model will search or that an account has access.
 
 | Provider path                                                           | Control and behavior                                                                                                           |
 | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Signed-in Codex                                                         | Choose cached or live search in Skills & tools. Existing read-only sandbox and disabled shell/patch tools remain in force      |
-| OpenAI Responses API model                                              | Mark that model as supporting native web search, then enable the global control. Requests include the hosted `web_search` tool |
-| Anthropic Messages API model                                            | Same two opt-ins; requests include basic `web_search_20250305`, limited to three uses per inference request                    |
+| Signed-in Codex                                                         | Choose cached or live search under **Manage defaults**. Existing read-only sandbox and disabled shell/patch tools remain in force      |
+| OpenAI Responses API model                                              | Mark that model as supporting native web search, then mention it or enable the default. Requests include the hosted `web_search` tool |
+| Anthropic Messages API model                                            | Same model and message controls, requests include basic `web_search_20250305`, limited to three uses per inference request                    |
 | OpenAI-compatible Chat Completions, Gemini and other signed-in runtimes | This control does not enable native search on these paths                                                                      |
 
 In **Settings → Providers → API models**, use the native-search capability checkbox when adding Responses/Anthropic models, or set `"nativeTools": ["web-search"]` on the model in **Edit JSON**. Omit it or use `[]` to keep tools unavailable. Unsupported tool names and incompatible formats are rejected. Configure only capabilities actually supported by that endpoint and model; this is not an entitlement discovery API.

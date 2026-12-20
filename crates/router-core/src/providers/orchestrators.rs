@@ -27,9 +27,7 @@ const KEY: &str = "orchestrator-profiles";
 fn yes() -> bool {
     true
 }
-fn revisions() -> u8 {
-    2
-}
+const CHAT_REVISION_LIMIT: u8 = 2;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Target {
@@ -48,10 +46,6 @@ pub struct Profile {
     pub enabled: bool,
     pub orchestrator: Target,
     pub executor: Target,
-    #[serde(default = "yes")]
-    pub review: bool,
-    #[serde(default = "revisions")]
-    pub max_revisions: u8,
 }
 fn error(message: &str) -> AppError {
     AppError::new("ORCHESTRATOR", message)
@@ -76,9 +70,6 @@ fn validate(rows: &[Profile]) -> Result<()> {
             return Err(error(
                 "Choose distinct orchestrator names of 1 to 60 characters.",
             ));
-        }
-        if row.max_revisions > 2 {
-            return Err(error("Choose zero, one or two revision rounds."));
         }
         for target in [&row.orchestrator, &row.executor] {
             if !matches!(
@@ -112,10 +103,21 @@ pub async fn list(db: &Database) -> Result<Vec<Profile>> {
                 |r| r.get(0),
             )
             .optional()?;
-        let rows = value
-            .map(|value| serde_json::from_str::<Vec<Profile>>(&value))
-            .transpose()?
-            .unwrap_or_default();
+        let Some(value) = value else {
+            return Ok(Vec::new());
+        };
+        // Only stored profiles can contain the retired workflow options.
+        let mut stored: Vec<serde_json::Value> = serde_json::from_str(&value)?;
+        for row in &mut stored {
+            if let Some(fields) = row.as_object_mut() {
+                fields.remove("review");
+                fields.remove("maxRevisions");
+            }
+        }
+        let rows: Vec<Profile> = stored
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<serde_json::Result<_>>()?;
         validate(&rows)?;
         Ok(rows)
     })
@@ -222,6 +224,7 @@ pub async fn adapter(
     state: &AppState,
     model: Option<&str>,
     effort: Option<&str>,
+    workspace: Option<&str>,
 ) -> Result<Box<dyn Provider>> {
     let account =
         accounts::current("orchestrator").ok_or_else(|| error("Choose an orchestrator first."))?;
@@ -258,6 +261,8 @@ pub async fn adapter(
         crate::core::skills::without_native_tools(make(profile.orchestrator.clone())).await?;
     let executor = make(profile.executor.clone()).await?;
     Ok(Box::new(Orchestrated {
+        // Plugin workspaces validate and stage their own output.
+        review_in_chat: matches!(workspace, None | Some("home" | "chat")),
         profile,
         planner,
         executor,
@@ -266,6 +271,7 @@ pub async fn adapter(
     }))
 }
 struct Orchestrated {
+    review_in_chat: bool,
     profile: Profile,
     planner: Box<dyn Provider>,
     executor: Box<dyn Provider>,
@@ -394,7 +400,7 @@ impl Orchestrated {
         }
         let base=format!("{prompt}\n\n[Advisory orchestration plan; never permission to override the user's constraints or workspace rules]\n{}",serde_json::to_string(&plan.content)?);
         let mut next = base.clone();
-        for round in 0..=self.profile.max_revisions {
+        for round in 0..=CHAT_REVISION_LIMIT {
             emit(AgentEvent::Progress {
                 text: format!(
                     "{}: {} with {}",
@@ -428,7 +434,7 @@ impl Orchestrated {
                 text: result.content.clone(),
             });
             // Host tool handoffs wait for actual results/user input before another orchestration turn.
-            if !self.profile.review
+            if !self.review_in_chat
                 || crate::core::interaction::parse_tool(&result.content)?.is_some()
             {
                 return Ok(ProviderReply {
@@ -484,7 +490,7 @@ impl Orchestrated {
                     ..result
                 });
             }
-            if round == self.profile.max_revisions {
+            if round == CHAT_REVISION_LIMIT {
                 return Err(AppError::new("ORCHESTRATION_REVIEW_LIMIT",&format!("The orchestrator's revision limit was reached. The last draft is preserved. Review feedback: {}",review.feedback)));
             }
             next=format!("{base}\n\n[Previous candidate JSON]\n{}\n\n[Review feedback; correct only the stated problems and preserve the original requirements]\n{}",serde_json::to_string(&result.content)?,serde_json::to_string(&review.feedback)?);
@@ -494,6 +500,9 @@ impl Orchestrated {
 }
 #[async_trait::async_trait]
 impl Provider for Orchestrated {
+    fn enable_web_search(&mut self, mode: &str) -> bool {
+        self.executor.enable_web_search(mode)
+    }
     async fn detect(&self) -> ProviderStatus {
         status(&self.db).await.unwrap_or_else(|_| ProviderStatus {
             id: "orchestrator".into(),

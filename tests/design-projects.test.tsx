@@ -155,6 +155,21 @@ it("flushes the current design before release and retains cold, busy or failed s
   expect(dirty).toHaveBeenLastCalledWith(true);
 });
 
+it("returns focus on Escape and preserves the draft project name", async () => {
+  gallery();
+  const trigger = await screen.findByRole("button", { name: "Create project" });
+  await waitFor(() => expect(trigger).toBeEnabled());
+  fireEvent.click(trigger);
+  const name = await screen.findByLabelText("Project name");
+  await waitFor(() => expect(name).toHaveFocus());
+  fireEvent.input(name, { target: { value: "Draft" } });
+  fireEvent.keyDown(name, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  expect(screen.getByLabelText("Project name")).toHaveValue("Draft");
+});
+
 function gallery(fail = false, kind = "website") {
   const projects = ["First design", "Keep this design"].map((name, i) => ({
     id: `project-${i}`,

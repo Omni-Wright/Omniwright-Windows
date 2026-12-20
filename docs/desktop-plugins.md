@@ -1,8 +1,12 @@
 # Optional desktop plugins and R2 releases
 
-Open **Settings → Plugins** to install or remove Code, UI/UX, Images and Video. Save your work and use **Restart desktop** to activate changes. Restart checks the existing Chat/Code/Design draft and activity guards. Closing to the tray is not a full restart.
+Open **Plugins** in the main sidebar to install or remove Code, UI/UX, Images and Video. Save your work and use **Restart desktop** to activate changes. Restart checks the existing Chat/Code/Design draft and activity guards. Closing to the tray is not a full restart.
 
-The modules use the current native harness, accounts, models, orchestrators, LAN room, tools, database and permissions. Code's native Rust implementation stays compiled into that harness; its optional workbench calls the existing native commands in the same window. UI/UX, Image and Video packs contain the existing editor resources and WASM binaries. Shared frontend adapters stay in the host so Image-only and Video-only installations do not require a UI/UX engine download. No additional application, local server, sidecar, database or arbitrary Rust DLL is installed.
+The modules use the current native harness, accounts, models, orchestrators, tools, database and permissions. Code's native Rust implementation stays compiled into that harness; its optional workbench calls the existing native commands in the same window. UI/UX, Image and Video packs contain the existing editor resources and WASM binaries. Shared frontend adapters stay in the host so Image-only and Video-only installations do not require a UI/UX engine download. No additional application, local server, sidecar, database or arbitrary Rust DLL is installed.
+
+## Plugin identity
+
+Each plugin repository owns the name, short description and logo in the listing field of plugin.json. A logo uses a single 24 × 24 SVG path and a six-digit hex background. The desktop renders path data only. The plugin build copies this listing into catalog.json and build.json in R2. The release service checks them against the same archive before recording the version in D1. The host checks its pinned repository against that exact catalog. Change a listing in its owning repository and publish a new plugin version to update it.
 
 ## Compatibility and safety
 
@@ -34,14 +38,9 @@ Withdrawal prevents fresh downloads through this Worker and selection of an over
 
 Editor HTML styles are emitted as verified local CSS files during packaging. This preserves Tauri's CSP nonce rules when an installed page is served from disk, rather than relying on inline styles that the native policy would reject. The release smoke test opens every editor and checks bounded canvas dimensions.
 
-Normal `npm run build` and the manual Windows verification workflow keep all modules included, preserving current installations and checks. Included modules can be disabled and enabled offline. Build the smaller optional distribution with PowerShell:
+A new host profile starts with no plugins installed. Run `npm run desktop:build` to build the host and its separate plugin downloads. In dev mode the local Vite server supplies the archives on request. Development profiles use the same verification and restart steps as release profiles.
 
-```powershell
-$env:OMNIWRIGHT_OPTIONAL_MODULES = '1'
-npm run desktop:build
-```
-
-The build compiles actual sibling sources/engines, checks branding, creates four archives under `artifacts/module-packs`, writes the catalog used by Rust, and removes optional assets from the embedded frontend. Run the build pipeline rather than packing an already stripped `dist` twice. Remove the environment variable for the normal bundled build. Keep the five source checkouts beside each other.
+The build compiles actual sibling sources/engines, checks branding, creates four archives under `artifacts/module-packs`, writes the catalog used by Rust, and removes optional assets from the embedded frontend. Run the build pipeline rather than packing an already stripped `dist` twice. Keep the five source checkouts beside each other.
 
 `artifacts/module-packs/catalog.json` describes the complete payload. `src-tauri/resources/module-catalog.json` is generated and ignored by Git; never hand-edit it or build a release with an old catalog. Release compilation requires a generated catalog. Code packs include the host's third-party notices/license files; engine packs retain their engine notices.
 

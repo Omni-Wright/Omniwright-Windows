@@ -78,8 +78,45 @@ pub struct File {
 }
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Logo {
+    color: String,
+    path: String,
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Listing {
+    name: String,
+    description: String,
+    logo: Logo,
+}
+impl Listing {
+    fn valid(&self) -> bool {
+        let logo = &self.logo;
+        !self.name.trim().is_empty()
+            && self.name.chars().count() <= 32
+            && !self.description.trim().is_empty()
+            && self.description.chars().count() <= 180
+            && !self
+                .name
+                .chars()
+                .chain(self.description.chars())
+                .any(char::is_control)
+            && logo.color.len() == 7
+            && logo.color.starts_with('#')
+            && logo.color[1..].bytes().all(|c| c.is_ascii_hexdigit())
+            && (2..=1024).contains(&logo.path.len())
+            && logo.path.starts_with('M')
+            && logo
+                .path
+                .bytes()
+                .all(|c| c.is_ascii_digit() || b"aAcChHlLmMqQsStTvVzZ., -".contains(&c))
+    }
+}
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Module {
     id: String,
+    listing: Listing,
     version: String,
     files: Vec<File>,
     archive: String,
@@ -101,10 +138,10 @@ pub struct Catalog {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     id: String,
+    listing: Listing,
     version: String,
     available: bool,
     installed: bool,
-    bundled: bool,
     bytes: u64,
     pending_restart: bool,
     baseline: Option<String>,
@@ -130,8 +167,9 @@ impl Catalog {
         if self.schema != 1
             || self.target != MODULE_TARGET
             || self.base_url != "https://omniwright.in/modules"
-            || !(self.build == "development" && self.bundled)
-                && !(self.build.len() == 64 && self.build.bytes().all(|c| c.is_ascii_hexdigit()))
+            || self.bundled
+            || self.build.len() != 64
+            || !self.build.bytes().all(|c| c.is_ascii_hexdigit())
         {
             return Err(error("Invalid module harness catalog."));
         }
@@ -139,12 +177,14 @@ impl Catalog {
         let mut paths = HashSet::new();
         for module in &self.modules {
             if !id(&module.id)
+                || !module.listing.valid()
                 || !names.insert(&module.id)
                 || !safe(&module.archive)
                 || module.archive.contains('/')
                 || module.bytes > MAX_ARCHIVE
                 || module.files.len() > 10000
-                || !self.bundled && (module.files.is_empty() || module.bytes == 0)
+                || module.files.is_empty()
+                || module.bytes == 0
             {
                 return Err(error("Invalid module release metadata."));
             }
@@ -199,7 +239,7 @@ impl Modules {
                 }
                 continue;
             }
-            if catalog.bundled || verified(&directory, module) {
+            if verified(&directory, module) {
                 active.insert(module.id.clone());
             }
         }
@@ -234,14 +274,13 @@ impl Modules {
             .iter()
             .map(|m| {
                 let disabled = self.root.join(format!("disabled-{}", m.id)).exists();
-                let installed =
-                    !disabled && (self.catalog.bundled || verified(&self.directory(m), m));
+                let installed = !disabled && verified(&self.directory(m), m);
                 Status {
                     id: m.id.clone(),
+                    listing: m.listing.clone(),
                     version: m.version.clone(),
                     available: self.active.contains(&m.id),
                     installed,
-                    bundled: self.catalog.bundled,
                     bytes: m.bytes,
                     baseline: updates::pointer(&self.root, &m.id)
                         .exists()
@@ -253,7 +292,7 @@ impl Modules {
             .collect()
     }
     pub fn asset(&self, path: &str) -> Option<Vec<u8>> {
-        if self.catalog.bundled || !safe(path) {
+        if !safe(path) {
             return None;
         }
         for module in &self.catalog.modules {
@@ -280,7 +319,7 @@ impl Modules {
         None
     }
     fn revision(&self, path: &str) -> Option<String> {
-        if self.catalog.bundled || !safe(path) {
+        if !safe(path) {
             return None;
         }
         self.catalog
@@ -424,7 +463,7 @@ pub async fn publisher_policy() -> Result<serde_json::Value> {
 pub async fn module_check(app: tauri::AppHandle, id: String) -> Result<Option<Module>> {
     let manager = app.state::<Arc<Modules>>();
     let current = manager.module(&id)?;
-    if manager.catalog.bundled || !manager.active.contains(&id) {
+    if !manager.active.contains(&id) {
         return Ok(None);
     }
     let next = updates::fetch(current, "latest").await?;
@@ -459,13 +498,6 @@ pub async fn module_install(
         return Err(error("Another module operation is in progress."));
     }
     let _guard = Busy(&manager);
-    if manager.catalog.bundled {
-        let disabled = manager.root.join(format!("disabled-{id}"));
-        if disabled.exists() {
-            std::fs::remove_file(disabled)?;
-        }
-        return Ok(manager.status());
-    }
     let updating = update_hash.is_some();
     if let Some(expected) = update_hash {
         if !manager.active.contains(&id) || manager.root.join(format!("disabled-{id}")).exists() {
@@ -493,22 +525,28 @@ pub async fn module_install(
         .reserve_metadata()?;
     let temporary = tempfile::tempdir_in(&manager.root)?;
     let archive = temporary.path().join("download.tar.gz");
-    let url = format!(
-        "{}/{}/{}/{}",
-        manager.catalog.base_url, manager.catalog.target, manager.catalog.build, module.archive
-    );
+    // Only the dev server supplies unpublished packs. Both paths use the compiled hashes.
+    let local = cfg!(debug_assertions) && tauri::is_dev() && !updating;
+    let mut url = if updating {
+        portable_url(&module)?
+    } else if local {
+        format!(
+            "http://127.0.0.1:1420/artifacts/module-packs/{}",
+            module.archive
+        )
+    } else {
+        format!(
+            "{}/{}/{}/{}",
+            manager.catalog.base_url, manager.catalog.target, manager.catalog.build, module.archive
+        )
+    };
     let client = reqwest::Client::builder()
-        .https_only(true)
+        .https_only(!local)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(20))
         .timeout(std::time::Duration::from_secs(1800))
         .build()
         .map_err(|_| error("Could not create the module download client."))?;
-    let mut url = if updating {
-        portable_url(&module)?
-    } else {
-        url
-    };
     let mut output = tokio::fs::File::create(&archive).await?;
     let mut received = 0;
     let mut sha = Sha256::new();
@@ -743,8 +781,34 @@ pub fn serve(
 }
 
 #[cfg(test)]
+fn test_listing() -> Listing {
+    Listing {
+        name: "Code".into(),
+        description: "Edit a project".into(),
+        logo: Logo {
+            color: "#4473D9".into(),
+            path: "M3 5L9 3".into(),
+        },
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validates_plugin_listing_before_exposing_it_to_the_webview() {
+        let mut data = catalog();
+        assert!(data.validate().is_ok());
+        data.modules[0].listing.logo.path = "M3 4<script>".into();
+        assert!(data.validate().is_err());
+        data.modules[0].listing = test_listing();
+        data.modules[0].listing.logo.color = "invalid".into();
+        assert!(data.validate().is_err());
+        data.modules[0].listing = test_listing();
+        data.modules[0].listing.description = "  ".into();
+        assert!(data.validate().is_err());
+    }
+
     #[test]
     fn failed_replacement_restores_previous_assets_and_successful_repair_replaces_only_the_module()
     {
@@ -783,6 +847,7 @@ mod tests {
     fn module(id: &str) -> Module {
         let bytes = b"export const nativeHarness=true;";
         Module {
+            listing: test_listing(),
             id: id.into(),
             version: "0.1.0".into(),
             archive: format!("{id}.tar.gz"),
@@ -826,7 +891,10 @@ mod tests {
         let root = dir.path().join("modules");
         let catalog = catalog();
         let state = Modules::from_catalog(root.clone(), catalog.clone()).unwrap();
-        assert!(state.status().iter().all(|m| !m.available));
+        assert!(state
+            .status()
+            .iter()
+            .all(|m| !m.available && !m.installed && !m.pending_restart));
         let output = state.root.join("code");
         std::fs::create_dir(&output).unwrap();
         let path = dir.path().join("code.tar.gz");
@@ -844,6 +912,9 @@ mod tests {
         assert!(state.asset("assets/code.js").is_none());
         let restarted = Modules::from_catalog(root.clone(), catalog.clone()).unwrap();
         assert!(restarted.status()[0].available);
+        assert!(restarted.status()[1..]
+            .iter()
+            .all(|m| !m.installed && !m.available));
         assert_eq!(
             restarted.asset("assets/code.js").unwrap(),
             b"export const nativeHarness=true;"

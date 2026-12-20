@@ -14,7 +14,7 @@ Use the [product checklist](workspace-readiness.csv) to collect evidence. Each r
 | --- | --- |
 | P0 | Can a person install Omniwright, connect a supported provider, complete representative work in each shipped surface and leave with control of their data? |
 | P1 | Can that person rely on it every day across long, varied projects, interruptions and different providers? |
-| P2 | Can advanced agents, integrations and direct LAN collaboration be enabled for their intended users? Qualify each independently. |
+| P2 | Can advanced agents and integrations be enabled for their intended users? Qualify each independently. |
 | P3 | Which specialist workflows can be advertised as professionally supported? |
 | P4 | Which new platforms and integrations justify ongoing support? |
 
@@ -25,7 +25,6 @@ Any data loss, unauthorized action, unintended disclosure, wrong-account request
 - Retain the existing account installers, isolated profiles, Auto and Advanced selectors. Test their behavior in real tasks before adding more providers.
 - Retire the local model requirements in the [earlier Code checklist](code-production-backlog.csv), including P0-25 and the offline inference portions of P0-18, P1-28, P1-29 and P1-33. Keep context, cancellation, recovery and manual offline checks. Replace local model testing with supported provider and account tests.
 - Keep Code project trust, scoped permissions, explicit Apply, process cleanup and signed installation as shared safeguards. Move Android SDK setup, device operation and debugger depth to Android qualification. Run ordinary Code workflows without any Android SDK installed.
-- Evaluate LAN separately on real machines. No participant needs an Omniwright account. Joining a room grants no access to provider credentials, private memories, tools or other workspaces.
 - Keep the current Chat, Code and Design surfaces. General work is a user journey across those surfaces. A report, data analysis or project brief should be possible without creating a code repository or opening an emulator.
 
 ## Acceptance checklist
@@ -45,7 +44,7 @@ Any data loss, unauthorized action, unintended disclosure, wrong-account request
 | OW-P0-09 | Chat and general work | Use a brief and a spreadsheet to produce a shareable summary. Trace factual claims to the selected inputs, independently reconcile the key totals, correct one assumption and reopen the saved result outside the app. No development project should be required. |
 | OW-P0-10 | Design completion | Start from a supplied asset, propose a change, refine it manually, undo one step and reopen the editable source. Verify the requested PNG, JPEG or SVG export independently for dimensions, content, transparency where supported and any stated limitations. |
 | OW-P0-11 | General development | Run a web project and a Python project with no Android tools. Reproduce a failure, inspect source, propose changes, reject one, approve the corrected diff and rerun the relevant test. Preserve uncommitted work. Report actual exit status. |
-| OW-P0-12 | Privacy and diagnostics | Trace a fresh launch, account refresh, attachment upload, tool invocation and crash recovery. Explain destinations and retain only necessary data. Check exported diagnostics for provider credentials, private messages, source, attachment contents and room secrets. |
+| OW-P0-12 | Privacy and diagnostics | Trace a fresh launch, account refresh, attachment upload, tool invocation and crash recovery. Explain destinations and retain only necessary data. Check exported diagnostics for provider credentials, private messages, source and attachment contents. |
 | OW-P0-13 | Reliability under load | Run a long chat, a large design and build output together. Type, navigate, stop and close while busy. Measure input latency, memory, owned child processes and disk growth over 24 hours including sleep and restart. Verify unrelated processes survive. |
 | OW-P0-14 | Release and rollback | Freeze one build and record hashes, OS, dependencies and skipped tests. Run native and UI tests, install, migrate a legacy profile, interrupt an upgrade, restore a compatible backup and uninstall without deleting user work. |
 
@@ -67,14 +66,12 @@ Any data loss, unauthorized action, unintended disclosure, wrong-account request
 | OW-P1-12 | Accessibility and consistency | Complete the primary tasks with keyboard navigation, a screen reader, light and dark system themes, scaled displays and narrow windows. Verify focus, shortcuts, menus, search and error recovery behave consistently. |
 | OW-P1-13 | Daily performance | Measure cold and warm launch, time to visible user input, first render, stream stability, cancellation and long-history scrolling. Separate provider wait from local overhead. Compare the same workload and hardware between builds. |
 
-### P2 · Advanced workflows and LAN
+### P2 · Advanced workflows
 
 | ID | Area | Acceptance test |
 | --- | --- | --- |
 | OW-P2-01 | Connected tools | Show account and scope before using a connector or MCP server. Run a read-only task, deny a write, revoke access mid-task and retry. An external message or publication needs explicit destination and approval. |
 | OW-P2-02 | Background and parallel work | Run two tasks in separate work areas, limit runtime and actions, handle a missed schedule and restart. Merge conflicting results through review. Explain what runs while the application is closed. |
-| OW-P2-03 | LAN chat and review | On three physical PCs without internet, pair, exchange private and group messages, share a selected revision, reject a stale suggestion, revoke a participant and reconnect. Include a firewall interruption and an uninvited fourth device. |
-| OW-P2-04 | Shared work | Share a selected document or buffer, assign read or edit rights and simulate conflicting offline changes. Require explicit local saves. Preserve the original or expose a conflict. No access to unrelated tasks or accounts. |
 
 ### P3 · Specialist qualification
 
@@ -83,7 +80,6 @@ Any data loss, unauthorized action, unintended disclosure, wrong-account request
 | OW-P3-01 | Specialist development | Qualify languages and platforms independently. Cover web and browser debugging, desktop, mobile, services, data, systems, embedded and game workflows according to demand. Publish exact supported combinations. |
 | OW-P3-02 | Android engineering | Reuse the Android checklist for clean SDK setup, official image selection, devices, Gradle, JVM and native debugging, tracing, heap analysis, Compose and physical OEM validation. Gate Android claims separately. |
 | OW-P3-03 | Professional creative work | Qualify complex component libraries, reusable design systems, batch exports and large layered compositions against reference projects. Document any unsupported interchange formats or rendering differences. |
-| OW-P3-04 | Sustained team use | Test mixed versions, ten peers, network changes, host departure and a 72-hour workload. Measure failed deliveries, leaks, duplicate actions, lost edits and recovery on each machine. |
 
 ### P4 · Expansion
 
@@ -95,4 +91,4 @@ Any data loss, unauthorized action, unintended disclosure, wrong-account request
 
 For each journey capture a release build identifier, input fixture, authorized provider and model when used, expected result, observed result, interruption case, output verification and remaining limitations. Redact account details. Keep local test evidence distinct from live provider requests and real multi-machine tests. Repeat after an adapter, runtime or installer change.
 
-The earlier [Code verification report](../../Omniwright-Code/docs/code-production-verification.md) records real Windows, emulator and loopback results. Use the [Design Studio guide](design-studio.md) for editable source and export behavior, the [build guide](build-and-test.md) for toolchain checks and the [LAN guide](local-network.md) for current peer permissions.
+The earlier [Code verification report](../../Omniwright-Code/docs/code-production-verification.md) records Windows and emulator results. Use the [Design Studio guide](design-studio.md) for editable source and export behavior and the [build guide](build-and-test.md) for toolchain checks.

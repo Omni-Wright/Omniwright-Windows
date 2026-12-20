@@ -23,7 +23,7 @@ import {
 import type { ChatProps } from "./chat";
 import { call, errorMessage } from "./api";
 
-import { moduleAvailable, moduleForKind } from "./modules";
+import { inSidebar, moduleForKind } from "./modules";
 const DesignStudio = lazy(() =>
   import("@omniwright/uiux/src/ui/design-studio.tsx").then((module) => ({
     default: module.DesignStudio,
@@ -75,7 +75,6 @@ export function Design(
   props: Omit<ChatProps, "selected" | "select"> & {
     active: boolean;
     createRequest: number;
-    importedRequest?: number;
     onDirty?: (dirty: boolean) => void;
     onReleaseCheck?: (check: () => Promise<boolean>) => void;
     onSelected?: (id: string | null) => void;
@@ -138,6 +137,25 @@ export function Design(
   }
   const [description, setDescription] = createSignal("");
   const [kind, setKind] = createSignal<DesignProjectType>("ui-ux");
+  const firstEditor = () =>
+    (Object.keys(designProjectTypes) as DesignProjectType[]).find((type) =>
+      inSidebar(moduleForKind(type)),
+    );
+  let createButton: HTMLButtonElement | undefined;
+  function closeCreate() {
+    if (loading()) return;
+    setCreating(false);
+    createButton?.focus();
+  }
+  function startProject() {
+    const available = firstEditor();
+    if (!available) {
+      location.hash = "#/plugins";
+      return;
+    }
+    if (!inSidebar(moduleForKind(kind()))) setKind(available);
+    setCreating(true);
+  }
   const [busy, setBusy] = createSignal(false);
   const [pending, setPending] = createSignal(0);
   const [failed, setFailed] = createSignal(false);
@@ -152,7 +170,7 @@ export function Design(
   let flushStudio: (() => Promise<void>) | undefined;
   const [activeStudio, setActiveStudio] = createSignal<StudioBridge>();
   createEffect(() => {
-    if (creating() && kind() === "images" && moduleAvailable("image"))
+    if (creating() && kind() === "images" && inSidebar("image"))
       void loadGraphicsCore("images").catch(() => {});
   });
 
@@ -184,10 +202,10 @@ export function Design(
           if (
             result[0] &&
             designEngine(result[0].kind) === "images" &&
-            moduleAvailable("image")
+            inSidebar("image")
           )
             void loadGraphicsCore("images").catch(() => {});
-          else if (result[0]?.kind !== "video" && moduleAvailable("uiux"))
+          else if (result[0]?.kind !== "video" && inSidebar("uiux"))
             setStudioLoaded(true);
         }
       }
@@ -209,16 +227,7 @@ export function Design(
     on(
       () => props.createRequest,
       () => {
-        if (props.active && !locked() && !removing()) setCreating(true);
-      },
-      { defer: true },
-    ),
-  );
-  createEffect(
-    on(
-      () => props.importedRequest,
-      () => {
-        void list();
+        if (props.active && !locked() && !removing()) startProject();
       },
       { defer: true },
     ),
@@ -260,10 +269,8 @@ export function Design(
     setNotice("");
     try {
       const value = await call("get_design_project", { id });
-      if (!moduleAvailable(moduleForKind(value.kind))) {
-        setNotice(
-          "Install or enable this editor in Settings → Plugins, then restart Omniwright.",
-        );
+      if (!inSidebar(moduleForKind(value.kind))) {
+        setNotice("Install this editor in Plugins, then restart Omniwright.");
         return;
       }
       if (version === openVersion) {
@@ -280,8 +287,8 @@ export function Design(
     event.preventDefault();
     const form = new FormData(event.currentTarget as HTMLFormElement);
     if (!name().trim() || locked()) return;
-    if (!moduleAvailable(moduleForKind(kind()))) {
-      setNotice("Install or enable this editor in Settings → Plugins.");
+    if (!inSidebar(moduleForKind(kind()))) {
+      setNotice("Install this editor in Plugins.");
       return;
     }
     setLoading(true);
@@ -411,15 +418,16 @@ export function Design(
             <header>
               <div>
                 <h1>Design projects</h1>
-                <p>Your UI/UX, image and video projects.</p>
+                <p>Open a saved project or start a new one.</p>
               </div>
               <button
                 class="button button-primary"
                 disabled={loading()}
-                onClick={() => setCreating(true)}
+                ref={createButton}
+                onClick={startProject}
               >
                 <Plus size={16} />
-                Create project
+                {firstEditor() ? "Create project" : "Install a design plugin"}
               </button>
             </header>
             <Show when={projects().length}>
@@ -439,7 +447,11 @@ export function Design(
               <div class="design-projects-empty">
                 <Paintbrush size={28} />
                 <h2>Create your first design</h2>
-                <p>Start with a name and a description.</p>
+                <p>
+                  {firstEditor()
+                    ? "Give your project a name to get started."
+                    : "Choose UI/UX, Images or Video in Plugins to get started."}
+                </p>
               </div>
             </Show>
             <div class="design-project-grid">
@@ -459,7 +471,7 @@ export function Design(
                       onPointerEnter={() => {
                         if (
                           designEngine(item.kind) === "images" &&
-                          moduleAvailable("image")
+                          inSidebar("image")
                         )
                           void loadGraphicsCore("images").catch(() => {});
                       }}
@@ -638,8 +650,8 @@ export function Design(
             fallback={
               <div role="alert">
                 The editor could not load. Restart Omniwright or reinstall it in{" "}
-                <a href="#/settings/plugins">Plugins</a>. Saved projects remain
-                on this device.
+                <a href="#/plugins">Plugins</a>. Saved projects remain on this
+                device.
               </div>
             }
           >
@@ -756,13 +768,19 @@ export function Design(
             role="dialog"
             aria-modal="true"
             aria-labelledby="design-create-title"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeCreate();
+            }}
             onSubmit={(event) => void create(event)}
           >
             <h2 id="design-create-title">Create design project</h2>
             <label>
               Name
               <input
-                autofocus
+                ref={(input) => queueMicrotask(() => input.focus())}
                 aria-label="Project name"
                 required
                 maxLength={100}
@@ -780,18 +798,12 @@ export function Design(
                   setKind(event.currentTarget.value as DesignProjectType)
                 }
               >
-                <For each={Object.entries(designProjectTypes)}>
-                  {([value, label]) => (
-                    <option
-                      value={value}
-                      disabled={!moduleAvailable(moduleForKind(value))}
-                    >
-                      {label}
-                      {!moduleAvailable(moduleForKind(value))
-                        ? " · Install plugin"
-                        : ""}
-                    </option>
+                <For
+                  each={Object.entries(designProjectTypes).filter(([value]) =>
+                    inSidebar(moduleForKind(value)),
                   )}
+                >
+                  {([value, label]) => <option value={value}>{label}</option>}
                 </For>
               </select>
             </label>
@@ -865,7 +877,7 @@ export function Design(
                 class="button button-ghost"
                 type="button"
                 disabled={loading()}
-                onClick={() => setCreating(false)}
+                onClick={closeCreate}
               >
                 Cancel
               </button>

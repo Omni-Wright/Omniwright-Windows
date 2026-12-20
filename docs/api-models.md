@@ -52,7 +52,7 @@ The model ID and limits above are placeholders. Saving a connection without `id`
 
 ## Native tools
 
-Optional `nativeTools: ["web-search"]` marks an OpenAI Responses or Anthropic model as supporting hosted web search. Also enable **Settings → Skills & tools → Allow native web search**. Both opt-ins are required. Leave this field absent or `[]` for models without search; other tool names and incompatible formats are rejected. Search uses the selected endpoint's billing. See [skills and provider-native tools](skills-and-tools.md) for scope and citation handling.
+Optional `nativeTools: ["web-search"]` marks an OpenAI Responses or Anthropic model as supporting hosted web search. Ask for search with `@web-search` in a message, or type `@` and choose **Manage defaults** to allow it by default. Leave this field absent or `[]` for models without search; other tool names and incompatible formats are rejected. Search uses the selected endpoint's billing. See [skills and provider-native tools](skills-and-tools.md) for scope and citation handling.
 
 ## Keys and storage
 

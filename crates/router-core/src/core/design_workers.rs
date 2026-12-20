@@ -603,11 +603,12 @@ async fn generate(
     raw: Arc<Mutex<String>>,
     tools: Arc<AtomicBool>,
 ) -> Result<ProviderReply> {
-    let provider = super::chat::chat_provider(
+    let provider = super::chat::workspace_provider(
         state,
         &route.decision.provider,
         route.model.as_deref(),
         route.effort.as_deref(),
+        Some("design"),
     )
     .await?;
     let base = state

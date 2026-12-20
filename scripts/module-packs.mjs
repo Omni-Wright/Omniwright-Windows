@@ -66,6 +66,22 @@ function walk(root, base = root) {
         : [relative(base, path).split(sep).join("/")];
     });
 }
+export function listing(value) {
+  const { name, description, logo } = value ?? {};
+  if (
+    ![name, description].every(
+      (s) => typeof s === "string" && s.trim() && !/[\x00-\x1f\x7f]/.test(s),
+    ) ||
+    name.length > 32 ||
+    description.length > 180 ||
+    typeof logo?.color !== "string" ||
+    !/^#[0-9a-f]{6}$/i.test(logo.color) ||
+    typeof logo.path !== "string" ||
+    !/^M[0-9aAcChHlLmMqQsStTvVzZ., -]{1,1023}$/.test(logo.path)
+  )
+    throw Error("Invalid plugin listing");
+  return { name, description, logo: { color: logo.color, path: logo.path } };
+}
 export function chooseFiles(files, wanted = ids) {
   const selected = {
     code: files.filter((path) => path.startsWith("assets/code-v1/")),
@@ -136,7 +152,7 @@ async function archive(dist, files, path) {
   gzip.end(Buffer.alloc(1024));
   await done;
 }
-export async function packModules(root, { optional = false, product } = {}) {
+export async function packModules(root, { product } = {}) {
   if (product && product !== "all" && !ids.includes(product))
     throw Error("Unknown CI product");
   const desktop = product === "all";
@@ -217,7 +233,12 @@ export async function packModules(root, { optional = false, product } = {}) {
       const bytes = readFileSync(join(dist, path));
       return { path, bytes: bytes.length, sha256: digest(bytes) };
     });
-    modules.push({ id, version, files: entries });
+    modules.push({
+      id,
+      version,
+      listing: listing(plugin.listing),
+      files: entries,
+    });
   }
   const host = JSON.parse(
     readFileSync(join(root, "package.json"), "utf8"),
@@ -251,6 +272,8 @@ export async function packModules(root, { optional = false, product } = {}) {
         remote.id !== module.id ||
         remote.version !== module.version ||
         remote.archive !== module.archive ||
+        JSON.stringify(listing(remote.listing)) !==
+          JSON.stringify(module.listing) ||
         JSON.stringify(remote.files) !== JSON.stringify(module.files)
       ) {
         throw Error(
@@ -283,7 +306,7 @@ export async function packModules(root, { optional = false, product } = {}) {
     target,
     host,
     build,
-    bundled: !optional,
+    bundled: false,
     baseUrl: "https://omniwright.in/modules",
     modules,
   };
@@ -292,24 +315,48 @@ export async function packModules(root, { optional = false, product } = {}) {
   if (wanted.length === 1) return catalog;
   mkdirSync(join(root, "src-tauri/resources"), { recursive: true });
   writeFileSync(join(root, "src-tauri/resources/module-catalog.json"), json);
-  if (optional)
-    for (const id of ids)
-      for (const path of selected[id]) {
-        const absolute = resolve(dist, path);
-        if (!absolute.startsWith(dist + sep))
-          throw Error("Invalid module path");
-        rmSync(absolute);
-      }
-  console.log(
-    `Prepared four verified module packs for harness ${build}; optional=${optional}`,
-  );
+  for (const id of ids)
+    for (const path of selected[id]) {
+      const absolute = resolve(dist, path);
+      if (!absolute.startsWith(dist + sep)) throw Error("Invalid module path");
+      rmSync(absolute);
+    }
+  console.log(`Prepared four optional plugin downloads for harness ${build}`);
   return catalog;
 }
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-)
-  await packModules(resolve(import.meta.dirname, ".."), {
-    product: process.env.CI_PRODUCT,
-    optional: process.env.OMNIWRIGHT_OPTIONAL_MODULES === "1",
-  });
+) {
+  const root = resolve(import.meta.dirname, "..");
+  if (process.argv.includes("--dev")) {
+    // A clean checkout needs a local download catalog before Tauri compiles.
+    const path = join(root, "src-tauri/resources/module-catalog.json");
+    const catalog = existsSync(path) && JSON.parse(readFileSync(path, "utf8"));
+    if (
+      catalog &&
+      !catalog.bundled &&
+      catalog.target === nativeTarget &&
+      catalog.modules.every((m) => {
+        const repo = join(root, "../Omniwright-" + repos[m.id]);
+        return (
+          m.version ===
+            JSON.parse(readFileSync(join(repo, "package.json"), "utf8"))
+              .version &&
+          JSON.stringify(m.listing) ===
+            JSON.stringify(
+              listing(
+                JSON.parse(readFileSync(join(repo, "plugin.json"), "utf8"))
+                  .listing,
+              ),
+            ) &&
+          existsSync(join(root, "artifacts/module-packs", m.archive))
+        );
+      })
+    )
+      process.exit(0);
+    const { build } = await import("vite");
+    await build({ root });
+  }
+  await packModules(root, { product: process.env.CI_PRODUCT });
+}

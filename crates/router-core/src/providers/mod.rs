@@ -21,6 +21,9 @@ pub struct ProviderReply {
 }
 #[async_trait::async_trait]
 pub trait Provider: Send + Sync {
+    fn enable_web_search(&mut self, _mode: &str) -> bool {
+        false
+    }
     async fn detect(&self) -> ProviderStatus;
     async fn execute(
         &self,

@@ -6,8 +6,6 @@ mod checks;
 mod code_preview;
 pub mod commands;
 mod documents;
-mod lan;
-mod lan_shares;
 mod lifecycle;
 mod modules;
 mod platform;
@@ -106,7 +104,6 @@ pub fn run() {
                 &android.root,
             );
             app.manage(android);
-            app.manage(lan::Hub::default());
             app.manage(std::sync::Arc::new(modules::Modules::open(
                 directory.join("modules"),
             )?));
@@ -157,20 +154,8 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_page_load(|webview, payload| {
-            if webview.label() == "main"
-                && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
-            {
-                if let Some(lan) = webview.try_state::<lan::Hub>() {
-                    lan.close();
-                }
-            }
-        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" {
-                    window.state::<lan::Hub>().close();
-                }
                 if let Some(lifecycle) = window.app_handle().try_state::<lifecycle::Lifecycle>() {
                     if !lifecycle.quitting.load(Ordering::SeqCst) {
                         api.prevent_close();
@@ -204,7 +189,6 @@ pub fn run() {
             tauri::RunEvent::Exit => {
                 if let Some(state) = handle.try_state::<core::state::AppState>() {
                     state.cancel_all();
-                    handle.state::<lan::Hub>().close();
                     handle.state::<android::Hub>().shutdown();
                 }
             }

@@ -1,6 +1,6 @@
 # Omniwright extension SDK 1
 
-A local extension contributes commands to **Settings > Plugins > Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. The offline release CLI can verify a publisher against a locally pinned key. The desktop can verify detached publisher receipts online. The public store and automatic updates for SDK commands remain future work.
+A local extension contributes commands to **Plugins > Local extensions** on both desktops. Use one package for Windows and Ubuntu. Developers can distribute the file directly. The offline release CLI can verify a publisher against a locally pinned key. The desktop can verify detached publisher receipts online. The public store and automatic updates for SDK commands remain future work.
 
 ## Start a project
 

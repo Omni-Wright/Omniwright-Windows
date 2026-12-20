@@ -556,6 +556,12 @@ async fn native_search_requires_both_opt_ins_and_renders_provider_citations() {
             .unwrap()
             .get("tools")
             .is_none());
+        let mut once = Api::for_chat(&db, None, None).await.unwrap();
+        assert!(once.enable_web_search("cached"));
+        assert!(once.body("Research").unwrap()["tools"].is_array());
+        assert!(!Api::for_chat(&db, None, None).await.unwrap().web_search);
+        once.model.native_tools.clear();
+        assert!(!once.enable_web_search("cached"));
         let mut settings = crate::core::skills::settings(&db).await.unwrap();
         settings.native_web_search = true;
         crate::core::skills::save(&db, settings).await.unwrap();

@@ -157,6 +157,10 @@ fn arguments_with_window(
 }
 #[async_trait::async_trait]
 impl Provider for Codex {
+    fn enable_web_search(&mut self, mode: &str) -> bool {
+        self.web_search = mode.to_owned();
+        true
+    }
     async fn detect(&self) -> ProviderStatus {
         let binary = runner::codex_binary();
         let mut p = ProviderStatus {

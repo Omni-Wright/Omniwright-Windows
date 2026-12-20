@@ -535,6 +535,14 @@ impl Api {
 }
 #[async_trait::async_trait]
 impl Provider for Api {
+    fn enable_web_search(&mut self, _mode: &str) -> bool {
+        self.web_search = self
+            .model
+            .native_tools
+            .iter()
+            .any(|tool| tool == "web-search");
+        self.web_search
+    }
     async fn detect(&self) -> ProviderStatus {
         ProviderStatus {
             id: "api".into(),

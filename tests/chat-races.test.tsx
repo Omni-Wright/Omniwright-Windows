@@ -1275,3 +1275,75 @@ it("inserts a skill into an existing draft without silently starting generation"
   );
   expect(mocks.stream).not.toHaveBeenCalled();
 });
+
+it.each(["home", "code", "design"] as const)(
+  "picks a skill without sending in %s and submits it on the next Enter",
+  async (workspace) => {
+    setup("A", [], { workspace });
+    await screen.findByText("A message 1");
+    const input = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.input(input, { target: { value: "Summarize @" } });
+    const picker = within(
+      screen.getByRole("listbox", { name: "Skills and tools" }),
+    );
+    for (const name of [
+      "Documents",
+      "PDF",
+      "Presentations",
+      "Spreadsheets",
+      "Web search",
+    ]) {
+      expect(picker.getByRole("option", { name })).toBeVisible();
+    }
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input).toHaveValue("Summarize @pdf ");
+    expect(
+      screen.queryByRole("listbox", { name: "Skills and tools" }),
+    ).toBeNull();
+    expect(mocks.stream).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(mocks.stream).toHaveBeenCalledOnce());
+    expect(mocks.stream.mock.calls[0][0]).toMatchObject({
+      content: "Summarize @pdf",
+      workspace,
+    });
+    expect(
+      mocks.call.mock.calls.some(([cmd]) => cmd === "save_skill_settings"),
+    ).toBe(false);
+  },
+);
+
+it("filters at the caret, keeps surrounding text and dismisses on Escape and chat changes", async () => {
+  const view = setup("A");
+  await screen.findByText("A message 1");
+  const input = screen.getByRole("textbox", {
+    name: "Message",
+  }) as HTMLTextAreaElement;
+  fireEvent.input(input, { target: { value: "name@pdf" } });
+  expect(
+    screen.queryByRole("listbox", { name: "Skills and tools" }),
+  ).toBeNull();
+  fireEvent.input(input, {
+    target: { value: "Try @xls tomorrow", selectionStart: 8, selectionEnd: 8 },
+  });
+  fireEvent.click(screen.getByRole("option", { name: "Spreadsheets" }));
+  expect(input).toHaveValue("Try @spreadsheets tomorrow");
+  expect(input.selectionStart).toBe("Try @spreadsheets ".length);
+  fireEvent.input(input, { target: { value: "Find @web" } });
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input).toHaveValue("Find @web-search ");
+  fireEvent.input(input, { target: { value: "Find @web-search @" } });
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(
+    screen.queryByRole("listbox", { name: "Skills and tools" }),
+  ).toBeNull();
+  fireEvent.input(input, { target: { value: "Find @web-search @p" } });
+  expect(screen.getByRole("option", { name: "PDF" })).toBeVisible();
+  view.change("B");
+  await screen.findByText("B message 1");
+  expect(
+    screen.queryByRole("listbox", { name: "Skills and tools" }),
+  ).toBeNull();
+  expect(mocks.stream).not.toHaveBeenCalled();
+});

@@ -9,6 +9,10 @@ import {
 import {
   DesktopPlugins,
   ModuleGate,
+  inSidebar,
+  hasDesign,
+  PluginLogo,
+  moduleStatus,
   refreshModules,
   type ModuleStatus,
 } from "../src/ui/modules";
@@ -23,15 +27,54 @@ vi.mock("@tauri-apps/api/core", () => ({
 const rows = (available = false): ModuleStatus[] =>
   ["code", "uiux", "image", "video"].map((id) => ({
     id: id as ModuleStatus["id"],
+    listing: {
+      name: (
+        {
+          code: "Code",
+          uiux: "UI/UX",
+          image: "Images",
+          video: "Video",
+        } as Record<string, string>
+      )[id],
+      description: "Tools for " + id,
+      logo: { color: "#4473D9", path: "M7 6L2 12L7 18" },
+    },
     version: "0.1.0",
     available,
     installed: available,
-    bundled: false,
     bytes: 1000,
     pendingRestart: false,
   }));
-beforeEach(() => {
+beforeEach(async () => {
+  vi.mocked(call).mockResolvedValue(rows() as never);
+  await refreshModules();
   vi.mocked(call).mockReset();
+});
+it("shows only installed, active workspaces with the repository logo", async () => {
+  const current = rows();
+  vi.mocked(call).mockResolvedValue(current as never);
+  await refreshModules();
+  expect(inSidebar("code")).toBe(false);
+  expect(hasDesign()).toBe(false);
+  const set = async (changes: Partial<ModuleStatus>) => {
+    current[0] = { ...current[0], ...changes };
+    vi.mocked(call).mockResolvedValue([...current] as never);
+    await refreshModules();
+  };
+  await set({ installed: true, pendingRestart: true });
+  expect(inSidebar("code")).toBe(false);
+  await set({ pendingRestart: false, available: true });
+  expect(inSidebar("code")).toBe(true);
+  expect(hasDesign()).toBe(false);
+  const { container } = render(() => (
+    <PluginLogo listing={moduleStatus("code")?.listing} size={18} />
+  ));
+  expect(container.querySelector("path")).toHaveAttribute(
+    "d",
+    current[0].listing.logo.path,
+  );
+  await set({ installed: false, pendingRestart: true });
+  expect(inSidebar("code")).toBe(false);
 });
 it("keeps missing modules gated until restart and checks unsaved work before restarting", async () => {
   const current = rows(),
@@ -53,7 +96,7 @@ it("keeps missing modules gated until restart and checks unsaved work before res
   }
   render(() => (
     <>
-      <DesktopPlugins beforeRestart={beforeRestart} />
+      <DesktopPlugins checkSavedWork={beforeRestart} />
       <ModuleGate id="code">
         <Code />
       </ModuleGate>
@@ -61,6 +104,11 @@ it("keeps missing modules gated until restart and checks unsaved work before res
   ));
   await screen.findByRole("heading", { name: "Code" });
   expect(mount).not.toHaveBeenCalled();
+  expect(
+    screen.getAllByRole("button", { name: "Download and install" }),
+  ).toHaveLength(4);
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(call).toHaveBeenCalledWith("desktop_modules");
   const card = screen
     .getByRole("heading", { name: "Code" })
     .closest("article")!;
@@ -69,7 +117,10 @@ it("keeps missing modules gated until restart and checks unsaved work before res
   );
   await screen.findByRole("button", { name: "Restart desktop" });
   expect(mount).not.toHaveBeenCalled();
-  expect(screen.getByRole("link", { name: "Manage plugins" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Manage plugins" })).toHaveAttribute(
+    "href",
+    "#/plugins",
+  );
   expect(call).toHaveBeenCalledWith("module_install", {
     id: "code",
     onProgress: expect.anything(),
@@ -146,7 +197,7 @@ it("filters editor cards independently of local extensions", async () => {
   fireEvent.change(screen.getByRole("combobox"), {
     target: { value: "installed" },
   });
-  expect(screen.getByText("No matching editors.")).toBeTruthy();
+  expect(screen.getByText("No matching plugins")).toBeTruthy();
   expect(screen.getByText("Local extensions")).toBeTruthy();
 });
 it("updates only the approved release digest and permits return to the base plugin", async () => {

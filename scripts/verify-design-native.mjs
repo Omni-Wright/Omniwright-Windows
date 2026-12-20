@@ -2,6 +2,9 @@ import { spawn } from "node:child_process";
 import { createServer, preview } from "vite";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { verifyPluginFixture } from "./verify-plugin-fixture.mjs";
 const reload = process.argv.includes("--reload");
 const release = process.argv.includes("--release");
 const origin = release ? "http://tauri.localhost" : "http://127.0.0.1:1420";
@@ -24,6 +27,21 @@ try {
   )
     throw Error("QA port 9387 is already in use");
   const build = release ? "x86_64-pc-windows-msvc/release" : "debug";
+  const catalog = JSON.parse(
+    readFileSync("artifacts/module-packs/catalog.json", "utf8"),
+  );
+  const data = process.env.APPDATA;
+  verifyPluginFixture(
+    join(
+      data,
+      "com.promptrouter.desktop",
+      "profiles",
+      profile,
+      "modules",
+      catalog.build,
+    ),
+    catalog,
+  );
   app = spawn(`src-tauri/target/${build}/omniwright.exe`, [], {
     env: {
       ...process.env,

@@ -22,13 +22,14 @@ beforeEach(() => {
     throw Error(`Unexpected command: ${command}`);
   });
 });
-const accounts = () => [
-  accountFixture("openai", "default", "Planning account"),
-  accountFixture("api", "api-account", "Execution account"),
-];
-async function add(name: string) {
+const accounts = () => {
+  const executor = accountFixture("api", "api-account", "Execution account");
+  executor.connection.models[0].id = "execution-model";
+  return [accountFixture("openai", "default", "Planning account"), executor];
+};
+async function create(name: string, executorEffort: string) {
   fireEvent.click(
-    await screen.findByRole("button", { name: "Add orchestrator" }),
+    await screen.findByRole("button", { name: "Create orchestrator" }),
   );
   fireEvent.input(screen.getByLabelText("Orchestrator name"), {
     target: { value: name },
@@ -39,7 +40,7 @@ async function add(name: string) {
   fireEvent.change(screen.getByLabelText("Orchestrator model"), {
     target: { value: "first" },
   });
-  fireEvent.change(screen.getByLabelText("Orchestrator reasoning"), {
+  fireEvent.change(screen.getByLabelText("Orchestrator reasoning effort"), {
     target: { value: "high" },
   });
   fireEvent.change(screen.getByLabelText("Executor account"), {
@@ -48,7 +49,17 @@ async function add(name: string) {
   fireEvent.change(screen.getByLabelText("Executor model"), {
     target: { value: "shared" },
   });
-  const form = screen.getByRole("form", { name: "Edit orchestrator" });
+  const effort = screen.getByLabelText("Executor reasoning effort");
+  expect(effort).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Executor model"), {
+    target: { value: "execution-model" },
+  });
+  expect(effort).toBeEnabled();
+  fireEvent.change(effort, { target: { value: executorEffort } });
+  expect(screen.getByLabelText("Orchestrator reasoning effort")).toHaveValue(
+    "high",
+  );
+  const form = screen.getByRole("form", { name: "Create orchestrator" });
   expect(
     Array.from(
       form.querySelectorAll<HTMLInputElement | HTMLSelectElement>(
@@ -62,7 +73,7 @@ async function add(name: string) {
         message: field.validationMessage,
       })),
   ).toEqual([]);
-  fireEvent.click(screen.getByRole("button", { name: "Save orchestrator" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
   await waitFor(() =>
     expect(
       mocks.call.mock.calls.some(
@@ -80,11 +91,11 @@ it("creates multiple named workflows with exact accounts, models and reasoning w
   ));
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "Add orchestrator" }),
+      screen.getByRole("button", { name: "Create orchestrator" }),
     ).toBeEnabled(),
   );
-  await add("Code team");
-  await add("Design team");
+  await create("Code team", "low");
+  await create("Design team", "high");
   expect(saved).toHaveLength(2);
   expect(saved[0].orchestrator).toEqual({
     provider: "openai",
@@ -95,15 +106,21 @@ it("creates multiple named workflows with exact accounts, models and reasoning w
   expect(saved[0].executor).toEqual({
     provider: "api",
     accountId: "api-account",
-    modelId: "shared",
-    reasoningEffort: null,
+    modelId: "execution-model",
+    reasoningEffort: "low",
   });
-  expect(saved[0].review).toBe(true);
-  expect(saved[0].maxRevisions).toBe(2);
+  expect(saved[1].executor.reasoningEffort).toBe("high");
+  expect(saved[0]).not.toHaveProperty("review");
+  expect(saved[0]).not.toHaveProperty("maxRevisions");
+  expect(screen.queryByText(/Plan, execute and review/)).toBeNull();
   fireEvent.click(
     screen.getAllByRole("button", { name: "Use orchestrator" })[1],
   );
-  expect(use).toHaveBeenCalledWith("orchestrator", saved[1].id, "shared");
+  expect(use).toHaveBeenCalledWith(
+    "orchestrator",
+    saved[1].id,
+    "execution-model",
+  );
   expect(
     mocks.call.mock.calls.every(([command]) =>
       ["orchestrators", "save_orchestrators"].includes(command),
@@ -111,16 +128,28 @@ it("creates multiple named workflows with exact accounts, models and reasoning w
   ).toBe(true);
   const id = saved[0].id;
   fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+  expect(screen.getByLabelText("Orchestrator reasoning effort")).toHaveValue(
+    "high",
+  );
+  expect(screen.getByLabelText("Executor reasoning effort")).toHaveValue("low");
+  fireEvent.change(screen.getByLabelText("Executor model"), {
+    target: { value: "shared" },
+  });
+  expect(screen.getByLabelText("Executor reasoning effort")).toHaveValue("");
+  expect(screen.getByLabelText("Orchestrator reasoning effort")).toHaveValue(
+    "high",
+  );
   fireEvent.input(screen.getByLabelText("Orchestrator name"), {
     target: { value: "Renamed team" },
   });
-  fireEvent.change(screen.getByLabelText("Workflow"), {
-    target: { value: "plan" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save orchestrator" }));
+  expect(screen.queryByLabelText("Workflow")).toBeNull();
+  expect(screen.queryByLabelText("Maximum revision rounds")).toBeNull();
+  expect(screen.queryByText(/Planning and review cannot/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
   await screen.findByRole("article", { name: "Renamed team" });
+  expect(saved[0].executor.reasoningEffort).toBeNull();
+  expect(saved[1].executor.reasoningEffort).toBe("high");
   expect(saved[0].id).toBe(id);
-  expect(saved[0].review).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Remove Design team" }));
   await waitFor(() =>
     expect(screen.queryByRole("article", { name: "Design team" })).toBeNull(),
@@ -137,7 +166,7 @@ it("preserves the form after a save error and never enables unavailable pinned m
   ));
   await waitFor(() =>
     expect(
-      screen.getByRole("button", { name: "Add orchestrator" }),
+      screen.getByRole("button", { name: "Create orchestrator" }),
     ).toBeEnabled(),
   );
   mocks.call.mockImplementation(async (command) => {
@@ -145,14 +174,14 @@ it("preserves the form after a save error and never enables unavailable pinned m
       throw Error("Duplicate orchestrator name");
     return [];
   });
-  fireEvent.click(screen.getByRole("button", { name: "Add orchestrator" }));
+  fireEvent.click(screen.getByRole("button", { name: "Create orchestrator" }));
   expect(
-    screen.getByRole("button", { name: "Save orchestrator" }),
+    screen.getByRole("button", { name: "Create orchestrator" }),
   ).toBeDisabled();
   fireEvent.input(screen.getByLabelText("Orchestrator name"), {
     target: { value: "Keep this draft" },
   });
-  fireEvent.submit(screen.getByRole("form", { name: "Edit orchestrator" }));
+  fireEvent.submit(screen.getByRole("form", { name: "Create orchestrator" }));
   await screen.findByRole("alert");
   expect(screen.getByLabelText("Orchestrator name")).toHaveValue(
     "Keep this draft",

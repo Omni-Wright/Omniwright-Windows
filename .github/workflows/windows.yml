@@ -1,4 +1,4 @@
-name: Windows bundled verification
+name: Windows desktop and plugin verification
 on: workflow_dispatch
 permissions:
   contents: read

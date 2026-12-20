@@ -1,8 +1,6 @@
 import { Providers } from "./providers";
 import { ApiModels } from "./api-models";
 import { Orchestrators } from "./orchestrators";
-import { Skills } from "./skills";
-import { DesktopPlugins } from "./modules";
 import { Memories, Data } from "./memory-data";
 import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import { ArrowRight } from "lucide-solid";
@@ -38,27 +36,9 @@ export default function Panels(props: Props) {
       : null;
   return (
     <Switch fallback={<SettingsHome {...props} />}>
-      <Match when={props.page === "/settings/plugins"}>
-        <DesktopPlugins beforeRestart={props.beforeRestore} />
-      </Match>
-      <Match when={props.page === "/settings/skills"}>
-        <div class="page-scroll">
-          <div class="settings-page providers-page">
-            <div class="page-heading">
-              <div>
-                <a class="back-link" href="#/settings">
-                  Settings
-                </a>
-                <h1>Skills &amp; tools</h1>
-              </div>
-            </div>
-            <Skills />
-          </div>
-        </div>
-      </Match>
       <Match when={props.page === "/settings/orchestrators"}>
         <div class="page-scroll">
-          <div class="settings-page providers-page">
+          <div class="settings-page">
             <div class="page-heading">
               <div>
                 <a class="back-link" href="#/settings">
@@ -163,29 +143,6 @@ function SettingsHome(props: Props) {
           </div>
         </div>
         <div class="settings-blocks provider-blocks">
-          <a class="settings-block" href="#/settings/plugins">
-            <span class="provider-mark">P</span>
-            <strong>Desktop plugins</strong>
-            <span>Download Code, UI/UX, Images and Video</span>
-            <small>Customize your native workspace</small>
-            <ArrowRight size={15} />
-          </a>
-          <a class="settings-block" href="#/settings/skills">
-            <span class="provider-mark">S</span>
-            <strong>Skills &amp; tools</strong>
-            <span>
-              Documents, PDF, presentations, spreadsheets and native web search
-            </span>
-            <small>Manage built-in capabilities</small>
-            <ArrowRight size={15} />
-          </a>
-          <a class="settings-block" href="#/settings/orchestrators">
-            <span class="provider-mark">O</span>
-            <strong>Orchestrators</strong>
-            <span>Named workflows with exact planner and executor models</span>
-            <small>Create and manage workflows</small>
-            <ArrowRight size={15} />
-          </a>
           <For
             each={[
               ["openai", "OpenAI", "ChatGPT accounts"],

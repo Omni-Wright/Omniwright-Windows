@@ -91,8 +91,6 @@ async fn setup() -> (tempfile::TempDir, AppState, Profile) {
             model_id: "executor-model".into(),
             reasoning_effort: None,
         },
-        review: true,
-        max_revisions: 2,
     };
     save(&db, vec![profile.clone()]).await.unwrap();
     (temp, AppState::new(db), profile)
@@ -127,13 +125,28 @@ async fn chat(
     Vec<crate::core::models::Message>,
     Arc<Mutex<Vec<crate::core::models::ExecutionEvent>>>,
 ) {
-    let conversation = state.db.create_conversation(None).await.unwrap();
+    chat_in(state, profile, "chat").await
+}
+async fn chat_in(
+    state: &AppState,
+    profile: &Profile,
+    workspace: &str,
+) -> (
+    String,
+    Vec<crate::core::models::Message>,
+    Arc<Mutex<Vec<crate::core::models::ExecutionEvent>>>,
+) {
+    let conversation = state
+        .db
+        .create_scoped_conversation(None, workspace, None)
+        .await
+        .unwrap();
     state
         .db
         .append(&conversation.id, "user", "Earlier context", "complete")
         .await
         .unwrap();
-    let input=serde_json::from_value(json!({"conversationId":conversation.id,"mode":"orchestrator","accountId":profile.id,"modelId":profile.executor.model_id,"content":"Complete the task","workspace":"chat"})).unwrap();
+    let input=serde_json::from_value(json!({"conversationId":conversation.id,"mode":"orchestrator","accountId":profile.id,"modelId":profile.executor.model_id,"content":"Complete the task","workspace":workspace})).unwrap();
     let events = Arc::new(Mutex::new(vec![]));
     let copy = events.clone();
     let emit: crate::core::chat::Emit = Arc::new(move |event| copy.lock().unwrap().push(event));
@@ -174,9 +187,6 @@ async fn named_profiles_persist_and_invalid_changes_are_atomic_and_manual_only()
     assert_eq!(list(&state.db).await.unwrap().len(), 2);
     let mut invalid = profile.clone();
     invalid.executor.provider = "orchestrator".into();
-    assert!(save(&state.db, vec![invalid]).await.is_err());
-    let mut invalid = profile.clone();
-    invalid.max_revisions = 3;
     assert!(save(&state.db, vec![invalid]).await.is_err());
     assert!(crate::routing::automatic::rank(
         "hello",
@@ -260,29 +270,60 @@ async fn real_chat_plans_executes_reviews_and_revises_with_exact_scoped_accounts
 }
 #[tokio::test]
 async fn review_limits_and_malformed_reviews_preserve_drafts_without_false_completion() {
-    for review in [
-        r#"{"approved":false,"feedback":"Missing requirement"}"#,
-        "not valid JSON",
+    let rejected = r#"{"approved":false,"feedback":"Missing requirement"}"#;
+    for (reviews, attempts) in [
+        (vec!["Plan", rejected, rejected, rejected], 3),
+        (vec!["Plan", "not valid JSON"], 1),
     ] {
-        let (_root, state, mut profile) = setup().await;
-        profile.max_revisions = 0;
-        save(&state.db, vec![profile.clone()]).await.unwrap();
-        let calls = fakes(&state, &["Plan", review], &["Preserved executor draft"]);
+        let (_root, state, profile) = setup().await;
+        let calls = fakes(
+            &state,
+            &reviews,
+            &vec!["Preserved executor draft"; attempts],
+        );
         let (_id, messages, _events) = chat(&state, &profile).await;
         let last = messages.last().unwrap();
         assert_eq!(last.status, "error");
         assert_eq!(last.content, "Preserved executor draft");
-        assert_eq!(calls.lock().unwrap().len(), 3);
+        assert_eq!(calls.lock().unwrap().len(), 1 + 2 * attempts);
         state.db.close().await;
     }
 }
 #[tokio::test]
-async fn plan_only_skips_review_and_missing_models_never_substitute() {
+async fn legacy_settings_cannot_override_workspace_review() {
+    let (_root, state, profile) = setup().await;
+    let mut legacy = json!([profile]);
+    legacy[0]["review"] = json!(false);
+    legacy[0]["maxRevisions"] = json!(0);
+    state
+        .db
+        .call(move |c| {
+            c.execute(
+                "UPDATE application_settings SET value=? WHERE id=?",
+                params![legacy.to_string(), KEY],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let restored = list(&state.db).await.unwrap().remove(0);
+    assert_eq!(json!(restored), json!(profile));
+    let calls = fakes(
+        &state,
+        &["Plan", r#"{"approved":true,"feedback":""}"#],
+        &["Answer"],
+    );
+    let (_, messages, _) = chat(&state, &restored).await;
+    assert_eq!(messages.last().unwrap().status, "complete");
+    assert_eq!(calls.lock().unwrap().len(), 3);
+    state.db.close().await;
+}
+#[tokio::test]
+async fn code_uses_workspace_review_and_missing_models_never_substitute() {
     let (_root, state, mut profile) = setup().await;
-    profile.review = false;
-    save(&state.db, vec![profile.clone()]).await.unwrap();
     let calls = fakes(&state, &["Plan"], &["Executed"]);
-    let (_, messages, _) = chat(&state, &profile).await;
+    let (_, messages, _) = chat_in(&state, &profile, "code").await;
+    assert_eq!(messages.last().unwrap().status, "complete");
     assert_eq!(messages.last().unwrap().content, "Executed");
     assert_eq!(calls.lock().unwrap().len(), 2);
     profile.executor.model_id = "not-the-selected-model".into();
@@ -304,7 +345,9 @@ async fn planner_failure_and_cancellation_do_not_start_the_executor() {
         let calls = fakes(&state, &["FAIL"], &[]);
         let account = resolve(&state.db, Some(&profile.id)).await.unwrap();
         accounts::within(account, async {
-            let adapter = adapter(&state, Some("executor-model"), None).await.unwrap();
+            let adapter = adapter(&state, Some("executor-model"), None, Some("chat"))
+                .await
+                .unwrap();
             let token = CancellationToken::new();
             if cancelled {
                 token.cancel();
@@ -356,7 +399,9 @@ async fn compaction_scope_uses_the_executor_without_planning_or_reviewing() {
     let calls = fakes(&state, &[], &["Compact checkpoint"]);
     let account = resolve(&state.db, Some(&profile.id)).await.unwrap();
     accounts::within(account, async {
-        let adapter = adapter(&state, Some("executor-model"), None).await.unwrap();
+        let adapter = adapter(&state, Some("executor-model"), None, Some("chat"))
+            .await
+            .unwrap();
         let result = crate::core::skills::without_native_tools(adapter.stream(
             "Summarize prior turns",
             None,
@@ -382,7 +427,7 @@ async fn aborted_stages_close_their_account_logs_and_preserve_streamed_drafts() 
     let account = resolve(&state.db, Some(&profile.id)).await.unwrap();
     let adapter = accounts::within(
         account.clone(),
-        adapter(&state, Some("executor-model"), None),
+        adapter(&state, Some("executor-model"), None, Some("chat")),
     )
     .await
     .unwrap();

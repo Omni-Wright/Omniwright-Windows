@@ -5,6 +5,7 @@ import {
   splitDocuments,
   type DocumentInput,
 } from "./document-input";
+import { SkillInput } from "./skill-input";
 import { CodeGoalStrip } from "@omniwright/code/src/ui/code-goal-strip.tsx";
 import { studioPrompt } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 import {
@@ -667,6 +668,8 @@ export function Chat(props: ChatProps) {
         setMore(false);
         setInteraction({ objective: "", requests: [], receipts: [] });
         const version = ++generation;
+        // Reconnect only after the new conversation owns its draft and generation.
+        setBackgroundRevision((value) => value + 1);
         const requestVersion = ++detailVersion;
         ++olderVersion;
         setOlder(false);
@@ -796,61 +799,59 @@ export function Chat(props: ChatProps) {
     disposed = true;
   });
   createEffect(
-    on(
-      () => [props.selected, backgroundRevision()] as const,
-      ([selected]) => {
-        if (!selected || controller || attaching === generation) return;
-        const selection = generation;
-        attaching = selection;
-        void (async () => {
+    on(backgroundRevision, () => {
+      const selected = props.selected;
+      if (!selected || controller || attaching === generation) return;
+      const selection = generation;
+      attaching = selection;
+      void (async () => {
+        try {
+          const jobs = await call("active_chats");
+          if (disposed || controller || selection !== generation) return;
+          const job = jobs.find((job) => job.conversationId === selected);
+          if (!job) return;
+          await refresh(selected);
+          if (disposed || controller || selection !== generation) return;
+          setBusy(true);
+          setProgress("Reconnecting to background generation...");
+          const activeController = new AbortController();
+          const activeObserver = new AbortController();
+          controller = activeController;
+          observer = activeObserver;
           try {
-            const jobs = await call("active_chats");
-            if (disposed || controller || selection !== generation) return;
-            const job = jobs.find((job) => job.conversationId === selected);
-            if (!job) return;
-            await refresh(selected);
-            if (disposed || controller || selection !== generation) return;
-            setBusy(true);
-            setProgress("Reconnecting to background generation...");
-            const activeController = new AbortController();
-            const activeObserver = new AbortController();
-            controller = activeController;
-            observer = activeObserver;
-            try {
-              const callback = (event: NativeEvent) =>
-                receive(event, job.conversationId);
-              if (props.workspace === "code")
-                await resumeStream(
-                  job.executionId,
-                  callback,
-                  activeController.signal,
-                  activeObserver.signal,
-                );
-              else
-                await resumeStream(
-                  job.executionId,
-                  callback,
-                  activeController.signal,
-                );
-            } finally {
-              if (!disposed && controller === activeController) {
-                setBusy(false);
-                setProgress("");
-                controller = undefined;
-                observer = undefined;
-                if (props.selected) await refresh(props.selected);
-                void props.refreshProviders();
-              }
-            }
-          } catch (error) {
-            if (!disposed && selection === generation)
-              setError(errorMessage(error));
+            const callback = (event: NativeEvent) =>
+              receive(event, job.conversationId);
+            if (props.workspace === "code")
+              await resumeStream(
+                job.executionId,
+                callback,
+                activeController.signal,
+                activeObserver.signal,
+              );
+            else
+              await resumeStream(
+                job.executionId,
+                callback,
+                activeController.signal,
+              );
           } finally {
-            if (attaching === selection) attaching = null;
+            if (!disposed && controller === activeController) {
+              setBusy(false);
+              setProgress("");
+              controller = undefined;
+              observer = undefined;
+              if (props.selected) await refresh(props.selected);
+              void props.refreshProviders();
+            }
           }
-        })();
-      },
-    ),
+        } catch (error) {
+          if (!disposed && selection === generation)
+            setError(errorMessage(error));
+        } finally {
+          if (attaching === selection) attaching = null;
+        }
+      })();
+    }),
   );
   async function send(
     options: {
@@ -1748,29 +1749,28 @@ export function Chat(props: ChatProps) {
               </Show>
             </button>
           </Show>
-          <textarea
+          <SkillInput
+            owner={props.selected}
             ref={composer}
             hidden={!!pendingInteraction()}
             aria-label="Message"
             placeholder={
               props.workspace === "code"
-                ? "Plan, build, or ask…"
+                ? "Plan, build, or ask · @ for skills"
                 : props.designTarget
                   ? props.designEngine === "video"
-                    ? "Describe a cut, title, or change to the timeline…"
+                    ? "Describe a timeline edit · @ for skills"
                     : graphics()
-                      ? "Describe your artwork or the changes you want…"
-                      : "Describe your screen or the changes you want…"
-                  : emptyChat()
-                    ? "Ask Anything"
-                    : "Ask anything..."
+                      ? "Describe your artwork or edits · @ for skills"
+                      : "Describe your screen or edits · @ for skills"
+                  : "Ask anything · @ for skills"
             }
             value={draft()}
             disabled={starting()}
             maxLength={16000}
             rows={emptyChat() ? 1 : 2}
-            onInput={(event) => {
-              setDraft(event.currentTarget.value);
+            onValue={(value) => {
+              setDraft(value);
               setHistoryIndex(-1);
             }}
             onPaste={(event) => {
@@ -1780,7 +1780,7 @@ export function Chat(props: ChatProps) {
                 void attachFiles(files);
               }
             }}
-            onKeyDown={(event) => {
+            onKey={(event) => {
               if (
                 props.workspace === "code" &&
                 (event.key === "ArrowUp" || event.key === "ArrowDown") &&

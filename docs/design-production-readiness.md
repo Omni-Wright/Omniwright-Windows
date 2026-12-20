@@ -448,7 +448,7 @@ A solo project can succeed without them. A team expecting synchronized design sy
 
 **Recommended work**
 
-Prioritize local library import, versioned updates, review snapshots and a concise developer handoff. Add network collaboration only if it becomes a product requirement with explicit access control and conflict handling.
+Prioritize local library import, versioned updates, review snapshots and a concise developer handoff.
 
 **Pass when**
 

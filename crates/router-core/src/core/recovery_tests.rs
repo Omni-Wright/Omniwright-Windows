@@ -43,6 +43,34 @@ async fn domain_conversation(db: &Database, workspace: &str) -> Conversation {
 }
 
 #[tokio::test]
+async fn explicit_skill_mentions_reach_each_workspace_without_changing_defaults() {
+    let (_dir, state, _) = fixture(1).await;
+    let mut defaults = super::super::skills::settings(&state.db).await.unwrap();
+    defaults.enabled.clear();
+    super::super::skills::save(&state.db, defaults)
+        .await
+        .unwrap();
+    for workspace in ["chat", "code", "design"] {
+        let conversation = domain_conversation(&state.db, workspace).await;
+        let (prompts, _) = interaction_turn(
+            &state,
+            &conversation.id,
+            workspace,
+            Some("@pdf summarize the brief"),
+            None,
+            Some(QUESTION),
+        )
+        .await;
+        assert!(prompts[0].0.contains("name: pdf"));
+        assert!(!prompts[0].0.contains("name: spreadsheets"));
+    }
+    let saved = super::super::skills::settings(&state.db).await.unwrap();
+    assert!(saved.enabled.is_empty());
+    assert!(!saved.native_web_search);
+    state.db.close().await;
+}
+
+#[tokio::test]
 async fn a_request_from_another_domain_is_rejected_before_history_or_provider_use() {
     let (_dir, state, _) = fixture(1).await;
     let chat = state.db.create_conversation(None).await.unwrap();

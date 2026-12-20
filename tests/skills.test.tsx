@@ -42,10 +42,10 @@ it("manages built-in skills and native search without sending inference", async 
   await waitFor(() => expect(saved.enabled).not.toContain("pdf"));
   await waitFor(() => expect(pdf).toBeEnabled());
   const search = screen.getByRole("checkbox", {
-    name: "Allow native web search",
+    name: "Allow native web search by default",
   });
   expect(search).not.toBeChecked();
-  expect(screen.getByLabelText("Codex web search")).toBeDisabled();
+  expect(screen.getByLabelText("Codex web search")).toBeEnabled();
   fireEvent.click(search);
   await waitFor(() =>
     expect(screen.getByLabelText("Codex web search")).toBeEnabled(),

@@ -36,8 +36,6 @@ export interface OrchestratorProfile {
   enabled: boolean;
   orchestrator: OrchestratorTarget;
   executor: OrchestratorTarget;
-  review: boolean;
-  maxRevisions: number;
 }
 export interface Usage {
   today: { provider: string; _count: number }[];
@@ -215,45 +213,6 @@ export interface Commands {
   };
   module_cancel: { args: { id: string }; result: null };
   module_restart: { args?: never; result: null };
-  lan_capture: {
-    args: { owner: string; workspace: string };
-    result: {
-      name: string;
-      kind: "chat" | "design";
-      data: string;
-      summary: string;
-    };
-  };
-  lan_save_file: {
-    args: { name: string; data: string };
-    result: string | null;
-  };
-  lan_import_snapshot: {
-    args: { data: string };
-    result: { id: string; workspace: string };
-  };
-  lan_interfaces: { args?: never; result: string[] };
-  lan_open: {
-    args: {
-      id: string;
-      name: string;
-      start: { op: "invite"; ip: string } | { op: "join"; invitation: string };
-      onEvent: Channel<import("./lan").LanEvent>;
-    };
-    result: null;
-  };
-  lan_action: {
-    args: {
-      id: string;
-      action:
-        | { op: "approve" | "close" }
-        | {
-            op: "send";
-            message: import("./lan").LanMessage;
-          };
-    };
-    result: null;
-  };
   code_check_tasks: { args: { conversationId: string }; result: CheckTask[] };
   code_check_history: {
     args: { conversationId: string };

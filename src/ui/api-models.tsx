@@ -315,8 +315,8 @@ export function ApiModels(props: {
               These models support provider-native web search
             </label>
             <p class="muted api-field-wide">
-              Also enable native web search in Settings → Skills &amp; tools.
-              Provider tool charges may apply.
+              Type @web-search in chat to request a search. Provider tool
+              charges may apply.
             </p>
           </Show>
           <div class="button-row api-field-wide">

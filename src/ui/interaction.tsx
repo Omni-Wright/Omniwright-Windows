@@ -1,3 +1,4 @@
+import { SkillInput } from "./skill-input";
 import { createSignal, For, Show } from "solid-js";
 import type { InteractionReply, InteractionRequest } from "../bindings";
 
@@ -68,14 +69,15 @@ export function QuestionCard(props: {
             </label>
           )}
         </For>
-        <textarea
+        <SkillInput
+          owner={props.request.id}
           aria-label="Your answer, follow-up, or revised request"
           maxLength={8000}
           rows={2}
           placeholder="Your answer, a question about the choices, or a revised request…"
           value={text()}
-          onInput={(event) => {
-            setText(event.currentTarget.value);
+          onValue={(value) => {
+            setText(value);
             setChoice("");
           }}
         />

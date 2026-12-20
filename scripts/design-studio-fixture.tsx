@@ -33,10 +33,10 @@ win.__TAURI_INTERNALS__ = {
     if (command === "desktop_modules")
       return ["code", "uiux", "image", "video"].map((id) => ({
         id,
+        listing:{name:id,description:"Editor fixture",logo:{color:"#4473D9",path:"M1 1L5 5"}},
         version: "0.1.0",
         available: true,
         installed: true,
-        bundled: true,
         bytes: 0,
         pendingRestart: false,
       }));

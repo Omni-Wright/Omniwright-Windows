@@ -32,6 +32,11 @@ function fixture(module = "code", linux = false) {
     ).map((id) => ({
       id,
       version: "0.1.0",
+      listing: {
+        name: id,
+        description: "Test plugin",
+        logo: { color: "#335599", path: "M4 3L8 9" },
+      },
       archive: `${id}-0.1.0.tar.gz`,
       bytes: data.length,
       sha256: digest(data),
@@ -141,6 +146,7 @@ test("all five independent products automatically save their tested packs and on
     try {
       const manifest = f.prepare();
       assert.equal(manifest.version, module === "all" ? "0.2.0" : "0.1.0");
+      if (module !== "all") assert.equal(manifest.listing.name, module);
       const prefix = publishModules(f);
       assert(
         prefix ===

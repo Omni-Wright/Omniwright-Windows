@@ -2,12 +2,11 @@ import * as solid from "solid-js";
 import * as web from "solid-js/web";
 import * as api from "./api";
 import * as chat from "./chat";
-import * as lan from "./lan";
 import * as blocks from "./blocks";
 
 export async function loadCode() {
   const host = Object.assign(globalThis, {
-    OmniwrightCodeV1: Object.freeze({ solid, web, api, chat, lan, blocks }),
+    OmniwrightCodeV1: Object.freeze({ solid, web, api, chat, blocks }),
   }) as typeof globalThis & {
     OmniwrightCodePlugin?: typeof import("@omniwright/code/src/ui/task-workspace.tsx");
   };

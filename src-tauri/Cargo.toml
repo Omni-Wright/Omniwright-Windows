@@ -1,6 +1,6 @@
 [package]
 name = "omniwright-desktop"
-version = "0.5.0"
+version = "0.5.1"
 edition = "2021"
 publish = false
 rust-version = "1.90"
@@ -26,7 +26,7 @@ tokio-util = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
-router-core = { path = "../crates/router-core", version = "=0.5.0" }
+router-core = { path = "../crates/router-core", version = "=0.5.1" }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
@@ -40,15 +40,11 @@ flate2 = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 zip = { version = "9.5", default-features = false, features = ["deflate-flate2"] }
 base64 = "0.22"
-getrandom = "0.4"
-if-addrs = "0.16"
-snow = { version = "0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 open = "5"
 which = "8"
 async-trait = "0.1"
-zeroize = "1"
 rusqlite = { version = "0.42", features = ["bundled", "backup"] }
 
 [target.'cfg(windows)'.dependencies]

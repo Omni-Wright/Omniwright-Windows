@@ -1,11 +1,11 @@
 {
   "name": "omniwright-desktop",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "scripts": {
     "design:prepare": "node ../Omniwright-UIUX/scripts/prepare-design-studio.mjs && node ../Omniwright-Image/scripts/prepare-graphics-engines.mjs && node ../Omniwright-Video/scripts/prepare-video-engine.mjs",
-    "predev": "npm run version:check && npm run design:prepare",
+    "predev": "npm run version:check && npm run design:prepare && node scripts/module-packs.mjs --dev",
     "prebuild": "npm run version:check && npm run design:prepare",
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "tsc --noEmit && npm run build:prepared",

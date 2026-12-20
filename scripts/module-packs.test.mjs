@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chooseFiles, safePath, externalStyles } from "./module-packs.mjs";
+import {
+  listing,
+  chooseFiles,
+  safePath,
+  externalStyles,
+} from "./module-packs.mjs";
 test("trusted editor pages keep styles external under the native CSP nonce policy", () => {
   const css = "html,body{height:100%;margin:0}canvas{width:100%}";
   const input = `<html><head><style>${css}</style></head><body><script type="module" src="./boot.js"></script></body></html>`;
@@ -44,4 +49,22 @@ test("Code requires a stable portable entry and CSS isolated from the host", () 
     "%2e%2e/a",
   ])
     assert.equal(safePath(path), false);
+});
+
+test("plugin logos allow only path data and a solid color", () => {
+  const entry = {
+    name: "Code",
+    description: "Edit a project",
+    logo: { color: "#336699", path: "M3 5L9 3" },
+  };
+  assert.deepEqual(listing(entry), entry);
+  for (const logo of [
+    { ...entry.logo, path: 'M1 2"><script>' },
+    { ...entry.logo, color: "url(example)" },
+  ])
+    assert.throws(() => listing({ ...entry, logo }), /Invalid plugin listing/);
+  assert.throws(
+    () => listing({ ...entry, name: "" }),
+    /Invalid plugin listing/,
+  );
 });

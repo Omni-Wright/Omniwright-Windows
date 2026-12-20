@@ -398,8 +398,20 @@ pub async fn chat_provider(
     model: Option<&str>,
     effort: Option<&str>,
 ) -> Result<Box<dyn Provider>> {
+    workspace_provider(state, provider, model, effort, None).await
+}
+pub(super) async fn workspace_provider(
+    state: &AppState,
+    provider: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+    workspace: Option<&str>,
+) -> Result<Box<dyn Provider>> {
     if provider == "orchestrator" {
-        return Box::pin(providers::orchestrators::adapter(state, model, effort)).await;
+        return Box::pin(providers::orchestrators::adapter(
+            state, model, effort, workspace,
+        ))
+        .await;
     }
     #[cfg(test)]
     if let Some(fake) = state.test_providers.lock().unwrap().pop_front() {
@@ -484,6 +496,24 @@ let routes = if input.mode == "auto" {
     let account=if decision.provider=="acp" {accounts::AccountRef{provider:"acp".into(),id:"default".into()}} else {match accounts::current(&decision.provider) {Some(account)=>account,None=>accounts::resolve(&state.db,&decision.provider,input.account_id.as_deref()).await?}};
     vec![routing::automatic::Route{decision, account, model:input.model_id.clone(), effort:input.reasoning_effort.clone(), epoch:None}]
 };
+let direct = match &input.interaction_reply {
+    Some(reply) if reply.kind == super::interaction::InteractionReplyKind::ToolResult => "",
+    Some(reply) => reply.content.as_deref().unwrap_or_default(),
+    None => input.content.as_deref().unwrap_or_else(|| super::skills::retry_text(&content)),
+};
+let skill_settings = super::skills::settings(&state.db).await?;
+let skill_request = format!("{} {}", input.content.as_deref().unwrap_or(&routing_content),
+    input.documents.iter().map(|document| document.name.as_str()).collect::<Vec<_>>().join(" "));
+let skill_context = super::skills::prompt(&skill_settings, &skill_request, direct);
+let search = super::skills::mentioned(direct, "web-search");
+let search_unavailable = || AppError::new("WEB_SEARCH_UNAVAILABLE",
+    "Choose Codex or an API model configured for native web search, or remove @web-search.");
+let mut routes = routes;
+if search && input.mode == "auto" {
+    // Auto only routes signed-in providers. Codex is the one with native search.
+    routes.retain(|route| route.account.provider == "openai");
+    if routes.is_empty() { return Err(search_unavailable()); }
+}
 let mut attempts = 0;
 let mut failed_accounts = Vec::new();
 let mut exhausted_groups = Vec::new();
@@ -520,12 +550,13 @@ message.model_id=route.model.clone();message.provider_id=Some(decision.provider.
 if decision.confirmation_required&&(!input.confirm_fallback||input.confirmed_provider.as_deref()!=Some(decision.provider.as_str())){message.status="confirmation".into();state.db.save_message(&message).await?;send("confirmation",serde_json::json!({"messageId":message.id,"provider":decision.provider,"reason":decision.reason}));return Ok(());}
 let provider_id=decision.provider.clone();
 let request_model = route.model.as_deref();
-let provider=chat_provider(state,&provider_id,request_model,route.effort.as_deref()).await?;
+let mut provider=workspace_provider(state,&provider_id,request_model,route.effort.as_deref(),input.workspace.as_deref()).await?;
+if search && !provider.enable_web_search(&skill_settings.codex_search_mode) {
+    return Err(search_unavailable());
+}
 let mut settings=context::policy::settings_for(&state.db,&settings,&provider_id,request_model,Some(&account_scope.id)).await?;
 let memories=memory::retrieve(&state.db,&routing_content,&conversation_id,&settings).await?;
 settings.context_overhead_tokens=memories.iter().map(|memory|context::policy::tokens(&format!("SAVED MEMORY [{}]: {}\n{}",memory.id,memory.title,memory.content))+16).sum();
-let skill_request=format!("{} {}",input.content.as_deref().unwrap_or(&routing_content),input.documents.iter().map(|document|document.name.as_str()).collect::<Vec<_>>().join(" "));
-let skill_context=super::skills::prompt(&state.db,&skill_request).await?;
 settings.context_overhead_tokens+=context::policy::tokens(&task_context)+context::policy::tokens(super::interaction::BEHAVIOR)+context::policy::tokens(&skill_context);
 settings.context_overhead_tokens+=context::policy::tokens(&design_repair)+image_tokens;
 if context::policy::tokens(&content)>context::policy::input_budget(&settings).saturating_sub(1000) {return Err(AppError::new("CONTEXT_LIMIT","This message exceeds the selected model's supported input. Shorten it or choose a larger-context model."));}

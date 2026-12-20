@@ -1,7 +1,8 @@
 // Production asset protocol, one isolated QA profile. No remote credentials or provider requests.
 import { chromium, expect } from "@playwright/test";
-import { spawn, execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { verifyPluginFixture } from "./verify-plugin-fixture.mjs";
+import { randomUUID } from "node:crypto";
 import {
   readFileSync,
   writeFileSync,
@@ -17,7 +18,7 @@ const catalog = JSON.parse(
 assert.equal(
   catalog.bundled,
   false,
-  "Build optional assets with OMNIWRIGHT_OPTIONAL_MODULES=1 first",
+  "Build the host and its optional plugin archives first",
 );
 const artifact = resolve("artifacts/module-native");
 mkdirSync(artifact, { recursive: true });
@@ -80,7 +81,8 @@ async function start() {
       )
       .toBe(true)
       .catch((error) => {
-        const initialized = installed && existsSync(join(userData, "EBWebView"));
+        const initialized =
+          installed && existsSync(join(userData, "EBWebView"));
         console.error("WebView2 startup", { startup, installed, initialized });
         throw error;
       });
@@ -141,17 +143,41 @@ try {
   console.log("Opened production base desktop");
   assert(first.path.includes(profile));
   assert(first.modules.every((row) => !row.available && !row.installed));
-  await page.getByRole("link", { name: "Code", exact: true }).click();
-  await page.getByRole("link", { name: "Manage plugins" }).waitFor();
+  const code = catalog.modules.find((m) => m.id === "code").listing;
+  const codeLink = () =>
+    page.getByRole("link", { name: code.name, exact: true });
+  for (const name of [code.name, "Design"])
+    assert.equal(
+      await page.getByRole("link", { name, exact: true }).count(),
+      0,
+    );
   assert.equal(await page.locator(".code-workspace").count(), 0);
-  await page.getByRole("link", { name: "Manage plugins" }).click();
+  await page.getByRole("link", { name: "Plugins", exact: true }).click();
   await page.getByRole("heading", { name: "Desktop plugins" }).waitFor();
-  assert.equal(
-    await page
-      .getByRole("button", { name: "Download and install", exact: true })
-      .count(),
-    4,
-  );
+  await expect
+    .poll(() =>
+      page
+        .getByRole("button", { name: "Download and install", exact: true })
+        .count(),
+    )
+    .toBe(4);
+  for (const row of first.modules) {
+    const listing = catalog.modules.find((m) => m.id === row.id).listing;
+    assert.deepEqual(row.listing, listing);
+    assert(
+      await page.evaluate(({ name, description, logo }) => {
+        const card = Array.from(document.querySelectorAll(".plugin-card")).find(
+          (item) => item.getAttribute("aria-label") === name,
+        );
+        return (
+          card?.querySelector("p")?.textContent === description &&
+          card.querySelector(".plugin-icon path")?.getAttribute("d") ===
+            logo.path
+        );
+      }, listing),
+    );
+  }
+  await page.locator("details.plugin-local > summary").click();
   const hardware = await page.evaluate(() =>
     window.__TAURI_INTERNALS__.invoke("plugin_hardware"),
   );
@@ -206,12 +232,7 @@ try {
   const liveDownload = process.argv.includes("--live-download");
   if (liveDownload) {
     for (const module of catalog.modules) {
-      const heading = {
-        code: "Code",
-        image: "Images",
-        uiux: "UI/UX",
-        video: "Video",
-      }[module.id];
+      const heading = module.listing.name;
       // The native install may finish before the UI unlocks the next action.
       await expect
         .poll(
@@ -251,36 +272,7 @@ try {
   }
   await stop();
   const root = join(dirname(first.path), "modules", catalog.build);
-  for (const module of catalog.modules) {
-    const archive = resolve("artifacts/module-packs", module.archive),
-      bytes = readFileSync(archive);
-    assert.equal(
-      createHash("sha256").update(bytes).digest("hex"),
-      module.sha256,
-    );
-    const destination = join(root, module.id);
-    if (!liveDownload) {
-      mkdirSync(destination, { recursive: true });
-      execFileSync("tar", ["-xzf", archive, "-C", destination], {
-        windowsHide: true,
-      });
-    }
-    for (const file of module.files) {
-      const data = readFileSync(join(destination, file.path));
-      assert.equal(data.length, file.bytes);
-      assert.equal(
-        createHash("sha256").update(data).digest("hex"),
-        file.sha256,
-      );
-    }
-    if (!liveDownload)
-      writeFileSync(join(destination, ".verified"), module.sha256);
-    else
-      assert.equal(
-        readFileSync(join(destination, ".verified"), "utf8"),
-        module.sha256,
-      );
-  }
+  verifyPluginFixture(root, catalog, liveDownload);
   const second = await start();
   console.log("Opened desktop with verified packs");
   if (liveDownload) {
@@ -329,7 +321,14 @@ try {
     assert.equal(row.sha256, row.expected);
   }
   console.log("Verified module assets through the native resource protocol");
-  await page.getByRole("link", { name: "Code", exact: true }).click();
+  await codeLink().waitFor();
+  assert.equal(
+    await page.evaluate(() =>
+      document.querySelector('a[href="#/code"] svg path')?.getAttribute("d"),
+    ),
+    code.logo.path,
+  );
+  await codeLink().click();
   await page
     .getByRole("button", { name: "Open folder", exact: true })
     .waitFor();
@@ -424,6 +423,7 @@ try {
   await stop();
   const third = await start();
   assert(!third.modules.find((row) => row.id === "code").available);
+  assert.equal(await codeLink().count(), 0);
   assert(
     third.modules
       .filter((row) => row.id !== "code")

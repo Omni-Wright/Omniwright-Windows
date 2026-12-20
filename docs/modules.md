@@ -15,8 +15,6 @@ Omniwright owns Chat, Settings, accounts, providers, storage, shared AI orchestr
 
 Edit source directly in its repository. There are no Git submodules, nested feature checkouts, source mirrors or source synchronization commands. TypeScript aliases and Rust source paths resolve sibling source at build time. This remains one application with a coordinated build and shared host services. Source dependencies between repositories are intentional. The design engine uses the image repository's shared format libraries.
 
-The host owns the app-wide LAN room, encrypted transport, file transfers and snapshot imports (`src/ui/lan.tsx`, `src/ui/lan-sharing.tsx`, `src-tauri/src/lan.rs`, `src-tauri/src/lan_shares.rs`). Code contributes its project selection and source review adapter; editor snapshots use the host's validated design storage. Opening another workspace keeps the same room connected. See [local collaboration](local-network.md).
-
 ## Set up a checkout
 
 Clone all five private repositories into the sibling folders shown above. Use Git credentials with read access to all five repos. Install Node 24 and the Rust/native prerequisites from [build-and-test.md](build-and-test.md).
@@ -25,7 +23,7 @@ Run npm ci in each folder. From Omniwright, run npm run repos:check, npm run typ
 
 ## Build and customize
 
-The [desktop plugin guide](desktop-plugins.md) covers optional module packs, their direct native harness integration, per-repository CI/CD and the R2 route on omniwright.in. The normal bundled build remains supported; the optional distribution omits installable assets from the base executable.
+The [desktop plugin guide](desktop-plugins.md) covers optional module packs, their direct native harness integration, per-repository CI/CD and the R2 route on omniwright.in. The base executable omits installable plugin assets. Users download each plugin from the main sidebar when they need it.
 
 The customized upstream sources are checked in under UIUX/engine, Image/engines and Video/engine. Edit these sources directly. Video builds the checked-in source without downloading, resetting or patching an upstream checkout at build time. Required upstream licenses and attribution remain with their source.
 
