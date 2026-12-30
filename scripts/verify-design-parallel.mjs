@@ -385,12 +385,16 @@ try {
       }
     }
     await page.waitForFunction((revision) => window.savedProject.revision > revision, savedBeforeDone);
-    await page.waitForFunction(async () =>
-      !(await document.querySelector("iframe").contentWindow.studio.request("studio.status")).dirty,
-    );
+    await page.waitForFunction(async () => {
+      const status = await document.querySelector("iframe").contentWindow.studio.request("studio.status");
+      return !status.dirty && !status.pending;
+    });
     await page.getByRole("button", { name: "Back to UI/UX projects" }).click();
+    // Closing the editor can finish another save before the gallery opens.
+    const reopen = page.getByRole("button", { name: "Open Parallel design verification", exact: true });
+    await reopen.waitFor({ state: "visible", timeout: 60000 });
     const revision = await page.evaluate(() => window.savedProject.revision);
-    await page.getByRole("button", { name: "Open Parallel design verification", exact: true }).click();
+    await reopen.click();
     await page.locator('iframe[title="Design Studio editor"][data-project-ready]').waitFor({ timeout: 60000 });
     await page.getByRole("button", { name: "Check saved flow" }).click();
     await page.getByText(new RegExp("Saved revision " + revision + " .* Flow checks passed"))
