@@ -1,14 +1,22 @@
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 
-export function windowsDigests(packages) {
+export function unsignedRelease(env) {
+  const policy = env.OMNIWRIGHT_WINDOWS_RELEASE ?? "signed";
+  if (!["signed", "unsigned"].includes(policy))
+    throw Error("Invalid Windows release policy");
+  return policy === "unsigned";
+}
+
+export function windowsDigests(packages, env = process.env) {
+  const unsigned = unsignedRelease(env);
   const hashes = {};
   for (const pack of packages) {
     for (const [name, path] of [
       [pack.path, pack.source],
-      [pack.path + ".sig", pack.source + ".sig"],
+      ...(unsigned ? [] : [[pack.path + ".sig", pack.source + ".sig"]]),
       [pack.path.replace("installer", "omniwright"), pack.binary],
     ])
       hashes[name] = createHash("sha256")
@@ -19,10 +27,14 @@ export function windowsDigests(packages) {
 }
 
 export function verifyWindowsTrust(directory, env, packages) {
+  const unsigned = unsignedRelease(env);
   const pin = env.OMNIWRIGHT_CERT_THUMBPRINT;
   const publisher = env.OMNIWRIGHT_PUBLISHER_SUBJECT;
   const key = env.OMNIWRIGHT_UPDATER_PUBLIC_KEY_FILE;
-  if (!/^[a-f0-9]{40}$/i.test(pin ?? "") || !publisher?.trim() || !key)
+  if (
+    !unsigned &&
+    (!/^[a-f0-9]{40}$/i.test(pin ?? "") || !publisher?.trim() || !key)
+  )
     throw Error(
       "Windows release blocked until publisher and updater trust are configured",
     );
@@ -32,7 +44,7 @@ export function verifyWindowsTrust(directory, env, packages) {
     stdio: "pipe",
     env: Object.fromEntries(
       Object.entries(env).filter(([name]) =>
-        /^(SystemRoot|windir|TEMP|TMP|ProgramFiles\(x86\)|USERPROFILE|LOCALAPPDATA|OMNIWRIGHT_CERT_THUMBPRINT|OMNIWRIGHT_PUBLISHER_SUBJECT)$/i.test(
+        /^(SystemRoot|windir|TEMP|TMP|ProgramFiles\(x86\)|USERPROFILE|LOCALAPPDATA|OMNIWRIGHT_WINDOWS_RELEASE|OMNIWRIGHT_CERT_THUMBPRINT|OMNIWRIGHT_PUBLISHER_SUBJECT)$/i.test(
           name,
         ),
       ),
@@ -57,6 +69,8 @@ export function verifyWindowsTrust(directory, env, packages) {
         [
           "-NoProfile",
           "-NonInteractive",
+          "-ExecutionPolicy",
+          "RemoteSigned",
           "-File",
           join(import.meta.dirname, "verify-publisher.ps1"),
           "-Candidate",
@@ -64,8 +78,13 @@ export function verifyWindowsTrust(directory, env, packages) {
         ],
         options,
       );
-    execFileSync(verifier, [key, installer, installer + ".sig"], options);
+    if (unsigned) {
+      if (existsSync(installer + ".sig"))
+        throw Error("Unexpected updater signature in unsigned release");
+    } else
+      execFileSync(verifier, [key, installer, installer + ".sig"], options);
   }
+  if (unsigned) return { authenticode: "unsigned", updater: "disabled" };
   return {
     publisher,
     thumbprint: pin.toUpperCase(),

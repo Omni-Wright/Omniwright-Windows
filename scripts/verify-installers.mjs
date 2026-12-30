@@ -10,13 +10,15 @@ const catalog = JSON.parse(readFileSync("artifacts/module-packs/catalog.json"));
 assert.equal(results.passed, true);
 assert.equal(results.build, catalog.build);
 results.installers = {};
-results.beforeInstall = JSON.parse(
+const { before, trust } = JSON.parse(
   readFileSync("artifacts/windows-before-install.json"),
 );
+results.beforeInstall = before;
+results.windowsTrust = trust;
 assert.deepEqual(
   windowsDigests(packageInputs(process.cwd(), "windows-x64")),
   results.beforeInstall,
-  "Signed artifacts changed during the native installer test",
+  "Windows artifacts changed during the native installer test",
 );
 for (const { path, arm, source, binary } of packageInputs(
   process.cwd(),

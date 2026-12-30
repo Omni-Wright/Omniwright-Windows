@@ -13,7 +13,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { ids, listing, safePath } from "./module-packs.mjs";
 import { fileURLToPath } from "node:url";
-import { verifyWindowsTrust, windowsDigests } from "./windows-trust.mjs";
+import {
+  unsignedRelease,
+  verifyWindowsTrust,
+  windowsDigests,
+} from "./windows-trust.mjs";
 
 export const products = {
   all: "Omniwright",
@@ -123,14 +127,16 @@ export function installerPaths(target) {
       ]
     : ["desktop/installer.exe", "desktop/installer-arm64.exe"];
 }
-function binaries(target) {
+function binaries(target, env) {
   return [
     target === "linux-x64" ? "desktop/omniwright" : "desktop/omniwright.exe",
     ...installerPaths(target),
     ...(target === "windows-x64"
       ? [
           "desktop/omniwright-arm64.exe",
-          ...installerPaths(target).map((path) => path + ".sig"),
+          ...(unsignedRelease(env)
+            ? []
+            : installerPaths(target).map((path) => path + ".sig")),
         ]
       : []),
   ];
@@ -162,14 +168,22 @@ export function packageInputs(root, target) {
     };
   });
 }
-function verifyInstallers(directory, target, result) {
+function verifyInstallers(directory, target, result, env) {
   if (
     result.cleanup?.revokedSessions !== 3 ||
     result.cleanup.profileRemoved !== true
   )
     throw Error("Native session or profile cleanup is incomplete");
   if (target === "windows-x64") {
-    for (const file of binaries(target))
+    if (
+      unsignedRelease(env) &&
+      (result.windowsTrust?.authenticode !== "unsigned" ||
+        result.windowsTrust.updater !== "disabled" ||
+        Object.keys(result.windowsTrust).length !== 2 ||
+        Object.keys(result.beforeInstall ?? {}).length !== 4)
+    )
+      throw Error("Inconsistent unsigned Windows release evidence");
+    for (const file of binaries(target, env))
       if (fingerprint(directory, file).sha256 !== result.beforeInstall?.[file])
         throw Error("Unverified or duplicate installer evidence for " + file);
   }
@@ -252,7 +266,7 @@ export function prepareBuild({
   }
   if (source.module === "all") {
     const packages = packageInputs(root, source.target);
-    const [binary] = binaries(source.target);
+    const [binary] = binaries(source.target, env);
     files.push(copy(packages[0].binary, binary));
     for (const pack of packages) files.push(copy(pack.source, pack.path));
     nativeBinary(directory, binary);
@@ -263,10 +277,11 @@ export function prepareBuild({
       );
     if (source.target === "windows-x64") {
       files.push(copy(packages[1].binary, "desktop/omniwright-arm64.exe"));
-      for (const pack of packages)
-        files.push(copy(pack.source + ".sig", pack.path + ".sig"));
+      if (!unsignedRelease(env))
+        for (const pack of packages)
+          files.push(copy(pack.source + ".sig", pack.path + ".sig"));
     }
-    verifyInstallers(directory, source.target, result);
+    verifyInstallers(directory, source.target, result, env);
     files.push(
       copy(
         join(root, "artifacts/module-native/result.json"),
@@ -322,7 +337,7 @@ export function releaseRecord(manifest) {
     (f) =>
       f.path ===
       (manifest.module === "all"
-        ? binaries(manifest.target)[1]
+        ? installerPaths(manifest.target)[0]
         : "packs/" + product + "-" + manifest.version + ".tar.gz"),
   );
   if (!file) throw Error("Missing public artifact");
@@ -388,7 +403,7 @@ export function publishModules({
   const expected = [
     "catalog.json",
     ...(source.module === "all"
-      ? [...binaries(source.target), "checks/native.json"]
+      ? [...binaries(source.target, env), "checks/native.json"]
       : []),
     ...selectedModules(catalog, source.module).map((m) => `packs/${m.archive}`),
   ].sort();
@@ -411,8 +426,8 @@ export function publishModules({
   }
   if (source.module === "all") {
     const result = json(join(directory, "checks/native.json"));
-    nativeBinary(directory, binaries(source.target)[0]);
-    verifyInstallers(directory, source.target, result);
+    nativeBinary(directory, binaries(source.target, env)[0]);
+    verifyInstallers(directory, source.target, result, env);
     if (!result.passed || result.build !== catalog.build)
       throw Error("Native module verification is missing");
     if (
@@ -584,12 +599,12 @@ if (
   if (process.argv[2] === "--verify-windows") {
     const packages = packageInputs(process.cwd(), "windows-x64");
     const before = windowsDigests(packages);
-    verifyWindowsTrust(process.cwd(), process.env, packages);
+    const trust = verifyWindowsTrust(process.cwd(), process.env, packages);
     if (JSON.stringify(before) !== JSON.stringify(windowsDigests(packages)))
-      throw Error("Signed inputs changed during verification");
+      throw Error("Windows inputs changed during verification");
     writeFileSync(
       "artifacts/windows-before-install.json",
-      JSON.stringify(before),
+      JSON.stringify({ before, trust }),
     );
   } else if (process.argv[2] === "--prepare") prepareBuild();
   else if (process.argv.length === 2) publishModules();

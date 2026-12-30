@@ -32,9 +32,15 @@ export async function verifyDesktop({
   memory = totalmem(),
   env = process.env,
 } = {}) {
+  // Keep Rust compilation from delaying the timed UI/UX replay.
+  await execute(
+    "UIUX",
+    process.execPath,
+    ["../Omniwright-UIUX/scripts/verify-design-studio.mjs"],
+    env,
+  );
   const editors = async () => {
     for (const [name, script] of [
-      ["UIUX", "../Omniwright-UIUX/scripts/verify-design-studio.mjs"],
       ["Design workers", "scripts/verify-design-parallel.mjs"],
       ["Images", "../Omniwright-Image/scripts/verify-graphics-engines.mjs"],
       ["Video", "../Omniwright-Video/scripts/verify-video-native.mjs"],

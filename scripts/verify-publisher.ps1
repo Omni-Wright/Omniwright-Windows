@@ -1,5 +1,11 @@
 param([Parameter(Mandatory)][string]$Candidate)
 $ErrorActionPreference = 'Stop'
+if ($env:OMNIWRIGHT_WINDOWS_RELEASE -ceq 'unsigned') {
+    if ((Get-AuthenticodeSignature -LiteralPath $Candidate).Status -ne 'NotSigned') {
+        throw 'Expected an unsigned Windows artifact'
+    }
+    return
+}
 $pin = $env:OMNIWRIGHT_CERT_THUMBPRINT
 $publisher = $env:OMNIWRIGHT_PUBLISHER_SUBJECT
 if ($pin -notmatch '^[a-fA-F0-9]{40}$' -or [string]::IsNullOrWhiteSpace($publisher)) {

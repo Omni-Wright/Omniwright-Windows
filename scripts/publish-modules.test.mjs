@@ -11,7 +11,16 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
-import { prepareBuild, publishModules } from "./publish-modules.mjs";
+import {
+  packageInputs,
+  prepareBuild,
+  publishModules,
+} from "./publish-modules.mjs";
+import {
+  unsignedRelease,
+  verifyWindowsTrust,
+  windowsDigests,
+} from "./windows-trust.mjs";
 
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 function fixture(module = "code", linux = false) {
@@ -166,7 +175,10 @@ function fixture(module = "code", linux = false) {
     uploads.push(key);
   };
   const host = join(root, "Omniwright");
-  const trust = () => ({ publisher: "fixture", authenticode: "fixture" });
+  const trust = () =>
+    unsignedRelease(env)
+      ? { authenticode: "unsigned", updater: "disabled" }
+      : { publisher: "fixture", authenticode: "fixture" };
   for (const folder of ["artifacts", "src-tauri"]) {
     if (folder === "src-tauri" && module !== "all") continue;
     mkdirSync(host, { recursive: true });
@@ -189,6 +201,36 @@ function fixture(module = "code", linux = false) {
     clean: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+test("only an explicit unsigned build omits updater signatures and still binds both payloads", (t) => {
+  const f = fixture("all");
+  t.after(f.clean);
+  assert.throws(() => verifyWindowsTrust(f.root, {}), /release blocked/);
+  assert.throws(
+    () => unsignedRelease({ OMNIWRIGHT_WINDOWS_RELEASE: "typo" }),
+    /Invalid/,
+  );
+  f.env.OMNIWRIGHT_WINDOWS_RELEASE = "unsigned";
+  const packages = packageInputs(f.root, f.env.BUILD_TARGET);
+  for (const pack of packages) rmSync(pack.source + ".sig");
+  const report = join(f.root, "artifacts/module-native/result.json");
+  const results = JSON.parse(readFileSync(report));
+  results.beforeInstall = windowsDigests(packages, f.env);
+  results.windowsTrust = f.trust();
+  assert.equal(Object.keys(results.beforeInstall).length, 4);
+  writeFileSync(report, JSON.stringify(results));
+  const manifest = f.prepare();
+  assert.deepEqual(manifest.windowsTrust, {
+    authenticode: "unsigned",
+    updater: "disabled",
+  });
+  assert.equal(manifest.files.filter((f) => f.path.endsWith(".exe")).length, 4);
+  assert(!manifest.files.some((f) => f.path.endsWith(".sig")));
+  f.env.OMNIWRIGHT_WINDOWS_RELEASE = "signed";
+  assert.throws(() => publishModules(f), /Incomplete/);
+  f.env.OMNIWRIGHT_WINDOWS_RELEASE = "unsigned";
+  publishModules(f);
+  assert(f.objects.has("releases/windows/0.2.0.json"));
+});
 test("desktop evidence must name the actual checkout and all tested architectures", () => {
   const f = fixture("all");
   try {

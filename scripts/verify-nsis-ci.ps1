@@ -16,10 +16,11 @@ $output = New-Item -ItemType Directory -Path 'artifacts/module-native' -Force
 $log = Join-Path $output.FullName "$name.log"
 $pipe = $null
 $qa = @($env:OMNIWRIGHT_QA_EMAIL, $env:OMNIWRIGHT_QA_PASSWORD,
-        $env:OMNIWRIGHT_CERT_THUMBPRINT, $env:OMNIWRIGHT_PUBLISHER_SUBJECT)
+        $env:OMNIWRIGHT_CERT_THUMBPRINT, $env:OMNIWRIGHT_PUBLISHER_SUBJECT, $env:OMNIWRIGHT_WINDOWS_RELEASE)
 Remove-Item Env:OMNIWRIGHT_QA_EMAIL, Env:OMNIWRIGHT_QA_PASSWORD -ErrorAction SilentlyContinue
 if (!$Preflight -and (!$qa[0] -or !$qa[1])) { throw 'Missing native QA identity' }
-if (!$Preflight -and ($qa[2] -notmatch '^[a-f0-9]{40}$' -or [string]::IsNullOrWhiteSpace($qa[3]))) {
+if ($qa[4] -cnotin 'unsigned','signed') { throw 'Missing Windows release policy' }
+if (!$Preflight -and $qa[4] -ceq 'signed' -and ($qa[2] -notmatch '^[a-f0-9]{40}$' -or [string]::IsNullOrWhiteSpace($qa[3]))) {
     throw 'Missing approved signing identity'
 }
 $user = New-LocalUser -Name $name -Password $secure -AccountExpires (Get-Date).AddHours(1)

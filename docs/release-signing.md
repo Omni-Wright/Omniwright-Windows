@@ -1,8 +1,10 @@
 # Windows release trust
 
-**Signed promotion is blocked as of 28 December 2026.** Neither personal certificate store on the review machine had a code-signing certificate. The approved publisher, timestamp service and independent protected updater key pair are unconfirmed. The public Windows 0.5.1 download remains unsigned. Ordinary local builds disable the updater and do not contact an update server.
+The release workflow selects `unsigned` by default. It checks both architectures for unsigned binaries and installers, verifies the installer hashes before execution and checks installed payloads, native tests, cleanup and R2 readback. The manifest records `authenticode: unsigned` and `updater: disabled`. Settings can check the public catalog. Users download updates manually and Windows SmartScreen may show a warning.
 
-The developer workflow in `.github/workflows/windows.yml` does not promote a release. In `.github/workflows/module-ci.yml` the release job runs `scripts/build-signed.mjs --prepared` for x64 and repeats it with `--arm64`. Each architecture produces a loose `omniwright.exe`, an NSIS installer in `bundle/nsis` and its detached updater signature. The installed binary is a separate verification target because NSIS packaging changes the bundle marker.
+Set the protected `OMNIWRIGHT_WINDOWS_RELEASE` variable to `signed` to require signing. Missing credentials or verification failures then stop the release. The workflow never retries a failed signed build as unsigned.
+
+In signed mode the release job runs `scripts/build-signed.mjs --prepared` for x64 and repeats it with `--arm64`. Each architecture produces a loose `omniwright.exe`, an NSIS installer in `bundle/nsis` and its detached updater signature. The installed binary is a separate verification target because NSIS packaging changes the bundle marker.
 
 `publish-modules.mjs --verify-windows` verifies the publisher, timestamp and detached signatures and records the six file digests before installation. The disposable test user receives the public publisher policy through the existing QA pipe and rechecks each installer and installed binary. The x64 runner does not execute the ARM64 application. Preserve the installed payload hash check. A mismatch blocks promotion until the signed payload is independently reconciled. Staging and promotion require the same tested bytes and a compatible registry validator. No real signed build, update or rollback has been qualified.
 

@@ -34,7 +34,8 @@ try {
         $reader = [IO.StreamReader]::new($pipe)
         try { $qa = ConvertFrom-Json -InputObject ($reader.ReadLine()) }
         catch { throw 'Invalid QA identity handoff' }
-        if ($qa.Count -ne 4 -or !$qa[0] -or !$qa[1]) { throw 'Missing QA test identity or signing policy' }
+        if ($qa.Count -ne 5 -or !$qa[0] -or !$qa[1] -or $qa[4] -cnotin 'unsigned','signed') { throw 'Missing QA test identity or signing policy' }
+        $env:OMNIWRIGHT_WINDOWS_RELEASE = $qa[4]
         $env:OMNIWRIGHT_CERT_THUMBPRINT = $qa[2]
         $env:OMNIWRIGHT_PUBLISHER_SUBJECT = $qa[3]
     } finally {
@@ -46,6 +47,7 @@ try {
         throw 'Refusing to replace an existing installation'
     }
     $release = 'src-tauri/target/x86_64-pc-windows-msvc/release'
+    $verified = (Get-Content -LiteralPath 'artifacts/windows-before-install.json' -Raw | ConvertFrom-Json).before
     $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
     $setup = (Resolve-Path -LiteralPath "$release/bundle/nsis/Omniwright_$($version)_x64-setup.exe").Path
     $hash = node scripts/nsis-hash.mjs "$release/omniwright.exe"
@@ -57,6 +59,7 @@ try {
         if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
     }
     foreach ($mode in '/S', '/S /UPDATE') {
+        if ((Get-FileHash -LiteralPath $setup).Hash -ne $verified.'desktop/installer.exe') { throw 'x64 setup changed' }
         & "$PSScriptRoot/verify-publisher.ps1" -Candidate $setup
         Invoke-InstallerCheck $setup "$mode /D=$target"
         & "$PSScriptRoot/verify-publisher.ps1" -Candidate $binary
@@ -86,6 +89,7 @@ try {
     $setup = (Resolve-Path -LiteralPath "$arm/bundle/nsis/Omniwright_$($version)_arm64-setup.exe").Path
     $hash = node scripts/nsis-hash.mjs "$arm/omniwright.exe"
     if ($LASTEXITCODE -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Missing ARM64 payload hash' }
+    if ((Get-FileHash -LiteralPath $setup).Hash -ne $verified.'desktop/installer-arm64.exe') { throw 'ARM64 setup changed' }
     & "$PSScriptRoot/verify-publisher.ps1" -Candidate $setup
     Invoke-InstallerCheck $setup "/S /D=$target"
     try {

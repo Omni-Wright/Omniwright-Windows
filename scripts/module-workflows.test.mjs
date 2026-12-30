@@ -6,7 +6,7 @@ import { nsisHash } from "./nsis-hash.mjs";
 test("the standard user verifies the publisher before setup and checks both installed payloads", () => {
   const user = readFileSync(new URL("verify-nsis-user.ps1", import.meta.url), "utf8");
   const ci = readFileSync(new URL("verify-nsis-ci.ps1", import.meta.url), "utf8");
-  for (const name of ["OMNIWRIGHT_CERT_THUMBPRINT", "OMNIWRIGHT_PUBLISHER_SUBJECT"]) {
+  for (const name of ["OMNIWRIGHT_CERT_THUMBPRINT", "OMNIWRIGHT_PUBLISHER_SUBJECT", "OMNIWRIGHT_WINDOWS_RELEASE"]) {
     assert(ci.includes("$env:" + name));
     assert(user.includes("$env:" + name + " = $qa["));
   }
@@ -61,7 +61,9 @@ test("main builds one portable plugin without publishing from pull requests", ()
   const lifecycle = template.indexOf(nsis + "\n");
   assert.match(template, /npm run desktop:build:signed -- --prepared\n/);
   assert.match(template, /npm run desktop:build:signed -- --prepared --arm64/);
-  assert.doesNotMatch(template, /npm run desktop:build(?: |:arm64|\n)/);
+  assert.match(template, /vars.OMNIWRIGHT_WINDOWS_RELEASE \|\| 'unsigned'/);
+  assert.match(template, /if: env.OMNIWRIGHT_WINDOWS_RELEASE == 'unsigned'\n        run: \|\n          npm run desktop:build -- --config src-tauri\/tauri.r2.conf.json\n[^\n]+\n          npm run desktop:build:arm64/);
+  assert.equal(template.match(/if: env.OMNIWRIGHT_WINDOWS_RELEASE == 'signed'/g)?.length, 2);
   assert(
     template.indexOf("node scripts/build-signed.mjs --preflight") <
       template.indexOf("npm run build:prepared"),
@@ -193,8 +195,8 @@ test("Windows leaves capacity for Chromium and Vite during Rust tests", async ()
   });
   assert.deepEqual(lanes, [
     [false, "4"],
-    [true, "2"],
     [false, "4"],
+    [true, "2"],
     [false, "4"],
     [false, "4"],
   ]);
@@ -206,7 +208,7 @@ test("desktop verification overlaps Rust and editors only with enough resources"
   const execute = async (name, exe, args, settings) => {
     checks.push(name);
     if (exe === "cargo") {
-      assert.equal(settings.CARGO_BUILD_JOBS, checks.length === 2 ? "3" : "4");
+      assert.equal(settings.CARGO_BUILD_JOBS, checks.length === 3 ? "3" : "4");
       assert.deepEqual(args, [
         "test",
         "--workspace",
@@ -222,8 +224,8 @@ test("desktop verification overlaps Rust and editors only with enough resources"
   const native = "Native harness and archive verification";
   assert.deepEqual(checks, [
     "UIUX",
-    native,
     "Design workers",
+    native,
     "Images",
     "Video",
   ]);
@@ -238,8 +240,25 @@ test("desktop verification overlaps Rust and editors only with enough resources"
   ]);
 });
 
-test("failed desktop checks prevent publication and wait for the other process", async () => {
-  for (const failure of ["UIUX", "Native harness and archive verification"]) {
+test("a failed UI/UX replay stops verification before the parallel checks start", async () => {
+  const checks = [];
+  await assert.rejects(
+    verifyDesktop({
+      cpus: 4,
+      memory: 16 * 1024 ** 3,
+      env: {},
+      execute: async (name) => {
+        checks.push(name);
+        throw Error("UIUX failed");
+      },
+    }),
+    /UIUX failed/,
+  );
+  assert.deepEqual(checks, ["UIUX"]);
+});
+
+test("failed parallel desktop checks prevent publication and wait for the other process", async () => {
+  for (const failure of ["Design workers", "Native harness and archive verification"]) {
     let finished = false;
     await assert.rejects(
       verifyDesktop({
@@ -247,6 +266,7 @@ test("failed desktop checks prevent publication and wait for the other process",
         memory: 16 * 1024 ** 3,
         env: {},
         execute: async (name) => {
+          if (name === "UIUX") return;
           if (name === failure) throw Error("fixture");
           await new Promise((done) => setImmediate(done));
           finished = true;

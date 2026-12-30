@@ -207,7 +207,15 @@ jobs:
         with:
           path: Omniwright/node_modules
           key: ${{ steps.js-tree.outputs.cache-primary-key }}
+      - name: Select Windows release policy
+        env:
+          POLICY: ${{ vars.OMNIWRIGHT_WINDOWS_RELEASE || 'unsigned' }}
+        run: |
+          if ($env:POLICY -cnotin 'signed','unsigned') { throw 'Invalid Windows release policy' }
+          "OMNIWRIGHT_WINDOWS_RELEASE=$env:POLICY" >> $env:GITHUB_ENV
+          "Windows release policy is $env:POLICY" >> $env:GITHUB_STEP_SUMMARY
       - name: Require Windows publisher and updater configuration before compilation
+        if: env.OMNIWRIGHT_WINDOWS_RELEASE == 'signed'
         env:
           OMNIWRIGHT_CERT_THUMBPRINT: ${{ vars.OMNIWRIGHT_CERT_THUMBPRINT }}
           OMNIWRIGHT_PUBLISHER_SUBJECT: ${{ vars.OMNIWRIGHT_PUBLISHER_SUBJECT }}
@@ -310,7 +318,14 @@ jobs:
           cargo build --locked --example verify-update
           if ($LASTEXITCODE) { throw 'Updater verifier build failed' }
           node --test scripts/verify-update.test.mjs
+      - name: Build unsigned x64 and ARM64 NSIS with verified R2 packs
+        if: env.OMNIWRIGHT_WINDOWS_RELEASE == 'unsigned'
+        run: |
+          npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
+          if ($LASTEXITCODE) { throw 'x64 packaging failed' }
+          npm run desktop:build:arm64
       - name: Sign x64 and ARM64 NSIS with verified R2 packs
+        if: env.OMNIWRIGHT_WINDOWS_RELEASE == 'signed'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.OMNIWRIGHT_UPDATER_KEY_FILE }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
