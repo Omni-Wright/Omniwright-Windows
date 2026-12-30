@@ -586,24 +586,55 @@ async fn guest_models_cannot_queue_member_actions_or_resume_them_as_tools() {
     state.db.require_desktop_login();
     let chat = state.db.create_conversation(None).await.unwrap();
     let (prompts, events) = interaction_turn(
-        &state, &chat.id, "chat", Some("Check the project"), None,
+        &state,
+        &chat.id,
+        "chat",
+        Some("Check the project"),
+        None,
         Some(r#"{"prompt_router_tool":{"name":"discover_actions"}}"#),
-    ).await;
+    )
+    .await;
     assert_eq!(prompts.len(), 1);
-    assert!(events.iter().any(|e| e.kind == "error" && e.data["code"] == "LOGIN_REQUIRED"));
-    assert!(state.db.interaction_state(&chat.id).await.unwrap().requests.is_empty());
+    assert!(events
+        .iter()
+        .any(|e| e.kind == "error" && e.data["code"] == "LOGIN_REQUIRED"));
+    assert!(state
+        .db
+        .interaction_state(&chat.id)
+        .await
+        .unwrap()
+        .requests
+        .is_empty());
     let mut reply: ChatInput = serde_json::from_value(serde_json::json!({
         "conversationId":chat.id,"mode":"auto","workspace":"chat",
         "interactionReply":{"requestId":"old-task","kind":"tool_result","content":"stale"},
-    })).unwrap();
-    assert_eq!(start(state.clone(), reply.clone(), Arc::new(|_| {})).unwrap_err().code, "LOGIN_REQUIRED");
+    }))
+    .unwrap();
+    assert_eq!(
+        start(state.clone(), reply.clone(), Arc::new(|_| {}))
+            .unwrap_err()
+            .code,
+        "LOGIN_REQUIRED"
+    );
     reply.interaction_reply = None;
     reply.content = Some("Ask a question".into());
     let (calls, _) = interaction_turn(
-        &state, &chat.id, "chat", reply.content.as_deref(), None, Some(QUESTION),
-    ).await;
+        &state,
+        &chat.id,
+        "chat",
+        reply.content.as_deref(),
+        None,
+        Some(QUESTION),
+    )
+    .await;
     assert_eq!(calls.len(), 1);
-    assert!(state.db.interaction_state(&chat.id).await.unwrap().pending().is_some());
+    assert!(state
+        .db
+        .interaction_state(&chat.id)
+        .await
+        .unwrap()
+        .pending()
+        .is_some());
     state.db.close().await;
 }
 
@@ -613,22 +644,42 @@ async fn guest_auto_uses_only_its_default_provider_and_cannot_start_a_second_acc
     state.db.require_desktop_login();
     let chat = state.db.create_conversation(None).await.unwrap();
     let (prompts, events) = interaction_turn(
-        &state, &chat.id, "chat", Some("Explain a calendar"), None, Some("A list of dates."),
-    ).await;
+        &state,
+        &chat.id,
+        "chat",
+        Some("Explain a calendar"),
+        None,
+        Some("A list of dates."),
+    )
+    .await;
     assert_eq!(prompts.len(), 1);
     let account = prompts[0].1.as_ref().unwrap();
-    assert_eq!((account.provider.as_str(), account.id.as_str()), ("openai", "default"));
+    assert_eq!(
+        (account.provider.as_str(), account.id.as_str()),
+        ("openai", "default")
+    );
     assert!(events.iter().any(|event| event.kind == "complete"));
     assert_eq!(state.db.detail(&chat.id).await.unwrap().messages.len(), 2);
     let before = state.db.usage().await.unwrap();
     let mut retry: ChatInput = serde_json::from_value(serde_json::json!({
         "conversationId": chat.id, "content": "A second account", "mode": "openai",
         "accountId": "11111111-1111-4111-8111-111111111111",
-    })).unwrap();
-    assert_eq!(start(state.clone(), retry.clone(), Arc::new(|_| {})).unwrap_err().code, "LOGIN_REQUIRED");
+    }))
+    .unwrap();
+    assert_eq!(
+        start(state.clone(), retry.clone(), Arc::new(|_| {}))
+            .unwrap_err()
+            .code,
+        "LOGIN_REQUIRED"
+    );
     retry.mode = "api".into();
     retry.account_id = None;
-    assert_eq!(start(state.clone(), retry, Arc::new(|_| {})).unwrap_err().code, "LOGIN_REQUIRED");
+    assert_eq!(
+        start(state.clone(), retry, Arc::new(|_| {}))
+            .unwrap_err()
+            .code,
+        "LOGIN_REQUIRED"
+    );
     assert_eq!(state.db.usage().await.unwrap(), before);
     assert_eq!(state.db.detail(&chat.id).await.unwrap().messages.len(), 2);
     state.db.close().await;
@@ -1613,7 +1664,14 @@ async fn image_content_survives_account_recovery_in_the_native_worker_scope() {
     })
     .await
     .unwrap();
-    let pending = state.db.detail(&conversation.id).await.unwrap().messages.pop().unwrap();
+    let pending = state
+        .db
+        .detail(&conversation.id)
+        .await
+        .unwrap()
+        .messages
+        .pop()
+        .unwrap();
     assert_eq!(pending.status, "confirmation");
     assert_eq!(calls.lock().unwrap().len(), 1);
     confirm_review(&state, &pending, Some("code"), root).await;

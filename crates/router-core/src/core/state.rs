@@ -135,7 +135,9 @@ impl AppState {
     }
     pub fn active_chats(&self) -> Result<Vec<super::models::ActiveChatInfo>> {
         let generation = self.db.generation()?;
-        Ok(self.chats.lock()
+        Ok(self
+            .chats
+            .lock()
             .map_err(|_| AppError::new("STATE", "Execution state unavailable."))?
             .iter()
             .filter(|(_, chat)| chat.generation == generation)
@@ -213,9 +215,12 @@ impl AppState {
     }
     pub fn cancel(&self, id: &str) -> Result<bool> {
         let generation = self.db.generation()?;
-        if self.chats.lock()
+        if self
+            .chats
+            .lock()
             .map_err(|_| AppError::new("STATE", "Execution state unavailable."))?
-            .get(id).is_some_and(|chat| chat.generation != generation)
+            .get(id)
+            .is_some_and(|chat| chat.generation != generation)
         {
             return Ok(false);
         }

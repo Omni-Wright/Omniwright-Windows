@@ -155,7 +155,10 @@ pub async fn finish(
                 let _ = received.await;
             }
             if accounts::refresh_google_usage_at_epoch(&db, account.clone(), true, Some(epoch))
-                .await.is_ok() && db.is_open() {
+                .await
+                .is_ok()
+                && db.is_open()
+            {
                 updated();
             }
         };

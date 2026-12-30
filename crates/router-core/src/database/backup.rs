@@ -759,10 +759,20 @@ mod tests {
         let external = dir.path().join("external-repository");
         std::fs::create_dir(&external).unwrap();
         let external = external.canonicalize().unwrap();
-        let code = source.create_scoped_conversation(
-            Some("External files"), "code", Some(external.to_string_lossy().into_owned()),
-        ).await.unwrap();
-        let code_project = source.conversation_context(&code.id).await.unwrap().project_id.unwrap();
+        let code = source
+            .create_scoped_conversation(
+                Some("External files"),
+                "code",
+                Some(external.to_string_lossy().into_owned()),
+            )
+            .await
+            .unwrap();
+        let code_project = source
+            .conversation_context(&code.id)
+            .await
+            .unwrap()
+            .project_id
+            .unwrap();
         std::fs::remove_dir(&external).unwrap();
         let bytes = vec![7u8; 1024 * 1024];
         let asset = crate::database::attachments::store(&source, bytes.clone(), "image/png")
@@ -819,9 +829,10 @@ mod tests {
             assert_eq!(legacy::fingerprint(&backup).unwrap(), digest);
         }
         let editor = "b".repeat(64);
-        let report = legacy::import_with_inventory(&owner, &backup, &digest, false, Some(editor.clone()))
-            .await
-            .unwrap();
+        let report =
+            legacy::import_with_inventory(&owner, &backup, &digest, false, Some(editor.clone()))
+                .await
+                .unwrap();
         assert_eq!(report.imported_messages, 1);
         let log = std::fs::read_to_string(&report.journal).unwrap();
         let verified = log
@@ -839,9 +850,16 @@ mod tests {
         assert_eq!(reference["requiresLocalApproval"], true);
         assert_eq!(
             reference["referenceDigest"],
-            format!("{:x}", Sha256::digest(serde_json::to_vec(&[
-                code_project.as_str(), external.to_string_lossy().as_ref(),
-            ]).unwrap()))
+            format!(
+                "{:x}",
+                Sha256::digest(
+                    serde_json::to_vec(&[
+                        code_project.as_str(),
+                        external.to_string_lossy().as_ref(),
+                    ])
+                    .unwrap()
+                )
+            )
         );
         assert!(!log.contains("external-repository"));
         assert_eq!(

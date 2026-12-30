@@ -416,20 +416,24 @@ pub async fn create(state: &AppState, conversation: &str, plan: Plan) -> Result<
             step.status = Status::WaitingForInput;
             step.reason = Some("code_review_required".into());
         }
-        match state.actions.resolve(&state.db, conversation, &step.spec.request()).await {
-          Ok(action) if step.spec.action_id.starts_with("extension.") => {
-            step.extension_grants = Some(action.required_grants);
-          }
-          Ok(_) => {}
-          Err(error) => {
-            step.status = if error.message == "workspace_selection_required" {
-                step.review_required = true;
-                Status::WaitingForInput
-            } else {
-                Status::Blocked
-            };
-            step.reason = Some(error.message);
-          }
+        match state
+            .actions
+            .resolve(&state.db, conversation, &step.spec.request())
+            .await
+        {
+            Ok(action) if step.spec.action_id.starts_with("extension.") => {
+                step.extension_grants = Some(action.required_grants);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                step.status = if error.message == "workspace_selection_required" {
+                    step.review_required = true;
+                    Status::WaitingForInput
+                } else {
+                    Status::Blocked
+                };
+                step.reason = Some(error.message);
+            }
         }
     }
     status(&mut task);
@@ -455,7 +459,11 @@ pub async fn create(state: &AppState, conversation: &str, plan: Plan) -> Result<
 pub async fn get(db: &Database, task: &str) -> Result<Task> {
     read_current(db, task, None).await
 }
-pub async fn read_current(db: &Database, task: &str, open_operation: Option<String>) -> Result<Task> {
+pub async fn read_current(
+    db: &Database,
+    task: &str,
+    open_operation: Option<String>,
+) -> Result<Task> {
     member(db)?;
     crate::security::id(task)?;
     let task = task.to_owned();
@@ -621,7 +629,9 @@ pub async fn bind(
         .find(|s| s.spec.id == step)
         .ok_or_else(|| fail("TASK_STEP", "Step not found."))?;
     let extension = entry.spec.action_id.starts_with("extension.");
-    if (extension || entry.spec.action_id.starts_with("host.")) && current.conversation_id != conversation {
+    if (extension || entry.spec.action_id.starts_with("host."))
+        && current.conversation_id != conversation
+    {
         return Err(fail(
             "TASK_SCOPE",
             "Review the conversation that owns this task.",
@@ -639,10 +649,15 @@ pub async fn bind(
             )
         })?;
     let mut request = entry.spec.request();
-    if extension && (entry.extension_grants.as_ref() != Some(&action.required_grants)
-        || request.plugin_version != action.plugin_version
-        || request.input["revision"] != action.input_schema["properties"]["revision"]["const"]) {
-        return Err(fail("ACTION_REVISION_CHANGED", "Create a new step for the current extension revision."));
+    if extension
+        && (entry.extension_grants.as_ref() != Some(&action.required_grants)
+            || request.plugin_version != action.plugin_version
+            || request.input["revision"] != action.input_schema["properties"]["revision"]["const"])
+    {
+        return Err(fail(
+            "ACTION_REVISION_CHANGED",
+            "Create a new step for the current extension revision.",
+        ));
     }
     request.plugin_version = action.plugin_version.clone();
     let step = step.to_owned();
@@ -739,7 +754,12 @@ fn validate_receipt(entry: &Step, conversation: &str, value: &Receipt) -> Result
         .map_or(conversation, |b| b.conversation_id.as_str());
     if value.schema_version != 1
         || value.cost_microunits != 0
-        || value.verification != if entry.spec.action_id.starts_with("extension.") { "worker_result" } else { "persisted_snapshot" }
+        || value.verification
+            != if entry.spec.action_id.starts_with("extension.") {
+                "worker_result"
+            } else {
+                "persisted_snapshot"
+            }
         || value.conversation_id != selected
         || value.operation_id != entry.operation_id
         || value.action_id != entry.spec.action_id
@@ -767,7 +787,9 @@ fn validate_receipt(entry: &Step, conversation: &str, value: &Receipt) -> Result
 }
 fn source_current(c: &Connection, receipt: &Receipt, inspect_saved: bool) -> Result<bool> {
     if receipt.action_id == "code.session.inspect" {
-        if receipt.output.get("sessionDigest").is_none() { return Ok(false); }
+        if receipt.output.get("sessionDigest").is_none() {
+            return Ok(false);
+        }
         return match crate::database::scopes::context(c, &receipt.conversation_id) {
             Ok(context) => match actions::code_session_snapshot(c, &context, inspect_saved) {
                 Ok(snapshot) => Ok(receipt.output == snapshot),
@@ -942,7 +964,10 @@ pub async fn run(state: &AppState, task_id: &str) -> Result<Task> {
                 "Review a restored task and select its project before resuming.",
             ));
         }
-        if matches!(task.status, Status::Cancelled | Status::Verified | Status::Running) {
+        if matches!(
+            task.status,
+            Status::Cancelled | Status::Verified | Status::Running
+        ) {
             return Ok(task);
         }
         let completed: HashSet<_> = task
@@ -985,7 +1010,9 @@ pub async fn run(state: &AppState, task_id: &str) -> Result<Task> {
                 .map(|_| ())
         };
         if let Err(error) = preflight {
-            if step.status == Status::WaitingForInput && step.reason.as_deref() == Some(&error.message) {
+            if step.status == Status::WaitingForInput
+                && step.reason.as_deref() == Some(&error.message)
+            {
                 continue;
             }
             let step_id = step.spec.id.clone();
@@ -1247,7 +1274,10 @@ mod tests {
         let task = create(&state, &conversation, plan(vec![entry]))
             .await
             .unwrap();
-        assert_eq!(task.steps[0].extension_grants.as_ref().unwrap(), &["membership", "verified_publisher"]);
+        assert_eq!(
+            task.steps[0].extension_grants.as_ref().unwrap(),
+            &["membership", "verified_publisher"]
+        );
         assert_eq!(run(&state, &task.id).await.unwrap().steps[0].attempts, 0);
         assert!(state
             .actions
@@ -1383,9 +1413,16 @@ mod tests {
             && s.attempt_id.is_none()
             && s.previous_receipts.len() == 1));
         assert_eq!(list(&state.db, None).await.unwrap()[0].verified, 0);
-        let first = bind(&state, &task.id, pending.revision, "one", &conversation, None)
-            .await
-            .unwrap();
+        let first = bind(
+            &state,
+            &task.id,
+            pending.revision,
+            "one",
+            &conversation,
+            None,
+        )
+        .await
+        .unwrap();
         assert!(first.restored);
         assert_eq!(
             run(&state, &task.id).await.unwrap_err().code,
@@ -1497,13 +1534,23 @@ mod tests {
         let first = &running.steps[0];
         let value = state
             .actions
-            .invoke(&state, &conversation, &first.spec.request(), Some(first.operation_id.clone()))
+            .invoke(
+                &state,
+                &conversation,
+                &first.spec.request(),
+                Some(first.operation_id.clone()),
+            )
             .await
             .unwrap();
-        receipt(&state.db, &task.id, "a", &attempt, value).await.unwrap();
+        receipt(&state.db, &task.id, "a", &attempt, value)
+            .await
+            .unwrap();
         let completed = run(&state, &task.id).await.unwrap();
         assert_eq!(completed.status, Status::Verified);
-        assert!(completed.steps.iter().all(|step| step.attempts == 1 && step.receipt.is_some()));
+        assert!(completed
+            .steps
+            .iter()
+            .all(|step| step.attempts == 1 && step.receipt.is_some()));
         state.db.close().await;
     }
     #[tokio::test]
@@ -1559,15 +1606,28 @@ mod tests {
         std::fs::create_dir(&repo).unwrap();
         let path = repo.join("index.html");
         std::fs::write(&path, "approved").unwrap();
-        let conversation = state.db.create_scoped_conversation(None, "code",
-            Some(repo.to_string_lossy().into_owned())).await.unwrap();
+        let conversation = state
+            .db
+            .create_scoped_conversation(None, "code", Some(repo.to_string_lossy().into_owned()))
+            .await
+            .unwrap();
         let id = conversation.id;
-        let response = state.db.append(&id, "assistant", "Patch", "complete").await.unwrap();
-        let snapshot = crate::core::code_agent::state(&state.db, &id).await.unwrap();
+        let response = state
+            .db
+            .append(&id, "assistant", "Patch", "complete")
+            .await
+            .unwrap();
+        let snapshot = crate::core::code_agent::state(&state.db, &id)
+            .await
+            .unwrap();
         let base = std::path::Path::new(snapshot.root.as_deref().unwrap());
         let file = crate::core::code_files::read(base, "index.html").unwrap();
         let output = base.join("index.html").to_string_lossy().into_owned();
-        state.db.record_file_saved(&id, &response.id, output, file.hash.unwrap()).await.unwrap();
+        state
+            .db
+            .record_file_saved(&id, &response.id, output, file.hash.unwrap())
+            .await
+            .unwrap();
         let current = id.clone();
         state.db.call(move |c| {
             c.execute("UPDATE code_agent_sessions SET state_json=json_set(state_json,'$.result',json(?)) WHERE conversation_id=?",
@@ -1577,8 +1637,12 @@ mod tests {
         let mut code = step("site", &[]);
         code.action_id = "code.session.inspect".into();
         code.plugin_version = "0.3.2".into();
-        let task = create(&state, &chat, plan(vec![code, step("other", &[])])).await.unwrap();
-        bind(&state, &task.id, task.revision, "site", &id, None).await.unwrap();
+        let task = create(&state, &chat, plan(vec![code, step("other", &[])]))
+            .await
+            .unwrap();
+        bind(&state, &task.id, task.revision, "site", &id, None)
+            .await
+            .unwrap();
         let checked = run(&state, &task.id).await.unwrap();
         let receipt = checked.steps[0].receipt.as_ref().unwrap();
         assert_eq!(receipt.output["savedFiles"], 1);
@@ -1600,43 +1664,82 @@ mod tests {
         let (root, state, conversation, plugins) = fixture().await;
         let mut projects = vec![];
         for kind in ["ui-ux", "images", "video"] {
-            let project = state.db.create_design(kind.into(), "".into(), kind.into()).await.unwrap();
-            let saved = state.db.save_design(project.info.id, project.revision, project.document).await.unwrap();
+            let project = state
+                .db
+                .create_design(kind.into(), "".into(), kind.into())
+                .await
+                .unwrap();
+            let saved = state
+                .db
+                .save_design(project.info.id, project.revision, project.document)
+                .await
+                .unwrap();
             projects.push(saved.info.id);
         }
         let repo = root.path().join("site");
         std::fs::create_dir(&repo).unwrap();
         std::fs::write(repo.join("index.html"), "<h1>Original</h1>").unwrap();
-        let code = state.db.create_scoped_conversation(None, "code", Some(repo.to_string_lossy().into_owned())).await.unwrap();
+        let code = state
+            .db
+            .create_scoped_conversation(None, "code", Some(repo.to_string_lossy().into_owned()))
+            .await
+            .unwrap();
         projects.push(code.id);
-        let steps = ["uiux", "image", "video", "code"].into_iter().map(|plugin| {
-            let mut item = step(plugin, &[]);
-            item.plugin_version = "0.3.2".into();
-            item.action_id = if plugin == "code" { "code.session.inspect".into() }
-                else { format!("{plugin}.project.inspect") };
-            item
-        }).collect::<Vec<_>>();
+        let steps = ["uiux", "image", "video", "code"]
+            .into_iter()
+            .map(|plugin| {
+                let mut item = step(plugin, &[]);
+                item.plugin_version = "0.3.2".into();
+                item.action_id = if plugin == "code" {
+                    "code.session.inspect".into()
+                } else {
+                    format!("{plugin}.project.inspect")
+                };
+                item
+            })
+            .collect::<Vec<_>>();
         for partial in [true, false] {
-            let task = create(&state, &conversation, plan(steps.clone())).await.unwrap();
+            let task = create(&state, &conversation, plan(steps.clone()))
+                .await
+                .unwrap();
             let mut checked = run(&state, &task.id).await.unwrap();
             assert!(checked.steps.iter().all(|entry| entry.attempts == 0));
             for (i, project) in projects.iter().enumerate() {
-                if partial && i >= 2 { break; }
+                if partial && i >= 2 {
+                    break;
+                }
                 let name = &steps[i].id;
-                let bound = bind(&state, &task.id, checked.revision, name, project, (i < 3).then_some(1)).await.unwrap();
+                let bound = bind(
+                    &state,
+                    &task.id,
+                    checked.revision,
+                    name,
+                    project,
+                    (i < 3).then_some(1),
+                )
+                .await
+                .unwrap();
                 checked = run(&state, &task.id).await.unwrap();
                 assert!(bound.steps[i].binding.is_some());
                 let receipt = checked.steps[i].receipt.as_ref().unwrap();
                 assert_eq!(&receipt.conversation_id, project);
-                assert_eq!(receipt.output_digest, actions::fingerprint(&receipt.output).unwrap());
+                assert_eq!(
+                    receipt.output_digest,
+                    actions::fingerprint(&receipt.output).unwrap()
+                );
                 if i < 3 {
                     let saved = state.db.design_project(project.clone()).await.unwrap();
                     assert_eq!(receipt.output["revision"], saved.revision);
-                    assert_eq!(receipt.output["documentDigest"], actions::fingerprint(&saved.document).unwrap());
+                    assert_eq!(
+                        receipt.output["documentDigest"],
+                        actions::fingerprint(&saved.document).unwrap()
+                    );
                 }
             }
             if partial {
-                checked = skip(&state.db, &task.id, checked.revision, "video").await.unwrap();
+                checked = skip(&state.db, &task.id, checked.revision, "video")
+                    .await
+                    .unwrap();
                 assert_eq!(checked.steps[2].status, Status::Skipped);
                 assert_eq!(checked.steps[3].status, Status::WaitingForInput);
                 assert_ne!(checked.status, Status::Verified);
@@ -1645,29 +1748,58 @@ mod tests {
             }
             let repeated = run(&state, &task.id).await.unwrap();
             assert_eq!(repeated.revision, checked.revision);
-            assert_eq!(repeated.steps.iter().filter(|s| s.receipt.is_some()).count(), if partial { 2 } else { 4 });
+            assert_eq!(
+                repeated
+                    .steps
+                    .iter()
+                    .filter(|s| s.receipt.is_some())
+                    .count(),
+                if partial { 2 } else { 4 }
+            );
             assert!(repeated.steps.iter().all(|s| s.attempts <= 1));
             if !partial {
                 let code_id = projects[3].clone();
-                state.db.call(move |c| {
-                    c.execute("UPDATE conversations SET project_id=NULL WHERE id=?", [code_id])?;
-                    Ok(())
-                }).await.unwrap();
+                state
+                    .db
+                    .call(move |c| {
+                        c.execute(
+                            "UPDATE conversations SET project_id=NULL WHERE id=?",
+                            [code_id],
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
                 let changed = get(&state.db, &task.id).await.unwrap();
                 assert_eq!(changed.steps[3].status, Status::WaitingForInput);
                 assert_eq!(changed.steps[3].previous_receipts.len(), 1);
-                assert!(changed.steps[..3].iter().all(|s| s.status == Status::Verified));
+                assert!(changed.steps[..3]
+                    .iter()
+                    .all(|s| s.status == Status::Verified));
             }
         }
-        let task = create(&state, &conversation, plan(steps.clone())).await.unwrap();
+        let task = create(&state, &conversation, plan(steps.clone()))
+            .await
+            .unwrap();
         let mut reviewed = task;
         for (index, project) in projects.iter().enumerate() {
-            reviewed = bind(&state, &reviewed.id, reviewed.revision, &steps[index].id, project, (index < 3).then_some(1))
-                .await.unwrap();
+            reviewed = bind(
+                &state,
+                &reviewed.id,
+                reviewed.revision,
+                &steps[index].id,
+                project,
+                (index < 3).then_some(1),
+            )
+            .await
+            .unwrap();
         }
         let video_plugin = {
             let mut registry = plugins.lock().unwrap();
-            let index = registry.iter().position(|plugin| plugin.id == "video").unwrap();
+            let index = registry
+                .iter()
+                .position(|plugin| plugin.id == "video")
+                .unwrap();
             registry.remove(index)
         };
         let blocked = run(&state, &reviewed.id).await.unwrap();
@@ -1680,16 +1812,24 @@ mod tests {
             assert_eq!(blocked.steps[index].status, Status::Verified);
             assert_eq!(blocked.steps[index].attempts, 1);
         }
-        let cancelled = cancel(&state.db, &blocked.id, blocked.revision).await.unwrap();
+        let cancelled = cancel(&state.db, &blocked.id, blocked.revision)
+            .await
+            .unwrap();
         plugins.lock().unwrap().push(video_plugin);
         let repeat = run(&state, &cancelled.id).await.unwrap();
         assert_eq!(repeat.revision, cancelled.revision);
         assert_eq!(repeat.steps[2].status, Status::Cancelled);
         assert!(repeat.steps[2].binding.is_none());
         for index in [0, 1, 3] {
-            assert_eq!(repeat.steps[index].attempt_id, blocked.steps[index].attempt_id);
+            assert_eq!(
+                repeat.steps[index].attempt_id,
+                blocked.steps[index].attempt_id
+            );
         }
-        assert_eq!(std::fs::read_to_string(repo.join("index.html")).unwrap(), "<h1>Original</h1>");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("index.html")).unwrap(),
+            "<h1>Original</h1>"
+        );
         state.db.close().await;
     }
     #[tokio::test]
@@ -1919,9 +2059,16 @@ mod tests {
         let (_root, state, conversation, _) = fixture().await;
         let make = || plan(vec![step("check", &[])]);
         let first = create(&state, &conversation, make()).await.unwrap();
-        let first = bind(&state, &first.id, first.revision, "check", &conversation, None)
-            .await
-            .unwrap();
+        let first = bind(
+            &state,
+            &first.id,
+            first.revision,
+            "check",
+            &conversation,
+            None,
+        )
+        .await
+        .unwrap();
         let copied = first.steps[0].binding.clone();
         let second = create(&state, &conversation, make()).await.unwrap();
         change(&state.db, &second.id, None, move |t, _| {
@@ -1943,9 +2090,16 @@ mod tests {
         let expired = run(&state, &first.id).await.unwrap();
         assert_eq!(expired.status, Status::WaitingForInput);
         assert_eq!(expired.steps[0].attempts, 0);
-        bind(&state, &first.id, expired.revision, "check", &conversation, None)
-            .await
-            .unwrap();
+        bind(
+            &state,
+            &first.id,
+            expired.revision,
+            "check",
+            &conversation,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(
             run(&state, &first.id).await.unwrap().status,
             Status::Verified
@@ -1955,27 +2109,62 @@ mod tests {
     #[tokio::test]
     async fn edit_after_review_requires_fresh_approval_before_any_dispatch() {
         let (_root, state, conversation, _) = fixture().await;
-        let project = state.db.create_design("Hero".into(), "".into(), "images".into()).await.unwrap();
+        let project = state
+            .db
+            .create_design("Hero".into(), "".into(), "images".into())
+            .await
+            .unwrap();
         let mut inspect = step("art", &[]);
         inspect.action_id = "image.project.inspect".into();
         inspect.plugin_version = "0.3.2".into();
-        let task = create(&state, &conversation, plan(vec![inspect])).await.unwrap();
-        let reviewed = bind(&state, &task.id, task.revision, "art", &project.info.id, Some(project.revision))
-            .await.unwrap();
-        let updated = state.db.save_design(project.info.id.clone(), project.revision, project.document)
-            .await.unwrap();
+        let task = create(&state, &conversation, plan(vec![inspect]))
+            .await
+            .unwrap();
+        let reviewed = bind(
+            &state,
+            &task.id,
+            task.revision,
+            "art",
+            &project.info.id,
+            Some(project.revision),
+        )
+        .await
+        .unwrap();
+        let updated = state
+            .db
+            .save_design(project.info.id.clone(), project.revision, project.document)
+            .await
+            .unwrap();
         let stale = run(&state, &task.id).await.unwrap();
         assert_eq!(stale.steps[0].attempts, 0);
         assert!(stale.steps[0].binding.is_none());
-        assert_eq!(stale.steps[0].reason.as_deref(), Some("source_revision_changed"));
+        assert_eq!(
+            stale.steps[0].reason.as_deref(),
+            Some("source_revision_changed")
+        );
         assert!(stale.revision > reviewed.revision);
-        assert_eq!(run(&state, &task.id).await.unwrap().revision, stale.revision);
-        bind(&state, &task.id, stale.revision, "art", &project.info.id, Some(updated.revision))
-            .await.unwrap();
+        assert_eq!(
+            run(&state, &task.id).await.unwrap().revision,
+            stale.revision
+        );
+        bind(
+            &state,
+            &task.id,
+            stale.revision,
+            "art",
+            &project.info.id,
+            Some(updated.revision),
+        )
+        .await
+        .unwrap();
         let completed = run(&state, &task.id).await.unwrap();
         assert_eq!(completed.steps[0].attempts, 1);
         assert_eq!(completed.status, Status::Verified);
-        state.db.manage_design(project.info.id, "Renamed hero".into(), false).await.unwrap();
+        state
+            .db
+            .manage_design(project.info.id, "Renamed hero".into(), false)
+            .await
+            .unwrap();
         let renamed = get(&state.db, &task.id).await.unwrap();
         assert_eq!(renamed.steps[0].status, Status::WaitingForInput);
         assert_eq!(renamed.steps[0].previous_receipts.len(), 1);
@@ -1996,9 +2185,16 @@ mod tests {
         let task = create(&state, &conversation, plan(vec![image]))
             .await
             .unwrap();
-        let selected = bind(&state, &task.id, task.revision, "image", &project.info.id, Some(project.revision))
-            .await
-            .unwrap();
+        let selected = bind(
+            &state,
+            &task.id,
+            task.revision,
+            "image",
+            &project.info.id,
+            Some(project.revision),
+        )
+        .await
+        .unwrap();
         let generation = selected.steps[0]
             .binding
             .as_ref()
@@ -2075,11 +2271,21 @@ mod tests {
         assert_eq!(changed.steps[2].status, Status::Verified);
         assert_eq!(changed.steps[0].previous_receipts.len(), 1);
         for stale in [None, Some(project.revision)] {
-            let error = bind(&state, &task.id, changed.revision, "source", &project.info.id, stale)
-                .await
-                .unwrap_err();
+            let error = bind(
+                &state,
+                &task.id,
+                changed.revision,
+                "source",
+                &project.info.id,
+                stale,
+            )
+            .await
+            .unwrap_err();
             assert_eq!(error.code, "TASK_SOURCE_CHANGED");
-            assert_eq!(get(&state.db, &task.id).await.unwrap().revision, changed.revision);
+            assert_eq!(
+                get(&state.db, &task.id).await.unwrap().revision,
+                changed.revision
+            );
         }
         bind(
             &state,
@@ -2166,10 +2372,17 @@ mod tests {
         );
         assert_eq!(cancelled.steps[2].status, Status::Verified);
         assert_eq!(
-            bind(&state, &task.id, cancelled.revision, "a", &conversation, None)
-                .await
-                .unwrap_err()
-                .code,
+            bind(
+                &state,
+                &task.id,
+                cancelled.revision,
+                "a",
+                &conversation,
+                None
+            )
+            .await
+            .unwrap_err()
+            .code,
             "TASK_CANCELLED"
         );
         assert_eq!(
@@ -2336,9 +2549,16 @@ mod tests {
         let completed = create(&state, &conversation, make()).await.unwrap();
         let completed = run(&state, &completed.id).await.unwrap();
         let pending = create(&state, &conversation, make()).await.unwrap();
-        let pending = bind(&state, &pending.id, pending.revision, "a", &conversation, None)
-            .await
-            .unwrap();
+        let pending = bind(
+            &state,
+            &pending.id,
+            pending.revision,
+            "a",
+            &conversation,
+            None,
+        )
+        .await
+        .unwrap();
         let interrupted = create(&state, &conversation, make()).await.unwrap();
         state
             .db
@@ -2394,56 +2614,115 @@ mod tests {
         let mut image = step("image", &[]);
         image.action_id = "image.project.inspect".into();
         image.plugin_version = "0.3.2".into();
-        let task = create(&state, &conversation, plan(vec![image, step("independent", &[])]))
-            .await
-            .unwrap();
+        let task = create(
+            &state,
+            &conversation,
+            plan(vec![image, step("independent", &[])]),
+        )
+        .await
+        .unwrap();
         let first = run(&state, &task.id).await.unwrap();
         let independent = first.steps[1].receipt.clone().unwrap();
-        let reviewed = bind(&state, &task.id, first.revision, "image", &project.info.id, Some(project.revision))
-            .await
-            .unwrap();
+        let reviewed = bind(
+            &state,
+            &task.id,
+            first.revision,
+            "image",
+            &project.info.id,
+            Some(project.revision),
+        )
+        .await
+        .unwrap();
         let generation = state.db.generation().unwrap();
-        change(&state.db, &task.id, Some(reviewed.revision), move |task, _| {
-            let pending = &mut task.steps[0];
-            pending.status = Status::Running;
-            pending.attempt_id = Some(id());
-            pending.attempts = 1;
-            pending.generation = Some(generation);
-            Ok(())
-        }).await.unwrap();
+        change(
+            &state.db,
+            &task.id,
+            Some(reviewed.revision),
+            move |task, _| {
+                let pending = &mut task.steps[0];
+                pending.status = Status::Running;
+                pending.attempt_id = Some(id());
+                pending.attempts = 1;
+                pending.generation = Some(generation);
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
         let mut revised = project.document.clone();
         revised["title"] = "Edited after the task began".into();
-        let saved = state.db.save_design(project.info.id.clone(), project.revision, revised)
-            .await.unwrap();
+        let saved = state
+            .db
+            .save_design(project.info.id.clone(), project.revision, revised)
+            .await
+            .unwrap();
         state.db.close().await;
-        let db = Database::open_desktop(&root.path().join("profile")).await.unwrap();
+        let db = Database::open_desktop(&root.path().join("profile"))
+            .await
+            .unwrap();
         db.switch_owner(Some("B"), u64::MAX).await.unwrap();
         assert!(get(&db, &task.id).await.is_err());
         db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         let recovered = AppState::new(db);
         let blocked = get(&recovered.db, &task.id).await.unwrap();
-        assert_eq!(blocked.steps[0].reason.as_deref(), Some("interrupted_before_receipt"));
+        assert_eq!(
+            blocked.steps[0].reason.as_deref(),
+            Some("interrupted_before_receipt")
+        );
         assert!(blocked.steps[0].receipt.is_none());
-        let after = recovered.db.design_project(saved.info.id.clone()).await.unwrap();
+        let after = recovered
+            .db
+            .design_project(saved.info.id.clone())
+            .await
+            .unwrap();
         assert_eq!(after.revision, saved.revision);
         assert_eq!(after.document, saved.document);
         let denied = run(&recovered, &task.id).await.unwrap();
         assert_eq!(denied.steps[0].attempts, 1);
         let plugins = vec![actions::Plugin {
-            id: "image".into(), version: "0.3.2".into(), installed: true, available: true,
+            id: "image".into(),
+            version: "0.3.2".into(),
+            installed: true,
+            available: true,
         }];
-        recovered.actions.source(Arc::new(move || plugins.clone())).unwrap();
-        bind(&recovered, &task.id, denied.revision, "image", &saved.info.id, Some(saved.revision)).await.unwrap();
+        recovered
+            .actions
+            .source(Arc::new(move || plugins.clone()))
+            .unwrap();
+        bind(
+            &recovered,
+            &task.id,
+            denied.revision,
+            "image",
+            &saved.info.id,
+            Some(saved.revision),
+        )
+        .await
+        .unwrap();
         let verified = run(&recovered, &task.id).await.unwrap();
         assert_eq!(verified.status, Status::Verified);
         assert_eq!(verified.steps[0].attempts, 1);
         assert_ne!(verified.steps[0].attempt_id, blocked.steps[0].attempt_id);
         let receipt = verified.steps[0].receipt.as_ref().unwrap();
         assert_eq!(receipt.output["revision"], saved.revision);
-        assert_eq!(receipt.output["documentDigest"], actions::fingerprint(&after.document).unwrap());
-        assert_eq!(verified.steps[1].receipt.as_ref().unwrap().output_digest, independent.output_digest);
+        assert_eq!(
+            receipt.output["documentDigest"],
+            actions::fingerprint(&after.document).unwrap()
+        );
+        assert_eq!(
+            verified.steps[1].receipt.as_ref().unwrap().output_digest,
+            independent.output_digest
+        );
         assert_eq!(verified.steps[1].attempts, 1);
-        assert_eq!(recovered.db.design_project(saved.info.id).await.unwrap().revision, saved.revision);
+        assert_eq!(
+            recovered
+                .db
+                .design_project(saved.info.id)
+                .await
+                .unwrap()
+                .revision,
+            saved.revision
+        );
         recovered.db.close().await;
     }
     #[tokio::test]

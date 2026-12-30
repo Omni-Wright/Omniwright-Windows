@@ -127,7 +127,11 @@ pub async fn agent_task_create(
     tasks::create(&state, &conversation_id, plan).await
 }
 #[tauri::command]
-pub async fn agent_task_get(state: OwnerState, id: String, open_operation: Option<String>) -> Result<tasks::Task> {
+pub async fn agent_task_get(
+    state: OwnerState,
+    id: String,
+    open_operation: Option<String>,
+) -> Result<tasks::Task> {
     tasks::read_current(&state.db, &id, open_operation).await
 }
 #[tauri::command]

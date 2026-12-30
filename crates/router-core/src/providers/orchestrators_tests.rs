@@ -450,18 +450,26 @@ async fn destination_changes_require_renewed_approval_before_executor_dispatch()
 #[tokio::test]
 async fn reconnecting_a_native_slot_during_planning_stops_before_executor_inference() {
     let (_root, state, mut profile) = setup().await;
-    let mut executor = accounts::list_direct(&state.db).await.unwrap()
-        .into_iter().find(|row| row.id == profile.executor.account_id).unwrap();
+    let mut executor = accounts::list_direct(&state.db)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == profile.executor.account_id)
+        .unwrap();
     executor.provider = "openai".into();
     executor.id = "default".into();
     let snapshot = serde_json::to_string(&executor).unwrap();
-    state.db.call(move |c| {
-        assert_eq!(c.execute(
+    state
+        .db
+        .call(move |c| {
+            assert_eq!(c.execute(
             "UPDATE provider_accounts SET snapshot=? WHERE provider='openai' AND id='default'",
             [snapshot],
         )?, 1);
-        Ok(())
-    }).await.unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
     profile.executor.provider = executor.provider;
     profile.executor.account_id = executor.id;
     save(&state.db, vec![profile.clone()]).await.unwrap();
@@ -469,7 +477,10 @@ async fn reconnecting_a_native_slot_during_planning_stops_before_executor_infere
     let calls = fakes(&state, &["RECONNECT_EXECUTOR"], &["Must never be sent"]);
     let (_, messages, _) = chat_in(&state, &profile, "code").await;
     let last = messages.last().unwrap();
-    assert_eq!(last.error_code.as_deref(), Some("ORCHESTRATOR_RECIPIENT_CHANGED"));
+    assert_eq!(
+        last.error_code.as_deref(),
+        Some("ORCHESTRATOR_RECIPIENT_CHANGED")
+    );
     assert_eq!(calls.lock().unwrap().len(), 1);
     state.db.close().await;
 }
@@ -672,16 +683,29 @@ async fn real_http_adapters_keep_planner_and_executor_models_credentials_and_usa
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(recipients, ["planner", "executor", "planner", "executor", "planner"]);
-    let (logs, input, output) = state.db.call(|c| {
-        Ok(c.query_row(
-            "SELECT COUNT(*), SUM(json_extract(token_usage,'$.input_tokens')),
+    assert_eq!(
+        recipients,
+        ["planner", "executor", "planner", "executor", "planner"]
+    );
+    let (logs, input, output) = state
+        .db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*), SUM(json_extract(token_usage,'$.input_tokens')),
                     SUM(json_extract(token_usage,'$.output_tokens'))
              FROM execution_logs WHERE provider='api' AND outcome='complete'",
-            [],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
-        )?)
-    }).await.unwrap();
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            )?)
+        })
+        .await
+        .unwrap();
     assert_eq!((logs, input, output), (5, 50, 25));
     println!("Loopback API calls={logs} recipients={recipients:?} input_tokens={input} output_tokens={output} billed_calls=0");
     state.db.close().await;

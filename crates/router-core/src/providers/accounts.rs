@@ -943,10 +943,15 @@ mod tests {
     #[tokio::test]
     async fn provider_refresh_keeps_its_directory_and_discards_a_late_reply() {
         let root = tempfile::tempdir().unwrap();
-        let db = crate::database::Database::open_desktop(root.path()).await.unwrap();
+        let db = crate::database::Database::open_desktop(root.path())
+            .await
+            .unwrap();
         db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         let pinned = db.pin().unwrap();
-        let account = super::AccountRef { provider: "google".into(), id: "default".into() };
+        let account = super::AccountRef {
+            provider: "google".into(),
+            id: "default".into(),
+        };
         let original = pinned.provider_directory().unwrap().unwrap();
         let late = super::within_owner(&pinned, account.clone(), async {
             assert_eq!(super::provider_home().as_ref(), Some(&original));
@@ -955,19 +960,23 @@ mod tests {
             assert_eq!(super::provider_home().as_ref(), Some(&original));
             db.switch_owner(Some("A"), u64::MAX).await.unwrap();
             Ok("stale provider result")
-        }).await;
+        })
+        .await;
         assert!(late.is_err());
         assert!(super::provider_home().is_none());
         let mut dispatched = false;
         let queued = super::within_owner(&pinned, account.clone(), async {
             dispatched = true;
             Ok(())
-        }).await;
+        })
+        .await;
         assert!(queued.is_err());
         assert!(!dispatched);
         let current = super::within_owner(&db.pin().unwrap(), account, async {
             Ok(super::provider_home())
-        }).await.unwrap();
+        })
+        .await
+        .unwrap();
         assert_eq!(current, Some(original));
         db.close().await;
     }

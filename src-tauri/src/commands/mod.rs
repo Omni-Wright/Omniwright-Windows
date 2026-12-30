@@ -263,7 +263,12 @@ async fn test_provider(
 ) -> Result<serde_json::Value> {
     let account =
         crate::providers::accounts::resolve(&state.db, &provider, account_id.as_deref()).await?;
-    crate::providers::accounts::within_owner(&state.db, account, crate::core::chat::test(&state, &provider)).await
+    crate::providers::accounts::within_owner(
+        &state.db,
+        account,
+        crate::core::chat::test(&state, &provider),
+    )
+    .await
 }
 #[tauri::command]
 async fn get_settings(state: crate::owner_state::OwnerState) -> Result<Settings> {
@@ -553,8 +558,13 @@ async fn import_legacy(
         state.cancel_all();
     }
     let report = legacy::import_with_inventory(
-        &state.db, &path, &fingerprint, preferences, editor_inventory_sha256,
-    ).await?;
+        &state.db,
+        &path,
+        &fingerprint,
+        preferences,
+        editor_inventory_sha256,
+    )
+    .await?;
     if replacing {
         state.terminals.shutdown();
         state.mcp.shutdown();
