@@ -113,7 +113,10 @@ impl Database {
         tool: ApplicationTool,
     ) -> Result<InteractionRequest> {
         if !self.has_access() && !matches!(tool, ApplicationTool::RequestUserInput { .. }) {
-            return Err(AppError::new("LOGIN_REQUIRED", "Sign in to use agent actions."));
+            return Err(AppError::new(
+                "LOGIN_REQUIRED",
+                "Sign in to use agent actions.",
+            ));
         }
         crate::security::id(conversation)?;
         crate::security::id(message)?;

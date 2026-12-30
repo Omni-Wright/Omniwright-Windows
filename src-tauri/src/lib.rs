@@ -183,7 +183,12 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed | tauri::WindowEvent::CloseRequested { .. }) {
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::Destroyed | tauri::WindowEvent::CloseRequested { .. }
+                )
+            {
                 auth::browser_return::cancel();
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

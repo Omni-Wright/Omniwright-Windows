@@ -50,7 +50,10 @@ pub(super) fn project(connection: &Connection, id: &str) -> Result<DesignProject
 
 pub(super) fn check_editor(kind: &str, document: &serde_json::Value) -> Result<()> {
     if kind != "video" && document.get("videoDelivery").is_some() {
-        return Err(AppError::new("INVALID_DESIGN", "Video delivery requirements need a Video project."));
+        return Err(AppError::new(
+            "INVALID_DESIGN",
+            "Video delivery requirements need a Video project.",
+        ));
     }
     if let Some(studio) = document.get("studio") {
         let expected = match kind {
@@ -78,7 +81,12 @@ pub(super) fn check_editor(kind: &str, document: &serde_json::Value) -> Result<(
 
 impl Database {
     pub async fn design_projects(&self) -> Result<Vec<DesignProjectInfo>> {
-        Ok(self.design_project_summaries().await?.into_iter().map(|p| p.info).collect())
+        Ok(self
+            .design_project_summaries()
+            .await?
+            .into_iter()
+            .map(|p| p.info)
+            .collect())
     }
 
     pub async fn design_project_summaries(&self) -> Result<Vec<DesignProjectSummary>> {
@@ -140,7 +148,8 @@ impl Database {
         id: String,
         work: impl FnOnce(DesignProject) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        self.call(move |connection| work(project(connection, &id)?)).await
+        self.call(move |connection| work(project(connection, &id)?))
+            .await
     }
 
     pub async fn manage_design(
@@ -298,23 +307,45 @@ mod tests {
     #[tokio::test]
     async fn video_delivery_preserves_approved_cue_bounds() {
         let root = tempfile::tempdir().unwrap();
-        let db = Database::open(&root.path().join("router.db")).await.unwrap();
-        let video = db.create_design("Preview".into(), "".into(), "video".into()).await.unwrap();
-        let image = db.create_design("Cover".into(), "".into(), "images".into()).await.unwrap();
+        let db = Database::open(&root.path().join("router.db"))
+            .await
+            .unwrap();
+        let video = db
+            .create_design("Preview".into(), "".into(), "video".into())
+            .await
+            .unwrap();
+        let image = db
+            .create_design("Cover".into(), "".into(), "images".into())
+            .await
+            .unwrap();
         let mut document = video.document;
         document["videoDelivery"] = serde_json::json!({
             "durationSeconds": 15, "aspectRatio": "9:16", "frameRate": 25,
             "audio": "source", "captions": "approved-transcript",
             "captionCues": [{"start": 2000, "end": 3000, "text": "Hello"}]
         });
-        assert!(db.save_design(image.info.id, image.revision, document.clone()).await.is_err());
-        let saved = db.save_design(video.info.id.clone(), video.revision, document).await.unwrap();
+        assert!(db
+            .save_design(image.info.id, image.revision, document.clone())
+            .await
+            .is_err());
+        let saved = db
+            .save_design(video.info.id.clone(), video.revision, document)
+            .await
+            .unwrap();
         let mut outside = saved.document.clone();
         outside["videoDelivery"]["captionCues"][0]["end"] = 15_001.into();
-        assert!(db.save_design(video.info.id.clone(), saved.revision, outside).await.is_err());
+        assert!(db
+            .save_design(video.info.id.clone(), saved.revision, outside)
+            .await
+            .is_err());
         db.close().await;
-        let db = Database::open(&root.path().join("router.db")).await.unwrap();
-        assert_eq!(db.design_project(video.info.id).await.unwrap().document, saved.document);
+        let db = Database::open(&root.path().join("router.db"))
+            .await
+            .unwrap();
+        assert_eq!(
+            db.design_project(video.info.id).await.unwrap().document,
+            saved.document
+        );
         db.close().await;
     }
 

@@ -55,10 +55,14 @@ pub(crate) fn reset_root() {
     }
 }
 fn select_root(db: &crate::database::Database, path: PathBuf) -> Result<()> {
-    let mut selected = ROOT.get_or_init(Default::default)
+    let mut selected = ROOT
+        .get_or_init(Default::default)
         .lock()
         .map_err(|_| fail("Workspace is unavailable."))?;
-    *selected = Some(SelectedRoot { path, generation: db.generation()? });
+    *selected = Some(SelectedRoot {
+        path,
+        generation: db.generation()?,
+    });
     Ok(())
 }
 fn with_root<T>(
@@ -66,11 +70,14 @@ fn with_root<T>(
     expected: &str,
     work: impl FnOnce(&PathBuf) -> Result<T>,
 ) -> Result<T> {
-    let selected = ROOT.get_or_init(Default::default)
+    let selected = ROOT
+        .get_or_init(Default::default)
         .lock()
         .map_err(|_| fail("Workspace is unavailable."))?;
     let generation = db.generation()?;
-    let root = selected.as_ref().ok_or_else(|| fail("Open a project folder first."))?;
+    let root = selected
+        .as_ref()
+        .ok_or_else(|| fail("Open a project folder first."))?;
     if root.generation != generation || root.path.to_string_lossy() != expected {
         return Err(fail("The selected project changed. Reopen the intended folder before reading or saving files."));
     }
@@ -174,7 +181,9 @@ pub async fn code_workspace_read(
         .db
         .check_workspace(&conversation_id, Some("code"), Some(&expected_root))
         .await?;
-    with_root(&state.db, &expected_root, |base| router_core::core::code_files::read(base, &path))
+    with_root(&state.db, &expected_root, |base| {
+        router_core::core::code_files::read(base, &path)
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -197,7 +206,8 @@ fn checked_png(image: &ImageCopy) -> Result<Vec<u8>> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&image.data)
         .map_err(|_| fail("The shared image is unreadable."))?;
-    if bytes.len() < 33 || bytes.len() > LIMIT
+    if bytes.len() < 33
+        || bytes.len() > LIMIT
         || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
         || format!("{:x}", Sha256::digest(&bytes)) != image.digest
     {
@@ -206,16 +216,23 @@ fn checked_png(image: &ImageCopy) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn checked_source(project: &crate::database::designs::DesignProject, image: &ImageCopy) -> Result<()> {
+fn checked_source(
+    project: &crate::database::designs::DesignProject,
+    image: &ImageCopy,
+) -> Result<()> {
     use sha2::{Digest, Sha256};
     let studio = &project.document["studio"];
-    if project.info.kind != "images" || project.revision != image.revision
+    if project.info.kind != "images"
+        || project.revision != image.revision
         || studio["engine"] != "images"
         || !studio["data"].as_str().is_some_and(|data| {
-            !data.is_empty() && format!("{:x}", Sha256::digest(data.as_bytes())) == image.source_digest
+            !data.is_empty()
+                && format!("{:x}", Sha256::digest(data.as_bytes())) == image.source_digest
         })
     {
-        return Err(fail("The saved image changed. Share its current revision again."));
+        return Err(fail(
+            "The saved image changed. Share its current revision again.",
+        ));
     }
     Ok(())
 }
@@ -231,14 +248,20 @@ pub async fn code_workspace_import_png(
     if !state.db.has_access() {
         return Err(fail("Sign in to Omniwright to use this feature."));
     }
-    state.db.check_workspace(&conversation_id, Some("code"), Some(&expected_root)).await?;
+    state
+        .db
+        .check_workspace(&conversation_id, Some("code"), Some(&expected_root))
+        .await?;
     let base = with_root(&state.db, &expected_root, |base| Ok(base.clone()))?;
     let bytes = checked_png(&image)?;
     let project = state.db.design_project(image.project.clone()).await?;
     checked_source(&project, &image)?;
     let name = format!("image-{}.png", &image.digest[..16]);
     let target = base.join(&name);
-    if target.try_exists().map_err(|_| fail("Check access to the project folder."))? {
+    if target
+        .try_exists()
+        .map_err(|_| fail("Check access to the project folder."))?
+    {
         return Err(fail("The file already exists. No files were replaced."));
     }
     let started = std::time::Instant::now();
@@ -256,18 +279,24 @@ pub async fn code_workspace_import_png(
         return Err(fail("Approval expired. Review the image again."));
     }
     let _guard = state.reserve()?;
-    state.db.check_workspace(&conversation_id, Some("code"), Some(&expected_root)).await?;
+    state
+        .db
+        .check_workspace(&conversation_id, Some("code"), Some(&expected_root))
+        .await?;
     let db = state.db.clone();
-    state.db.with_design_project(image.project.clone(), move |saved| {
-        checked_source(&saved, &image)?;
-        with_root(&db, &expected_root, |selected| {
-            if selected != &base || base.canonicalize().ok().as_ref() != Some(&base) {
-                return Err(fail("The selected Code project changed."));
-            }
-            crate::documents::save_bytes(&target, "png", &bytes).map_err(fail)?;
-            Ok(Some(name))
+    state
+        .db
+        .with_design_project(image.project.clone(), move |saved| {
+            checked_source(&saved, &image)?;
+            with_root(&db, &expected_root, |selected| {
+                if selected != &base || base.canonicalize().ok().as_ref() != Some(&base) {
+                    return Err(fail("The selected Code project changed."));
+                }
+                crate::documents::save_bytes(&target, "png", &bytes).map_err(fail)?;
+                Ok(Some(name))
+            })
         })
-    }).await
+        .await
 }
 
 #[tauri::command]
@@ -324,7 +353,9 @@ mod tests {
         use base64::Engine;
         use sha2::{Digest, Sha256};
         let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
-        let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .unwrap();
         let mut image = super::ImageCopy {
             project: "image".into(),
             revision: 3,
@@ -335,7 +366,8 @@ mod tests {
         let project = serde_json::from_value(serde_json::json!({
             "id":"image","name":"test","description":"","kind":"images","updatedAt":"",
             "revision":3,"document":{"studio":{"engine":"images","data":"saved"}}
-        })).unwrap();
+        }))
+        .unwrap();
         super::checked_source(&project, &image).unwrap();
         assert_eq!(super::checked_png(&image).unwrap(), bytes);
         image.revision += 1;
@@ -388,14 +420,22 @@ mod tests {
         std::fs::write(second.join("same.txt"), "same").unwrap();
         let first = first.canonicalize().unwrap();
         let second = second.canonicalize().unwrap();
-        let desktop = crate::database::Database::open_desktop(directory.path()).await.unwrap();
-        desktop.switch_owner(Some("root-review-a"), u64::MAX).await.unwrap();
+        let desktop = crate::database::Database::open_desktop(directory.path())
+            .await
+            .unwrap();
+        desktop
+            .switch_owner(Some("root-review-a"), u64::MAX)
+            .await
+            .unwrap();
         let a = desktop.pin().unwrap();
         select_root(&a, first.clone()).unwrap();
         assert!(check_root(&a, &second.to_string_lossy()).is_err());
         assert!(check_root(&a, &first.to_string_lossy()).is_ok());
 
-        desktop.switch_owner(Some("root-review-b"), u64::MAX).await.unwrap();
+        desktop
+            .switch_owner(Some("root-review-b"), u64::MAX)
+            .await
+            .unwrap();
         let b = desktop.pin().unwrap();
         assert!(check_root(&b, &first.to_string_lossy()).is_err());
         select_root(&b, second.clone()).unwrap();
@@ -403,9 +443,13 @@ mod tests {
         assert!(check_root(&b, &second.to_string_lossy()).is_ok());
         assert!(with_root(&a, &second.to_string_lossy(), |_| -> Result<()> {
             panic!("a revoked folder operation reached the filesystem");
-        }).is_err());
+        })
+        .is_err());
 
-        desktop.switch_owner(Some("root-review-a"), u64::MAX).await.unwrap();
+        desktop
+            .switch_owner(Some("root-review-a"), u64::MAX)
+            .await
+            .unwrap();
         let returned = desktop.pin().unwrap();
         assert!(check_root(&returned, &first.to_string_lossy()).is_err());
         select_root(&returned, first.clone()).unwrap();

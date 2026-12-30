@@ -235,12 +235,18 @@ mod tests {
             project: String::new(),
             expires_at: None,
         };
-        assert_eq!(memory::save(&b, edit()).await.unwrap_err().code, "NOT_FOUND");
+        assert_eq!(
+            memory::save(&b, edit()).await.unwrap_err().code,
+            "NOT_FOUND"
+        );
         assert!(memory::list(&b, "").await.unwrap().is_empty());
         assert_eq!(memory::list(&a, "").await.unwrap()[0].title, "Original");
         assert_eq!(memory::save(&a, edit()).await.unwrap().title, "Edited");
         memory::delete(&a, &row.id).await.unwrap();
-        assert_eq!(memory::save(&a, edit()).await.unwrap_err().code, "NOT_FOUND");
+        assert_eq!(
+            memory::save(&a, edit()).await.unwrap_err().code,
+            "NOT_FOUND"
+        );
         assert!(memory::list(&a, "").await.unwrap().is_empty());
     }
 

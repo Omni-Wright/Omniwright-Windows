@@ -165,9 +165,10 @@ fn destination<'a>(
     if row.usage.windows.iter().any(|window| {
         window.remaining_percent <= 0.0
             && window.resets_at.is_some_and(|reset| reset > now)
-            && window.group_name.as_deref().is_none_or(|group| {
-                model_id.contains(&group.to_ascii_lowercase())
-            })
+            && window
+                .group_name
+                .as_deref()
+                .is_none_or(|group| model_id.contains(&group.to_ascii_lowercase()))
     }) {
         return Err(AppError::new(
             "ORCHESTRATOR_QUOTA",
@@ -332,14 +333,34 @@ async fn recipients(
     profile: &Profile,
     rows: &[ProviderAccount],
 ) -> Result<[RecipientRevision; 2]> {
-    async fn revision(db: &Database, target: &Target, rows: &[ProviderAccount]) -> Result<RecipientRevision> {
+    async fn revision(
+        db: &Database,
+        target: &Target,
+        rows: &[ProviderAccount],
+    ) -> Result<RecipientRevision> {
         if target.provider == "api" {
-            return Ok(RecipientRevision::Api(super::api::recipient_revision(db, &target.account_id).await?));
+            return Ok(RecipientRevision::Api(
+                super::api::recipient_revision(db, &target.account_id).await?,
+            ));
         }
-        let row = rows.iter().find(|row| row.provider == target.provider && row.id == target.account_id)
-            .ok_or_else(|| error("A selected account was removed. Edit this orchestrator in Settings."))?;
-        let epoch = accounts::epoch(db, &AccountRef { provider: row.provider.clone(), id: row.id.clone() }).await?;
-        Ok(RecipientRevision::Native { epoch, email: row.email.clone() })
+        let row = rows
+            .iter()
+            .find(|row| row.provider == target.provider && row.id == target.account_id)
+            .ok_or_else(|| {
+                error("A selected account was removed. Edit this orchestrator in Settings.")
+            })?;
+        let epoch = accounts::epoch(
+            db,
+            &AccountRef {
+                provider: row.provider.clone(),
+                id: row.id.clone(),
+            },
+        )
+        .await?;
+        Ok(RecipientRevision::Native {
+            epoch,
+            email: row.email.clone(),
+        })
     }
     Ok([
         revision(db, &profile.orchestrator, rows).await?,

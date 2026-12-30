@@ -349,7 +349,8 @@ pub async fn auth_code(
         if path != "exchange" {
             return Err(AppError::new("AUTH", "Choose a valid sign-in method."));
         }
-        input["verifier"] = browser_return::verifier(attempt, &state.db.transition_generation()?)?.into();
+        input["verifier"] =
+            browser_return::verifier(attempt, &state.db.transition_generation()?)?.into();
     }
     sign_in(app, auth, state, owner, path, input.to_string(), attempt).await
 }
@@ -500,9 +501,10 @@ async fn sign_in(
     let bytes = response.bytes().await.map_err(|_| offline())?;
     let mut session = decode_sign_in(path, status, &bytes, now())?;
     if let Some(attempt) = attempt {
-        let confirmed = state.db.transition_generation().and_then(|generation| {
-            browser_return::verifier(&attempt, &generation)
-        });
+        let confirmed = state
+            .db
+            .transition_generation()
+            .and_then(|generation| browser_return::verifier(&attempt, &generation));
         if let Err(error) = confirmed {
             drop(guard);
             drop(_reservation);

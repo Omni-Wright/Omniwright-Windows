@@ -82,7 +82,8 @@ impl Events {
         }
     }
     async fn replay(&self, coordinator: &Message, count: usize) -> Result<()> {
-        let receipts = self.owner
+        let receipts = self
+            .owner
             .interaction_state(&self.conversation)
             .await?
             .receipts;
@@ -1483,20 +1484,32 @@ mod tests {
         let original = state.pin().unwrap();
         let active = Arc::new(AtomicUsize::new(0));
         let release = Arc::new(tokio::sync::Notify::new());
-        state.test_providers.lock().unwrap().push_back(Box::new(Fake {
-            active: active.clone(),
-            peak: Default::default(),
-            prompts: Default::default(),
-            wait_for_cancel: false,
-            release: Some(release.clone()),
-        }));
+        state
+            .test_providers
+            .lock()
+            .unwrap()
+            .push_back(Box::new(Fake {
+                active: active.clone(),
+                peak: Default::default(),
+                prompts: Default::default(),
+                wait_for_cancel: false,
+                release: Some(release.clone()),
+            }));
         let events = Arc::new(Mutex::new(vec![]));
         let output = events.clone();
         let emit: Emit = Arc::new(move |event| output.lock().unwrap().push(event));
         let (_tx, mut rx) = tokio::sync::mpsc::channel(1);
         let group = run_group(
-            &original, &route, &coordinator, &plan, &context, "Private task",
-            CancellationToken::new(), "execution", emit.clone(), &mut rx,
+            &original,
+            &route,
+            &coordinator,
+            &plan,
+            &context,
+            "Private task",
+            CancellationToken::new(),
+            "execution",
+            emit.clone(),
+            &mut rx,
             Arc::new(Mutex::new(emit)),
         );
         let switch = async {
@@ -1510,8 +1523,13 @@ mod tests {
         };
         let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
             tokio::join!(group, switch)
-        }).await.unwrap();
-        assert!(events.lock().unwrap().is_empty(), "Late design events escaped the old session");
+        })
+        .await
+        .unwrap();
+        assert!(
+            events.lock().unwrap().is_empty(),
+            "Late design events escaped the old session"
+        );
         assert!(result.is_err());
         assert!(state.db.conversations("").await.unwrap().is_empty());
         assert_eq!(state.db.usage().await.unwrap()["history"], json!([]));

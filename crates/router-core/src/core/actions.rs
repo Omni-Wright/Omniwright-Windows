@@ -113,35 +113,60 @@ pub(super) fn code_session_snapshot(
     inspect_saved: bool,
 ) -> Result<Value> {
     use rusqlite::OptionalExtension;
-    let saved: Option<String> = c.query_row(
-        "SELECT state_json FROM code_agent_sessions WHERE conversation_id=?",
-        [&context.conversation_id], |r| r.get(0),
-    ).optional()?;
-    let session: super::code_agent::CodeState = saved.as_deref()
-        .map(serde_json::from_str).transpose()?.unwrap_or_default();
+    let saved: Option<String> = c
+        .query_row(
+            "SELECT state_json FROM code_agent_sessions WHERE conversation_id=?",
+            [&context.conversation_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let session: super::code_agent::CodeState = saved
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
     let status = session.result.as_ref().map(|result| &result.status);
     let mut recorded = Vec::new();
-    if let Some(result) = session.result.as_ref().filter(|r| matches!(r.status, super::code_agent::ProposalStatus::Applied)) {
+    if let Some(result) = session
+        .result
+        .as_ref()
+        .filter(|r| matches!(r.status, super::code_agent::ProposalStatus::Applied))
+    {
         let mut query = c.prepare(
             "SELECT target,detail FROM action_receipts WHERE conversation_id=? AND message_id=? AND kind='file_saved' ORDER BY target LIMIT 33"
         )?;
         let rows = query.query_map([&context.conversation_id, &result.message_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_,String>(1)?))
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
         for row in rows {
             let (target, digest) = row?;
             if recorded.len() >= 32 {
-                return Err(AppError::new("ACTION_BLOCKED", "Review the applied changes in Code."));
+                return Err(AppError::new(
+                    "ACTION_BLOCKED",
+                    "Review the applied changes in Code.",
+                ));
             }
             if inspect_saved {
-                let stale = || AppError::new("ACTION_REVISION_CHANGED", "A saved Code file changed or is unavailable. Review the project in Code.");
-                let root = context.project_root.as_deref().filter(|root| Some(*root) == session.root.as_deref()).ok_or_else(stale)?;
+                let stale = || {
+                    AppError::new(
+                        "ACTION_REVISION_CHANGED",
+                        "A saved Code file changed or is unavailable. Review the project in Code.",
+                    )
+                };
+                let root = context
+                    .project_root
+                    .as_deref()
+                    .filter(|root| Some(*root) == session.root.as_deref())
+                    .ok_or_else(stale)?;
                 let base = std::path::Path::new(root);
                 if base.canonicalize().map_err(|_| stale())?.to_string_lossy() != root {
                     return Err(stale());
                 }
-                let relative = std::path::Path::new(&target).strip_prefix(base)
-                    .ok().and_then(|p| p.to_str()).ok_or_else(stale)?;
+                let relative = std::path::Path::new(&target)
+                    .strip_prefix(base)
+                    .ok()
+                    .and_then(|p| p.to_str())
+                    .ok_or_else(stale)?;
                 let file = super::code_files::read(base, relative).map_err(|_| stale())?;
                 if file.hash.as_deref() != Some(digest.as_str()) {
                     return Err(stale());
@@ -150,7 +175,12 @@ pub(super) fn code_session_snapshot(
             recorded.push((target, digest));
         }
     }
-    let revision = fingerprint(&json!([context.project_root, session.result, session.proposals, recorded]))?;
+    let revision = fingerprint(&json!([
+        context.project_root,
+        session.result,
+        session.proposals,
+        recorded
+    ]))?;
     Ok(json!({
         "id": context.conversation_id,
         "projectId": context.project_id,
@@ -281,7 +311,12 @@ impl Registry {
     pub async fn catalog(&self, db: &Database, conversation: &str) -> Result<Catalog> {
         self.catalog_for(db, conversation, true).await
     }
-    async fn catalog_for(&self, db: &Database, conversation: &str, include_extensions: bool) -> Result<Catalog> {
+    async fn catalog_for(
+        &self,
+        db: &Database,
+        conversation: &str,
+        include_extensions: bool,
+    ) -> Result<Catalog> {
         let db = db.pin()?;
         let scope = db.conversation_context(conversation).await?;
         let kind = if scope.workspace == "design" {
@@ -462,13 +497,19 @@ impl Registry {
                 }
                 "code.session.inspect" => {
                     if operation.is_none() {
-                        return Err(AppError::new("TASK_REVIEW_REQUIRED", "Review the selected Code project in Tasks first."));
+                        return Err(AppError::new(
+                            "TASK_REVIEW_REQUIRED",
+                            "Review the selected Code project in Tasks first.",
+                        ));
                     }
                     let id = conversation.to_owned();
-                    state.db.call(move |c| {
-                        let context = crate::database::scopes::context(c, &id)?;
-                        code_session_snapshot(c, &context, true)
-                    }).await?
+                    state
+                        .db
+                        .call(move |c| {
+                            let context = crate::database::scopes::context(c, &id)?;
+                            code_session_snapshot(c, &context, true)
+                        })
+                        .await?
                 }
                 _ => {
                     let project = state.db.design_project(conversation.into()).await?;
@@ -494,7 +535,10 @@ impl Registry {
         if !extension_id(&action.id) {
             self.resolve(&state.db, conversation, request).await?;
         } else if self.worker(&state.db)?.is_none() {
-            return Err(AppError::new("ACTION_BLOCKED", "Extension worker disconnected."));
+            return Err(AppError::new(
+                "ACTION_BLOCKED",
+                "Extension worker disconnected.",
+            ));
         }
         Ok(Receipt {
             schema_version: 1,

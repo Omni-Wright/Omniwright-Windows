@@ -344,8 +344,8 @@ pub(crate) fn save_bytes(path: &std::path::Path, format: &str, bytes: &[u8]) -> 
             SAVE
         }
     })?;
-    let mut file = std::fs::File::open(path)
-        .map_err(|_| "File written but could not be verified.")?;
+    let mut file =
+        std::fs::File::open(path).map_err(|_| "File written but could not be verified.")?;
     let mut buffer = [0u8; 16 * 1024];
     for chunk in bytes.chunks(buffer.len()) {
         let actual = &mut buffer[..chunk.len()];
@@ -391,17 +391,24 @@ async fn finish_export(
                    WHEN 'images' THEN kind IN ('images','vector-graphics','pixel-graphics')
                    ELSE 0 END
                  AND (SELECT value FROM application_settings WHERE id='restore-origin:v1') IS ?)",
-                rusqlite::params![source.id, source.revision, source.editor.as_deref().unwrap_or("images"), source.restore_id],
+                rusqlite::params![
+                    source.id,
+                    source.revision,
+                    source.editor.as_deref().unwrap_or("images"),
+                    source.restore_id
+                ],
                 |row| row.get(0),
             )?;
             if !current {
-                return Ok(Err("The saved artwork changed. Export again from its current revision."));
+                return Ok(Err(
+                    "The saved artwork changed. Export again from its current revision.",
+                ));
             }
         }
         Ok(write())
     })
-        .await
-        .map_err(|_| "This export could not finish in its original account session.")?
+    .await
+    .map_err(|_| "This export could not finish in its original account session.")?
 }
 
 #[tauri::command]
@@ -416,12 +423,32 @@ pub async fn export_artwork(
         let extension = name.rsplit_once('.').ok_or(SAVE)?.1.to_ascii_lowercase();
         let format = extension.as_str();
         let supported = match source.as_ref().and_then(|s| s.editor.as_deref()) {
-            Some("ui-ux") => matches!(format, "studio" | "json" | "png" | "jpg" | "jpeg" | "svg" | "pdf" | "webp" | "zip"),
-            Some("video") => matches!(format, "mp4" | "webm" | "vtt" | "srt" | "wav" | "mov" | "gif" | "fcproj" | "png" | "jpg" | "zip"),
+            Some("ui-ux") => matches!(
+                format,
+                "studio" | "json" | "png" | "jpg" | "jpeg" | "svg" | "pdf" | "webp" | "zip"
+            ),
+            Some("video") => matches!(
+                format,
+                "mp4"
+                    | "webm"
+                    | "vtt"
+                    | "srt"
+                    | "wav"
+                    | "mov"
+                    | "gif"
+                    | "fcproj"
+                    | "png"
+                    | "jpg"
+                    | "zip"
+            ),
             Some(_) => false,
-            None => matches!(format, "png" | "jpg" | "svg" | "psd" | "owphoto" | "owimage"),
+            None => matches!(
+                format,
+                "png" | "jpg" | "svg" | "psd" | "owphoto" | "owimage"
+            ),
         };
-        if !supported || name.contains(['/', '\\', ':'])
+        if !supported
+            || name.contains(['/', '\\', ':'])
             || name.chars().any(char::is_control)
             || name.len() > 1024
             || data.is_empty()
@@ -433,13 +460,18 @@ pub async fn export_artwork(
         let dialog = app.dialog().file();
         let path = if source.as_ref().is_some_and(|s| s.editor.is_some()) {
             // Show the exact leaf before selection and never accept a path from the editor.
-            if name.ends_with([' ', '.']) || name.starts_with('.') || name.contains(['<', '>', '"', '|', '?', '*']) {
+            if name.ends_with([' ', '.'])
+                || name.starts_with('.')
+                || name.contains(['<', '>', '"', '|', '?', '*'])
+            {
                 return Err("Use a simple export file name without reserved characters.");
             }
             let folder = dialog
                 .set_title(format!("Choose a folder for {name} (new file only)"))
                 .blocking_pick_folder();
-            let Some(folder) = folder else { return Ok(None) };
+            let Some(folder) = folder else {
+                return Ok(None);
+            };
             folder.into_path().map_err(|_| SAVE)?.join(&name)
         } else {
             let file = dialog
@@ -521,25 +553,36 @@ mod tests {
     #[tokio::test]
     async fn delayed_exports_cannot_commit_after_logout_or_relogin() {
         let root = tempfile::tempdir().unwrap();
-        let db = crate::database::Database::open_desktop(root.path()).await.unwrap();
+        let db = crate::database::Database::open_desktop(root.path())
+            .await
+            .unwrap();
         db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         let captured = db.pin().unwrap();
         db.switch_owner(None, 0).await.unwrap();
         db.switch_owner(Some("B"), u64::MAX).await.unwrap();
         let artwork = root.path().join("late.png");
         let target = artwork.clone();
-        assert!(finish_export(&captured, None, move || save_bytes(&target, "png", b"private"))
-            .await.is_err());
+        assert!(finish_export(&captured, None, move || save_bytes(
+            &target, "png", b"private"
+        ))
+        .await
+        .is_err());
         assert!(!artwork.exists());
         db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         let response = root.path().join("late.txt");
         let target = response.clone();
-        assert!(finish_export(&captured, None, move || save(&target, "txt", "private"))
-            .await.is_err());
+        assert!(
+            finish_export(&captured, None, move || save(&target, "txt", "private"))
+                .await
+                .is_err()
+        );
         assert!(!response.exists());
         let target = response.clone();
-        finish_export(&db.pin().unwrap(), None, move || save(&target, "txt", "approved"))
-            .await.unwrap();
+        finish_export(&db.pin().unwrap(), None, move || {
+            save(&target, "txt", "approved")
+        })
+        .await
+        .unwrap();
         assert_eq!(std::fs::read_to_string(response).unwrap(), "approved");
         db.close().await;
     }
@@ -547,33 +590,70 @@ mod tests {
     #[tokio::test]
     async fn artwork_export_rechecks_the_saved_source_before_writing() {
         let root = tempfile::tempdir().unwrap();
-        let db = crate::database::Database::open_desktop(root.path()).await.unwrap();
-        db.switch_owner(Some("artwork-test"), u64::MAX).await.unwrap();
+        let db = crate::database::Database::open_desktop(root.path())
+            .await
+            .unwrap();
+        db.switch_owner(Some("artwork-test"), u64::MAX)
+            .await
+            .unwrap();
         let owner = db.pin().unwrap();
-        let project = owner.create_design("Test image".into(), "".into(), "images".into())
-            .await.unwrap();
+        let project = owner
+            .create_design("Test image".into(), "".into(), "images".into())
+            .await
+            .unwrap();
         let path = root.path().join("pending.owimage");
         let target = path.clone();
-        let old = ArtworkSource { id: project.info.id.clone(), revision: project.revision, restore_id: None, editor: None };
-        let saved = owner.save_design(project.info.id, project.revision, project.document)
-            .await.unwrap();
-        assert!(finish_export(&owner, Some(old), move || save_bytes(&target, "owimage", b"stale"))
-            .await.unwrap_err().contains("artwork changed"));
+        let old = ArtworkSource {
+            id: project.info.id.clone(),
+            revision: project.revision,
+            restore_id: None,
+            editor: None,
+        };
+        let saved = owner
+            .save_design(project.info.id, project.revision, project.document)
+            .await
+            .unwrap();
+        assert!(finish_export(&owner, Some(old), move || save_bytes(
+            &target, "owimage", b"stale"
+        ))
+        .await
+        .unwrap_err()
+        .contains("artwork changed"));
         assert!(!path.exists());
 
         owner.call(|c| {
             c.execute("INSERT INTO application_settings(id,value) VALUES('restore-origin:v1','new-restore')", [])?;
             Ok(())
         }).await.unwrap();
-        let prior_restore = ArtworkSource { id: saved.info.id.clone(), revision: saved.revision, restore_id: None, editor: None };
+        let prior_restore = ArtworkSource {
+            id: saved.info.id.clone(),
+            revision: saved.revision,
+            restore_id: None,
+            editor: None,
+        };
         let target = path.clone();
-        assert!(finish_export(&owner, Some(prior_restore), move || save_bytes(&target, "owimage", b"old restore"))
-            .await.is_err());
+        assert!(
+            finish_export(&owner, Some(prior_restore), move || save_bytes(
+                &target,
+                "owimage",
+                b"old restore"
+            ))
+            .await
+            .is_err()
+        );
         assert!(!path.exists());
-        let current = ArtworkSource { id: saved.info.id, revision: saved.revision, restore_id: Some("new-restore".into()), editor: None };
+        let current = ArtworkSource {
+            id: saved.info.id,
+            revision: saved.revision,
+            restore_id: Some("new-restore".into()),
+            editor: None,
+        };
         let target = path.clone();
-        finish_export(&owner, Some(current), move || save_bytes(&target, "owimage", b"saved"))
-            .await.unwrap();
+        finish_export(&owner, Some(current), move || {
+            save_bytes(&target, "owimage", b"saved")
+        })
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"saved");
         db.close().await;
     }
@@ -581,29 +661,48 @@ mod tests {
     #[tokio::test]
     async fn editor_copies_require_the_saved_workspace_and_preserve_existing_files() {
         let dir = tempfile::tempdir().unwrap();
-        let db = crate::database::Database::open_desktop(dir.path()).await.unwrap();
-        db.switch_owner(Some("saved-fixture"), u64::MAX).await.unwrap();
+        let db = crate::database::Database::open_desktop(dir.path())
+            .await
+            .unwrap();
+        db.switch_owner(Some("saved-fixture"), u64::MAX)
+            .await
+            .unwrap();
         let owner = db.pin().unwrap();
         for (editor, extension) in [("ui-ux", "studio"), ("video", "mp4")] {
-            let project = owner.create_design("Export fixture".into(), "".into(), editor.into())
-                .await.unwrap();
+            let project = owner
+                .create_design("Export fixture".into(), "".into(), editor.into())
+                .await
+                .unwrap();
             let path = dir.path().join(format!("approved.{extension}"));
             let source = ArtworkSource {
-                id: project.info.id, revision: project.revision, restore_id: None,
+                id: project.info.id,
+                revision: project.revision,
+                restore_id: None,
                 editor: Some(editor.into()),
             };
             let mut foreign = source.clone();
             foreign.editor = Some("images".into());
             let target = path.clone();
-            assert!(finish_export(&owner, Some(foreign), move || save_bytes(&target, extension, b"wrong"))
-                .await.is_err());
+            assert!(finish_export(&owner, Some(foreign), move || save_bytes(
+                &target, extension, b"wrong"
+            ))
+            .await
+            .is_err());
             assert!(!path.exists());
             let target = path.clone();
-            finish_export(&owner, Some(source.clone()), move || save_bytes(&target, extension, b"approved"))
-                .await.unwrap();
+            finish_export(&owner, Some(source.clone()), move || {
+                save_bytes(&target, extension, b"approved")
+            })
+            .await
+            .unwrap();
             let target = path.clone();
-            assert!(finish_export(&owner, Some(source), move || save_bytes(&target, extension, b"replacement"))
-                .await.is_err());
+            assert!(finish_export(&owner, Some(source), move || save_bytes(
+                &target,
+                extension,
+                b"replacement"
+            ))
+            .await
+            .is_err());
             assert_eq!(std::fs::read(path).unwrap(), b"approved");
         }
         db.close().await;

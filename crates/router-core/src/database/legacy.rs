@@ -373,7 +373,9 @@ mod timestamp_tests {
         let invalid = import_with_inventory(&db, &path, &hash, false, Some("bad".into())).await;
         assert_eq!(invalid.unwrap_err().code, "IMPORT_INVENTORY");
         let editor = "a".repeat(64);
-        let report = import_with_inventory(&db, &path, &hash, false, Some(editor.clone())).await.unwrap();
+        let report = import_with_inventory(&db, &path, &hash, false, Some(editor.clone()))
+            .await
+            .unwrap();
         assert_eq!(report.imported_messages, 1);
         let events = journal_events(Path::new(&report.journal));
         assert_eq!(
@@ -628,13 +630,19 @@ pub async fn import_with_inventory(
     preferences: bool,
     editor_sha256: Option<String>,
 ) -> Result<ImportReport> {
-    if editor_sha256.as_ref().is_some_and(|hash| {
-        hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-    }) {
-        return Err(AppError::new("IMPORT_INVENTORY", "The editor inventory checksum is invalid."));
+    if editor_sha256
+        .as_ref()
+        .is_some_and(|hash| hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(AppError::new(
+            "IMPORT_INVENTORY",
+            "The editor inventory checksum is invalid.",
+        ));
     }
     let owner = db.pin()?;
-    if !owner.has_access() { return Err(super::unavailable()); }
+    if !owner.has_access() {
+        return Err(super::unavailable());
+    }
     let db = &owner;
     let p = preview(db, path).await?;
     if p.restore {

@@ -918,7 +918,12 @@ state.db.save_message(&message).await?;send("snapshot",serde_json::to_value(&mes
 }
 Err(last_error.unwrap_or_else(||AppError::new("NO_PROVIDER", "No other connected model is available. Refresh your accounts or retry later.")))
 }).await;
-    if result.is_ok() && !token.is_cancelled() && !assistant.as_ref().is_some_and(|m| m.status == "confirmation") {
+    if result.is_ok()
+        && !token.is_cancelled()
+        && !assistant
+            .as_ref()
+            .is_some_and(|m| m.status == "confirmation")
+    {
         let next = continue_code(
             state,
             &input,
@@ -993,7 +998,10 @@ async fn continue_code(
         return Ok(None);
     };
     if !state.db.has_access() && !matches!(request.tool, ApplicationTool::RequestUserInput { .. }) {
-        return Err(AppError::new("LOGIN_REQUIRED", "Sign in to use agent actions."));
+        return Err(AppError::new(
+            "LOGIN_REQUIRED",
+            "Sign in to use agent actions.",
+        ));
     }
     let title = match &request.tool {
         ApplicationTool::DiscoverActions {} => "Discover available actions".into(),
@@ -1455,7 +1463,9 @@ mod tests {
     #[tokio::test]
     async fn window_can_reattach_before_the_streaming_loop_starts() {
         let root = tempfile::tempdir().unwrap();
-        let db = crate::database::Database::open_desktop(root.path()).await.unwrap();
+        let db = crate::database::Database::open_desktop(root.path())
+            .await
+            .unwrap();
         db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         let conversation = db.create_conversation(None).await.unwrap();
         let message = db
@@ -1498,16 +1508,24 @@ mod tests {
             assert!(events.iter().any(|event| event.kind == "progress"));
         }
         let cancel = CancellationToken::new();
-        state.active.lock().unwrap().insert("preparing-job".into(), cancel.clone());
+        state
+            .active
+            .lock()
+            .unwrap()
+            .insert("preparing-job".into(), cancel.clone());
         assert_eq!(state.active_chats().unwrap().len(), 1);
         db.switch_owner(Some("B"), u64::MAX).await.unwrap();
         assert!(state.active_chats().unwrap().is_empty());
         assert!(!state.cancel("preparing-job").unwrap());
         assert!(!cancel.is_cancelled());
-        assert!(!attach(&state, "preparing-job", Arc::new(|_| {})).await.unwrap());
+        assert!(!attach(&state, "preparing-job", Arc::new(|_| {}))
+            .await
+            .unwrap());
         db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         assert!(state.active_chats().unwrap().is_empty());
-        assert!(!attach(&state, "preparing-job", Arc::new(|_| {})).await.unwrap());
+        assert!(!attach(&state, "preparing-job", Arc::new(|_| {}))
+            .await
+            .unwrap());
         // A failure before streaming closes preparation too. A later observer
         // must refresh the final database state instead of waiting for frames.
         let target = state

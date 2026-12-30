@@ -469,30 +469,48 @@ pub fn validate(document: &Value) -> Result<()> {
     if let Some(delivery) = document.get("videoDelivery") {
         let seconds = delivery["durationSeconds"].as_u64().unwrap_or(0);
         let cue_value = delivery.get("captionCues");
-        if !delivery.as_object().is_some_and(|fields| fields.len() == 5 + usize::from(cue_value.is_some())) ||
-            !(1..=3600).contains(&seconds) ||
-            !matches!(delivery["aspectRatio"].as_str(), Some("16:9" | "9:16" | "1:1")) ||
-            !matches!(delivery["frameRate"].as_u64(), Some(24 | 25 | 30 | 50 | 60)) ||
-            !matches!(delivery["audio"].as_str(), Some("source" | "silent")) ||
-            !matches!(delivery["captions"].as_str(), Some("none" | "approved-transcript" | "needs-transcript"))
+        if !delivery
+            .as_object()
+            .is_some_and(|fields| fields.len() == 5 + usize::from(cue_value.is_some()))
+            || !(1..=3600).contains(&seconds)
+            || !matches!(
+                delivery["aspectRatio"].as_str(),
+                Some("16:9" | "9:16" | "1:1")
+            )
+            || !matches!(delivery["frameRate"].as_u64(), Some(24 | 25 | 30 | 50 | 60))
+            || !matches!(delivery["audio"].as_str(), Some("source" | "silent"))
+            || !matches!(
+                delivery["captions"].as_str(),
+                Some("none" | "approved-transcript" | "needs-transcript")
+            )
         {
             return Err(invalid("Invalid video delivery requirements."));
         }
         if let Some(cues) = cue_value {
-            let cues = cues.as_array().filter(|values| (1..=200).contains(&values.len()))
+            let cues = cues
+                .as_array()
+                .filter(|values| (1..=200).contains(&values.len()))
                 .ok_or_else(|| invalid("Invalid approved video captions."))?;
             if delivery["captions"] != "approved-transcript" {
-                return Err(invalid("Approve the transcript before adding expected cues."));
+                return Err(invalid(
+                    "Approve the transcript before adding expected cues.",
+                ));
             }
             let mut previous = 0;
             for cue in cues {
                 let start = cue["start"].as_u64().unwrap_or(u64::MAX);
                 let end = cue["end"].as_u64().unwrap_or(0);
-                if start < previous || end <= start || end > seconds * 1000 ||
-                    !cue.as_object().is_some_and(|fields| fields.len() == 3) ||
-                    !cue["text"].as_str().is_some_and(|text| text.chars().count() <= 4000)
+                if start < previous
+                    || end <= start
+                    || end > seconds * 1000
+                    || !cue.as_object().is_some_and(|fields| fields.len() == 3)
+                    || !cue["text"]
+                        .as_str()
+                        .is_some_and(|text| text.chars().count() <= 4000)
                 {
-                    return Err(invalid("Keep approved caption cues within the requested video duration."));
+                    return Err(invalid(
+                        "Keep approved caption cues within the requested video duration.",
+                    ));
                 }
                 previous = start;
             }

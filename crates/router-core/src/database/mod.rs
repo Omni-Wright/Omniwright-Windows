@@ -290,7 +290,9 @@ impl Database {
         // a window reset or a delayed worker can run during the handoff.
         if let Ok(slot) = self.connection.read() {
             if let Some(store) = slot.as_ref() {
-                store.active.store(false, std::sync::atomic::Ordering::Release);
+                store
+                    .active
+                    .store(false, std::sync::atomic::Ordering::Release);
             }
         }
         if let Ok(mut generation) = self.session_generation.write() {
@@ -317,7 +319,13 @@ impl Database {
         if self.profile.is_none() {
             return Ok(None);
         }
-        Ok(Some(store.path.parent().ok_or_else(unavailable)?.join("providers")))
+        Ok(Some(
+            store
+                .path
+                .parent()
+                .ok_or_else(unavailable)?
+                .join("providers"),
+        ))
     }
 
     pub fn has_legacy_store(&self) -> bool {
@@ -1064,7 +1072,10 @@ mod cache_tests {
         let db = Database::open_desktop(root.path()).await.unwrap();
         let guest = db.pin().unwrap();
         db.revoke_access();
-        assert!(!guest.is_open(), "revoked guest stayed open during teardown");
+        assert!(
+            !guest.is_open(),
+            "revoked guest stayed open during teardown"
+        );
         db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         assert!(!guest.has_access());
         let former = db.pin().unwrap();
