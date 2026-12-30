@@ -7,6 +7,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
 }
 
 . "$PSScriptRoot/qa-profile-cleanup.ps1"
+Add-Type -Path "$PSScriptRoot/WindowsQaSession.cs"
 
 # WebView2 rejects SYSTEM. Give the current-user installer a real HKCU and profile.
 $name = 'owqa' + [guid]::NewGuid().ToString('N').Substring(0,12)
@@ -47,10 +48,9 @@ try {
         $pipe = [IO.Pipes.NamedPipeServerStream]::new($name, 'Out', 1, 'Byte', 'Asynchronous', 4096, 4096, $acl)
         $pending = $pipe.BeginWaitForConnection($null, $null)
     }
-    $action = New-ScheduledTaskAction -Execute (Get-Command pwsh.exe).Source -WorkingDirectory (Get-Location).Path -Argument $arguments
-    Register-ScheduledTask -TaskName $name -Action $action -User "$env:COMPUTERNAME\$name" -Password $password -RunLevel Limited | Out-Null
+    $session = [WindowsQaSession]::new()
     try {
-        Start-ScheduledTask -TaskName $name
+        $session.Start($name, $sid, $password, (Get-Command pwsh.exe).Source, $arguments, (Get-Location).Path)
         if ($pipe) {
             if (!$pending.AsyncWaitHandle.WaitOne(60000)) { throw 'QA identity handoff timed out' }
             $pipe.EndWaitForConnection($pending)
@@ -62,22 +62,13 @@ try {
                 $qa = $null
             }
         }
-        $deadline = (Get-Date).AddMinutes($(if ($Preflight) { 2 } else { 15 }))
-        do {
-            Start-Sleep -Seconds 2
-            $task = Get-ScheduledTask -TaskName $name
-            $info = Get-ScheduledTaskInfo -TaskName $name
-            if ((Get-Date) -gt $deadline) {
-                throw "Installed desktop checks timed out. State $($task.State), task result $($info.LastTaskResult)"
-            }
-        } while ($task.State -in 'Running','Queued' -or $info.LastTaskResult -eq 267011)
-        if ($info.LastTaskResult -ne 0 -or !(Test-Path -LiteralPath $log) -or
+        $result = $session.Wait($(if ($Preflight) { 120000 } else { 900000 }))
+        if ($result -ne 0 -or !(Test-Path -LiteralPath $log) -or
             (!$Preflight -and !(Test-Path -LiteralPath 'artifacts/module-native/result.json'))) {
-            throw "Installed desktop checks failed with task result $($info.LastTaskResult)"
+            throw "Installed desktop checks failed with exit code $result"
         }
     } finally {
-        Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $name -Confirm:$false
+        $session.Dispose()
     }
 } finally {
     if ($pipe) { $pipe.Dispose() }

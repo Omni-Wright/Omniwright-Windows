@@ -1,5 +1,15 @@
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/qa-profile-cleanup.ps1"
+Add-Type -Path "$PSScriptRoot/WindowsQaSession.cs"
+$session = [WindowsQaSession]::new()
+try {
+    $session.Start('outside', '', '', '', '', '')
+    throw 'Expected disposable account restriction'
+} catch {
+    if ($_.Exception.GetBaseException().Message -ne 'Expected an isolated QA account') { throw }
+} finally {
+    $session.Dispose()
+}
 
 $fixture = [pscustomobject]@{Name='owqa000000000001'; SID=[pscustomobject]@{Value='qa-sid'}}
 function Get-LocalUser($SID) { $fixture }
