@@ -371,6 +371,59 @@ it.each(["omniwright_session_expired", "omniwright_owner_changed"])(
   },
 );
 
+it.each(["omniwright_session_expired", "omniwright_owner_changed"])(
+  "closes local extensions immediately on %s",
+  async (event) => {
+    cleanup();
+    history.replaceState(null, "", "#/settings/plugins");
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: () => ({
+        matches: false,
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    });
+    const identity = {
+      id: "A",
+      email: "a@example.org",
+      storageKey: "store-A",
+      generation: "A-1",
+      expiresAt: 4102444800,
+    };
+    mock.account.mockResolvedValue(identity);
+    mock.call.mockResolvedValue([]);
+    try {
+      render(App);
+      expect(await screen.findByText("Local extensions")).toBeVisible();
+      expect(screen.getByRole("link", { name: "Plugins" })).toBeVisible();
+      mock.account.mockResolvedValueOnce(null);
+      const transition = mock.listeners.get(event)!({
+        payload: identity.generation,
+      });
+      expect(screen.queryByText("Local extensions")).toBeNull();
+      expect(screen.queryByRole("link", { name: "Plugins" })).toBeNull();
+      expect(
+        screen.getByRole("dialog", {
+          name: "Session expired. Sign in to continue.",
+        }),
+      ).toBeVisible();
+      await transition;
+      if (event === "omniwright_owner_changed") {
+        expect(location.hash).toBe("#/");
+        expect(screen.queryByText("Local extensions")).toBeNull();
+      }
+    } finally {
+      cleanup();
+      mock.account.mockResolvedValue({
+        id: "member",
+        email: "member@example.org",
+        expiresAt: 4102444800,
+      });
+    }
+  },
+);
+
 it("keeps Settings navigation available when the Chat sidebar is collapsed", async () => {
   location.hash = "#/";
   localStorage.setItem(

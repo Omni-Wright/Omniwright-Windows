@@ -77,6 +77,8 @@ it.each([
   "/images",
   "/video",
   "/plugins",
+  "/extensions",
+  "/settings/extensions",
   "/settings/providers/api",
   "/settings/providers/api/new",
   "/settings/orchestrators",
@@ -86,13 +88,16 @@ it.each([
   "/tasks?task=previous-owner",
   "/design",
 ])("requires a login before mounting %s", async (path) => {
-  location.hash = "#" + path;
+  history.replaceState(null, "", "#" + path);
   render(App);
   expect(
     await screen.findByRole("heading", { name: "Sign in to Omniwright" }),
   ).toBeVisible();
   expect(screen.queryByText("Editor mounted")).toBeNull();
   expect(screen.queryByText("Settings mounted")).toBeNull();
+  expect(screen.queryByText("Local extensions")).toBeNull();
+  expect(screen.queryByRole("link", { name: "Plugins" })).toBeNull();
+  expect(call).not.toHaveBeenCalledWith("desktop_modules");
   expect(call).not.toHaveBeenCalledWith("code_session_index");
   fireEvent.click(screen.getByRole("button", { name: "Continue as guest" }));
   expect(location.hash).toBe("#/");

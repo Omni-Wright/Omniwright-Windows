@@ -64,6 +64,7 @@ export type PluginUpdate = {
 };
 export type ModuleProgress = { phase: string; received: number; total: number };
 const [statuses, setStatuses] = createSignal<ModuleStatus[]>();
+export const clearModules = () => setStatuses(undefined);
 export const modulesLoaded = () => statuses() !== undefined;
 export const moduleStatus = (id: ModuleId) =>
   statuses()?.find((row) => row.id === id);
@@ -84,9 +85,9 @@ export const moduleForKind = (kind: string): ModuleId =>
     : ["images", "pixel-graphics", "vector-graphics"].includes(kind)
       ? "image"
       : "uiux";
-export async function refreshModules() {
+export async function refreshModules(request = call) {
   if (!isTauri()) return;
-  setStatuses(await call("desktop_modules"));
+  setStatuses(await request("desktop_modules"));
 }
 export function ModuleGate(props: { id: ModuleId; children: JSX.Element }) {
   return (

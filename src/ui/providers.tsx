@@ -234,23 +234,26 @@ export function Providers(props: ProvidersProps) {
       setCancelling(false);
     }
   }
-  async function install(ids: string[]) {
+  async function install(id: string, version: string) {
     await run("install", async () => {
-      const results = await installProviders(ids, (progress) =>
-        setDownloads((value) => ({
-          active: true,
-          items: [
-            ...value.items.filter((p) => p.provider !== progress.provider),
-            progress,
-          ],
-        })),
+      const results = await installProviders(
+        [id],
+        (progress) =>
+          setDownloads((value) => ({
+            active: true,
+            items: [
+              ...value.items.filter((p) => p.provider !== progress.provider),
+              progress,
+            ],
+          })),
+        { [id]: version },
       );
       const failed = results.filter((r) => !r.installed);
       if (failed.length)
         throw new Error(
           failed.map((r) => `${names[r.provider]}: ${r.error}`).join(" "),
         );
-      return `${results.length === 1 ? names[results[0].provider] : `${results.length} providers`} installed. Sign in to continue.`;
+      return `${names[id]} ${version} is ready.`;
     });
   }
   const [live, setLive] = createSignal<string[]>([]);
@@ -490,7 +493,30 @@ export function Providers(props: ProvidersProps) {
                   rows[0]
                 );
               };
-              const offer = () => offers().find((p) => p.id === id);
+              const versions = () => offers().filter((p) => p.id === id);
+              const activeVersion = () => versions().find((p) => p.installed);
+              const [chosenVersion, chooseVersion] = createSignal<string>();
+              const offer = () =>
+                versions().find((p) => p.version === chosenVersion()) ??
+                activeVersion() ??
+                versions()[0];
+              const checkUpdates = () =>
+                run(`${id}:updates`, async () => {
+                  const rows = await call("check_provider_updates", {
+                    provider: id,
+                  });
+                  setOffers((all) => [
+                    ...all.filter((p) => p.id !== id),
+                    ...rows,
+                  ]);
+                  const latest = rows[0];
+                  if (!latest) return "No compatible versions were found.";
+                  chooseVersion(latest.version);
+                  if (latest.installed) return `${names[id]} is up to date.`;
+                  return activeVersion()
+                    ? `${names[id]} ${latest.version} is available.`
+                    : `Choose a version of ${names[id]} to install.`;
+                });
               return (
                 <Show when={provider()}>
                   <section
@@ -539,42 +565,79 @@ export function Providers(props: ProvidersProps) {
                       </Show>
                     </div>
                     <p class="connection-detail">{provider()!.detail}</p>
-                    <Show when={!provider()!.installed && offer()}>
-                      <p class="provider-help">
-                        v{offer()!.version}
-                        {offer()!.downloadBytes
-                          ? ` / ${size(offer()!.downloadBytes!)} download`
-                          : ""}
-                      </p>
-                      <div class="button-row">
-                        <button
-                          class="button button-outline button-small"
-                          disabled={busy()}
-                          onClick={() => void install([id])}
-                        >
-                          Install {names[id]}
-                        </button>
-                        <button
-                          class="button button-ghost button-small"
-                          disabled={busy()}
-                          onClick={() =>
-                            void call("open_external", {
-                              url:
-                                id === "openai"
-                                  ? "https://github.com/openai/codex"
-                                  : id === "google"
-                                    ? "https://antigravity.google/docs/install?tab=cli"
-                                    : "https://code.claude.com/docs/en/setup",
-                            }).catch((error) =>
-                              setNotice({
-                                error: true,
-                                text: errorMessage(error),
-                              }),
-                            )
-                          }
-                        >
-                          Official website
-                        </button>
+                    <Show when={id !== "acp" && offer()}>
+                      <div class="provider-version-controls">
+                        <label class="provider-version-field">
+                          <span>{names[id]} version</span>
+                          <select
+                            value={offer()!.version}
+                            disabled={busy()}
+                            onChange={(event) =>
+                              chooseVersion(event.currentTarget.value)
+                            }
+                          >
+                            <For each={versions()}>
+                              {(row) => (
+                                <option
+                                  value={row.version}
+                                  selected={row.version === offer()?.version}
+                                >
+                                  {row.version}
+                                  {row.installed ? " (installed)" : ""}
+                                </option>
+                              )}
+                            </For>
+                          </select>
+                        </label>
+                        <div class="button-row">
+                          <button
+                            class="button button-outline button-small"
+                            disabled={busy()}
+                            onClick={() => void checkUpdates()}
+                          >
+                            {pending() === `${id}:updates`
+                              ? "Checking..."
+                              : "Check for updates"}
+                          </button>
+                          <button
+                            class="button button-outline button-small"
+                            disabled={busy() || offer()!.installed}
+                            onClick={() => void install(id, offer()!.version)}
+                          >
+                            {activeVersion()
+                              ? "Use selected version"
+                              : `Install ${names[id]}`}
+                          </button>
+                          <button
+                            class="button button-ghost button-small"
+                            disabled={busy()}
+                            onClick={() =>
+                              void call("open_external", {
+                                url:
+                                  id === "openai"
+                                    ? "https://github.com/openai/codex"
+                                    : id === "google"
+                                      ? "https://antigravity.google/docs/install?tab=cli"
+                                      : "https://code.claude.com/docs/en/setup",
+                              }).catch((error) =>
+                                setNotice({
+                                  error: true,
+                                  text: errorMessage(error),
+                                }),
+                              )
+                            }
+                          >
+                            Official website
+                          </button>
+                        </div>
+                        <p class="provider-help">
+                          {activeVersion()
+                            ? `In use ${activeVersion()!.version}`
+                            : "No version installed"}
+                          {offer()!.downloadBytes && !offer()!.installed
+                            ? ` · ${size(offer()!.downloadBytes!)} download`
+                            : ""}
+                        </p>
                       </div>
                     </Show>
                     <Show when={provider()!.installed && id !== "acp"}>

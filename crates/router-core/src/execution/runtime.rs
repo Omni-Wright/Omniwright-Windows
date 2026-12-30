@@ -1,4 +1,5 @@
 //! App-owned provider distributions and profiles. No host CLI discovery in the desktop app.
+use super::runtime_releases::{discover, version_key};
 use crate::core::errors::{AppError, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -44,6 +45,7 @@ pub struct RuntimeLayout {
     root: PathBuf,
     data: RwLock<PathBuf>,
     providers: Vec<RuntimePackage>,
+    releases: RwLock<Vec<RuntimePackage>>,
 }
 static MANAGED: OnceLock<RuntimeLayout> = OnceLock::new();
 
@@ -120,10 +122,13 @@ impl RuntimeLayout {
             root,
             data: RwLock::new(data),
             providers: manifest.providers,
+            releases: RwLock::new(Vec::new()),
         })
     }
     pub fn binary(&self, id: &str) -> Option<PathBuf> {
-        let provider = self.providers.iter().find(|p| p.id == id)?;
+        self.installed(&self.active(id)?)
+    }
+    pub(super) fn installed(&self, provider: &RuntimePackage) -> Option<PathBuf> {
         let installed = self.install_dir(provider);
         let marker = fs::read(installed.join("installed.json")).ok()?;
         if marker.len() > 4096 {
@@ -135,6 +140,71 @@ impl RuntimeLayout {
         }
         let path = installed.join(&provider.entry);
         path.is_file().then_some(path)
+    }
+    fn selected(&self, base: &RuntimePackage) -> Option<RuntimePackage> {
+        let file = self.home().join(format!("runtime-{}.json", base.id));
+        Self::read_recipe(&file, base)
+    }
+    fn read_recipe(file: &Path, base: &RuntimePackage) -> Option<RuntimePackage> {
+        if fs::metadata(&file).ok()?.len() > 4096 {
+            return None;
+        }
+        let package: RuntimePackage = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+        if package.id != base.id
+            || package.entry != base.entry
+            || crate::execution::install::validate_source(&package).is_err()
+        {
+            return None;
+        }
+        Some(package)
+    }
+    fn active(&self, id: &str) -> Option<RuntimePackage> {
+        let base = self.providers.iter().find(|p| p.id == id)?;
+        self.selected(base).or_else(|| Some(base.clone()))
+    }
+    pub(super) fn activate(&self, home: &Path, package: &RuntimePackage) -> Result<()> {
+        fs::create_dir_all(home)?;
+        let mut file = tempfile::NamedTempFile::new_in(home)?;
+        serde_json::to_writer(file.as_file_mut(), package)?;
+        file.as_file_mut().sync_all()?;
+        file.persist(home.join(format!("runtime-{}.json", package.id)))
+            .map_err(|e| e.error)?;
+        Ok(())
+    }
+    fn choices(&self) -> Vec<RuntimePackage> {
+        let releases = self.releases.read().unwrap_or_else(|e| e.into_inner());
+        let mut rows = self.providers.clone();
+        let installed = self.providers.iter().flat_map(|base| {
+            fs::read_dir(self.root.join(&base.id))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(move |dir| {
+                    let package = Self::read_recipe(&dir.path().join("release.json"), base)?;
+                    (dir.file_name() == package.version.as_str()
+                        && self.installed(&package).is_some())
+                    .then_some(package)
+                })
+        });
+        for candidate in self
+            .providers
+            .iter()
+            .filter_map(|base| self.selected(base))
+            .chain(installed)
+            .chain(releases.iter().cloned())
+        {
+            if !rows
+                .iter()
+                .any(|p| p.id == candidate.id && p.version == candidate.version)
+            {
+                rows.push(candidate);
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.id.cmp(&b.id)
+                .then_with(|| version_key(&b.version).cmp(&version_key(&a.version)))
+        });
+        rows
     }
     pub fn install_dir(&self, provider: &RuntimePackage) -> PathBuf {
         self.root.join(&provider.id).join(&provider.version)
@@ -385,18 +455,60 @@ pub fn layout() -> Result<&'static RuntimeLayout> {
 }
 pub fn offers() -> Result<Vec<RuntimeOffer>> {
     let layout = layout()?;
-    Ok(layout
+    let active = layout
         .providers
+        .iter()
+        .filter_map(|package| layout.active(&package.id))
+        .filter(|package| layout.installed(package).is_some())
+        .collect::<Vec<_>>();
+    Ok(layout
+        .choices()
         .iter()
         .map(|p| RuntimeOffer {
             id: p.id.clone(),
             name: p.name.clone(),
             version: p.version.clone(),
-            installed: layout.binary(&p.id).is_some(),
+            installed: active.iter().any(|current| {
+                current.id == p.id && current.version == p.version && current.digest == p.digest
+            }),
             download_bytes: p.download_bytes,
             source_url: p.url.clone(),
         })
         .collect())
+}
+pub async fn check_releases(provider: &str) -> Result<Vec<RuntimeOffer>> {
+    let base = recipe(provider)?;
+    let discovered = discover(&base).await?;
+    let mut releases = layout()?
+        .releases
+        .write()
+        .map_err(|_| AppError::new("RUNTIME_STATE", "Provider releases are unavailable."))?;
+    for package in discovered {
+        if !releases
+            .iter()
+            .any(|p| p.id == package.id && p.version == package.version)
+        {
+            releases.push(package);
+        }
+    }
+    drop(releases);
+    Ok(offers()?.into_iter().filter(|p| p.id == provider).collect())
+}
+pub(super) fn selection(id: &str, version: Option<&str>) -> Result<RuntimePackage> {
+    let layout = layout()?;
+    match version {
+        Some(version) => layout
+            .choices()
+            .into_iter()
+            .find(|p| p.id == id && p.version == version),
+        None => layout.active(id),
+    }
+    .ok_or_else(|| {
+        AppError::new(
+            "PROVIDER_SELECTION",
+            "Check releases and choose a listed provider version.",
+        )
+    })
 }
 pub fn recipe(provider: &str) -> Result<RuntimePackage> {
     layout()?
@@ -468,12 +580,7 @@ pub fn binary(provider: &str) -> Option<PathBuf> {
     MANAGED.get()?.binary(provider)
 }
 pub fn version(provider: &str) -> Option<String> {
-    MANAGED
-        .get()?
-        .providers
-        .iter()
-        .find(|p| p.id == provider)
-        .map(|p| p.version.clone())
+    MANAGED.get()?.active(provider).map(|p| p.version)
 }
 pub fn environment(binary: &Path, base: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
     match MANAGED.get() {
@@ -551,6 +658,45 @@ mod tests {
         )
         .unwrap();
         assert_eq!(layout.binary("openai"), Some(path));
+    }
+    #[test]
+    fn selected_version_survives_reopen_and_is_scoped_to_the_owner() {
+        let (root, layout) = layout();
+        let first_home = layout.home();
+        let other_home = root.path().join("another-owner");
+        let original = layout.providers.iter().find(|p| p.id == "openai").unwrap();
+        let next = RuntimePackage {
+            version: "0.180.1".into(),
+            url: original.url.replace(&original.version, "0.180.1"),
+            digest: "1".repeat(64),
+            ..original.clone()
+        };
+        let dir = layout.install_dir(&next);
+        let binary = dir.join(&next.entry);
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(&binary, b"runtime fixture").unwrap();
+        fs::write(
+            dir.join("installed.json"),
+            serde_json::to_vec(
+                &serde_json::json!({"version": next.version, "digest": next.digest}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        fs::write(dir.join("release.json"), serde_json::to_vec(&next).unwrap()).unwrap();
+        layout.activate(&first_home, &next).unwrap();
+        let reopened = RuntimeLayout::load(layout.root.clone(), first_home.clone()).unwrap();
+        assert_eq!(reopened.binary("openai"), Some(binary.clone()));
+        reopened.set_home(other_home).unwrap();
+        assert!(reopened.binary("openai").is_none());
+        assert!(reopened
+            .choices()
+            .iter()
+            .any(|p| p.id == "openai" && p.version == next.version));
+        reopened.set_home(first_home.clone()).unwrap();
+        reopened.activate(&first_home, original).unwrap();
+        assert_eq!(reopened.active("openai").unwrap().version, original.version);
+        assert_eq!(reopened.installed(&next), Some(binary));
     }
     #[test]
     fn provider_profiles_are_separate_and_defaults_do_not_overwrite_runtime_sign_in() {

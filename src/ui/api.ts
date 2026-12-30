@@ -854,6 +854,10 @@ export interface Commands {
     args?: never;
     result: import("../bindings").RuntimeOffer[];
   };
+  check_provider_updates: {
+    args: { provider: string };
+    result: import("../bindings").RuntimeOffer[];
+  };
   provider_install_status: {
     args?: never;
     result: import("../bindings").InstallSnapshot;
@@ -884,7 +888,10 @@ export interface Commands {
     args?: never;
     result: import("../bindings").ActiveChatInfo[];
   };
-  update_configuration: { args?: never; result: { configured: boolean } };
+  update_configuration: {
+    args?: never;
+    result: { configured: boolean; currentVersion: string };
+  };
   check_update: { args?: never; result: { version: string | null } };
   install_update: { args: { version: string }; result: void };
   get_settings: { args?: never; result: Settings };
@@ -993,11 +1000,13 @@ export interface Commands {
 export function installProviders(
   providers: string[],
   onProgress: (progress: import("../bindings").InstallProgress) => void,
+  versions?: Record<string, string>,
 ) {
   const channel = new Channel<import("../bindings").InstallProgress>();
   channel.onmessage = onProgress;
   return invoke<import("../bindings").InstallResult[]>("install_providers", {
     providers,
+    versions,
     onProgress: channel,
   });
 }

@@ -25,8 +25,33 @@ fn account_updated(
 }
 
 #[tauri::command]
-pub async fn provider_packages() -> Result<Vec<runtime::RuntimeOffer>> {
-    runtime::offers()
+pub async fn provider_packages(
+    state: crate::owner_state::OwnerState,
+) -> Result<Vec<runtime::RuntimeOffer>> {
+    accounts::within_owner(
+        &state.db,
+        accounts::AccountRef {
+            provider: "openai".into(),
+            id: "default".into(),
+        },
+        async { runtime::offers() },
+    )
+    .await
+}
+#[tauri::command]
+pub async fn check_provider_updates(
+    state: crate::owner_state::OwnerState,
+    provider: String,
+) -> Result<Vec<runtime::RuntimeOffer>> {
+    accounts::within_owner(
+        &state.db,
+        accounts::AccountRef {
+            provider: provider.clone(),
+            id: "default".into(),
+        },
+        runtime::check_releases(&provider),
+    )
+    .await
 }
 #[tauri::command]
 pub async fn provider_install_status() -> Result<install::InstallSnapshot> {
@@ -36,6 +61,7 @@ pub async fn provider_install_status() -> Result<install::InstallSnapshot> {
 pub async fn install_providers(
     state: crate::owner_state::OwnerState,
     providers: Vec<String>,
+    versions: Option<std::collections::HashMap<String, String>>,
     on_progress: tauri::ipc::Channel<install::InstallProgress>,
 ) -> Result<Vec<install::InstallResult>> {
     let _guard = state.reserve()?;
@@ -45,12 +71,21 @@ pub async fn install_providers(
         .lock()
         .map_err(|_| AppError::new("STATE", "Installation state unavailable."))?
         .insert("provider-install".into(), cancel.clone());
-    let result = install::install_selected(
-        providers,
-        cancel.clone(),
-        std::sync::Arc::new(move |event| {
-            let _ = on_progress.send(event);
-        }),
+    let provider = providers.first().cloned().unwrap_or_default();
+    let result = accounts::within_owner(
+        &state.db,
+        accounts::AccountRef {
+            provider,
+            id: "default".into(),
+        },
+        install::install_versions(
+            providers,
+            versions.unwrap_or_default(),
+            cancel.clone(),
+            std::sync::Arc::new(move |event| {
+                let _ = on_progress.send(event);
+            }),
+        ),
     )
     .await;
     cancel.cancel();

@@ -1296,6 +1296,20 @@ kbd {
   line-height: 1.6;
   margin: 10px 0;
 }
+.provider-version-controls {
+  display: grid;
+  gap: 8px;
+  padding-block: 14px;
+}
+.provider-version-field {
+  display: grid;
+  gap: 5px;
+  width: min(100%, 240px);
+  font-size: 12px;
+}
+.provider-version-controls .provider-help {
+  margin: 0;
+}
 .provider-key-row,
 .provider-model-row,
 .provider-operation {

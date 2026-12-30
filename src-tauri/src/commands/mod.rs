@@ -795,6 +795,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         crate::provider_commands::refresh_provider_account,
         crate::provider_commands::sign_out_provider_account,
         crate::provider_commands::provider_packages,
+        crate::provider_commands::check_provider_updates,
         crate::provider_commands::provider_install_status,
         crate::provider_commands::install_providers,
         crate::provider_commands::set_provider_enabled,

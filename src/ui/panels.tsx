@@ -10,6 +10,7 @@ export type ThemePreference = "system" | "light" | "dark";
 interface Props {
   guest?: boolean;
   beforeRestore?: () => Promise<void>;
+  beforeUpdate?: () => Promise<void>;
   onRestoreState?: (active: boolean) => void;
   onRestored?: () => void;
   theme: ThemePreference;
@@ -121,6 +122,9 @@ export default function Panels(props: Props) {
       </Match>
       <Match when={props.page === "/settings/theme"}>
         <ThemeSettings theme={props.theme} onTheme={props.onTheme} />
+      </Match>
+      <Match when={props.page === "/settings/updates"}>
+        <UpdateControls beforeUpdate={props.beforeUpdate} />
       </Match>
       <Match when={props.page === "/settings/preferences"}>
         <WorkspaceControls {...props} />
@@ -291,75 +295,129 @@ function WorkspaceControls(props: Props) {
               }
             />
           </section>
-          <UpdateControls />
         </Show>
       </div>
     </div>
   );
 }
 
-function UpdateControls() {
+function UpdateControls(props: { beforeUpdate?: () => Promise<void> }) {
   const call = ownerCall();
-  const [configured, setConfigured] = createSignal(false),
-    [version, setVersion] = createSignal<string | null>(null),
-    [notice, setNotice] = createSignal(""),
-    [busy, setBusy] = createSignal(false);
+  const [configuration, setConfiguration] = createSignal<{
+    configured: boolean;
+    currentVersion: string;
+  }>();
+  const [version, setVersion] = createSignal<string>();
+  const [notice, setNotice] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
   onMount(() => {
     void call("update_configuration")
-      .then((value) => setConfigured(value.configured))
-      .catch(() => {});
+      .then(setConfiguration)
+      .catch((error) => setNotice(errorMessage(error)));
   });
+
+  async function check() {
+    setVersion(undefined);
+    setBusy(true);
+    setNotice("Checking for updates...");
+    try {
+      const update = await call("check_update");
+      setVersion(update.version ?? undefined);
+      setNotice(
+        update.version
+          ? "Version " + update.version + " is available."
+          : "Omniwright is up to date.",
+      );
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function install(available: string) {
+    setBusy(true);
+    try {
+      await props.beforeUpdate?.();
+      await call("install_update", { version: available });
+    } catch (error) {
+      setNotice(errorMessage(error));
+      setVersion(undefined);
+      setBusy(false);
+    }
+  }
+
   return (
-    <Show when={configured()}>
-      <div class="setting-row">
-        <div>
-          <strong>Signed updates</strong>
-          <small>{notice() || "Check when you choose."}</small>
+    <div class="page-scroll">
+      <div class="settings-page">
+        <div class="page-heading">
+          <div>
+            <a class="back-link" href="#/settings">
+              Settings
+            </a>
+            <h1>Updates</h1>
+            <Show when={configuration()?.currentVersion}>
+              {(current) => <p>Installed version {current()}</p>}
+            </Show>
+          </div>
         </div>
-        <Show
-          when={version()}
-          fallback={
+        <section class="settings-section">
+          <h2>Omniwright desktop</h2>
+          <div class="button-row">
             <button
-              class="button button-outline button-small"
+              class="button button-outline"
               disabled={busy()}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  const update = await call("check_update");
-                  setVersion(update.version);
-                  setNotice(
-                    update.version
-                      ? `Version ${update.version} is available.`
-                      : "You are up to date.",
-                  );
-                } catch (error) {
-                  setNotice(errorMessage(error));
-                } finally {
-                  setBusy(false);
-                }
-              }}
+              onClick={() => void check()}
             >
               Check for updates
             </button>
-          }
-        >
-          <button
-            class="button button-primary button-small"
-            disabled={busy()}
-            onClick={async () => {
-              setBusy(true);
-              try {
-                await call("install_update", { version: version()! });
-              } catch (error) {
-                setNotice(errorMessage(error));
-                setBusy(false);
-              }
-            }}
-          >
-            Install {version()} & restart
-          </button>
-        </Show>
+            <Show when={version()}>
+              {(available) => (
+                <Show
+                  when={configuration()?.configured}
+                  fallback={
+                    <button
+                      class="button button-primary"
+                      onClick={() =>
+                        void call("open_external", {
+                          url: "https://omniwright.in/desktop/downloads",
+                        }).catch((error) => setNotice(errorMessage(error)))
+                      }
+                    >
+                      Open downloads
+                    </button>
+                  }
+                >
+                  <button
+                    class="button button-primary"
+                    disabled={busy()}
+                    onClick={() => void install(available())}
+                  >
+                    Install {available()} &amp; restart
+                  </button>
+                </Show>
+              )}
+            </Show>
+          </div>
+          <Show when={notice()}>
+            <p role="status">{notice()}</p>
+          </Show>
+        </section>
+        <section class="settings-section">
+          <h2>Provider updates</h2>
+          <ul>
+            <li>
+              <a href="#/settings/providers/openai">OpenAI Codex</a>
+            </li>
+            <li>
+              <a href="#/settings/providers/google">Antigravity</a>
+            </li>
+            <li>
+              <a href="#/settings/providers/claude">Claude Code</a>
+            </li>
+          </ul>
+        </section>
       </div>
-    </Show>
+    </div>
   );
 }

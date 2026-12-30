@@ -37,20 +37,28 @@ const settings = (): Settings => ({
   retryLimit: 1,
   windowWarmMinutes: 2,
 });
-function setup(page: string) {
+function setup(
+  page: string,
+  update?: { signed: boolean; beforeInstall: () => Promise<void> },
+) {
   mocks.call.mockReset();
   mocks.call.mockImplementation(async (command, args) =>
-    command === "save_settings"
-      ? args.settings
-      : command === "api_models_json"
-        ? JSON.stringify({ schemaVersion: 1, connections: [] })
-        : [],
+    command === "update_configuration"
+      ? { configured: update?.signed ?? false, currentVersion: "0.1.0" }
+      : command === "check_update"
+        ? { version: "0.2.0" }
+        : command === "save_settings"
+          ? args.settings
+          : command === "api_models_json"
+            ? JSON.stringify({ schemaVersion: 1, connections: [] })
+            : [],
   );
   return render(() => {
     const [value, setValue] = createSignal(settings());
     return (
       <Panels
         page={page}
+        beforeUpdate={update?.beforeInstall}
         theme="system"
         onTheme={() => {}}
         settings={value()}
@@ -66,6 +74,35 @@ function setup(page: string) {
     );
   });
 }
+it.each([false, true])(
+  "checks desktop releases and uses the appropriate update action (signed: %s)",
+  async (signed) => {
+    const beforeInstall = vi.fn(async () => {});
+    setup("/settings/updates", { signed, beforeInstall });
+    await screen.findByText("Installed version 0.1.0");
+    expect(mocks.call).not.toHaveBeenCalledWith("check_update");
+    fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
+    await screen.findByText("Version 0.2.0 is available.");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: signed ? "Install 0.2.0 & restart" : "Open downloads",
+      }),
+    );
+    if (signed) {
+      await waitFor(() =>
+        expect(mocks.call).toHaveBeenCalledWith("install_update", {
+          version: "0.2.0",
+        }),
+      );
+      expect(beforeInstall).toHaveBeenCalledOnce();
+    } else {
+      expect(mocks.call).toHaveBeenCalledWith("open_external", {
+        url: "https://omniwright.in/desktop/downloads",
+      });
+      expect(beforeInstall).not.toHaveBeenCalled();
+    }
+  },
+);
 describe("automatic settings", () => {
   it("exposes the API models page from the provider hub", async () => {
     setup("/settings/providers");

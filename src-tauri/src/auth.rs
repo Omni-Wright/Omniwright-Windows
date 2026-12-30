@@ -97,7 +97,6 @@ pub fn guest_command(command: &str) -> bool {
             | "auth_email"
             | "auth_code"
             | "auth_logout"
-            | "desktop_modules"
             | "release_window"
             | "window_state"
             | "hide_window"
@@ -111,6 +110,7 @@ pub fn guest_command(command: &str) -> bool {
             | "provider_connections"
             | "provider_accounts"
             | "provider_packages"
+            | "check_provider_updates"
             | "provider_install_status"
             | "install_providers"
             | "set_provider_enabled"
@@ -935,6 +935,10 @@ mod tests {
             "code_terminal_open",
             "code_workspace_import_png",
             "android_install",
+            "desktop_modules",
+            "agent_extension_connect",
+            "agent_extension_reply",
+            "module_check",
             "module_install",
             "module_remove",
             "plugin_hardware",

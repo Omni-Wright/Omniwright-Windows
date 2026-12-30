@@ -54,6 +54,7 @@ import {
   DesktopPlugins,
   ModuleGate,
   refreshModules,
+  clearModules,
   PluginLogo,
   inSidebar,
   moduleStatus,
@@ -72,6 +73,26 @@ type Persisted = {
   theme: ThemePreference;
   sidebarCollapsed: boolean;
   codeLayout?: CodeLayout;
+};
+const normalize = (path: string) => {
+  switch (path) {
+    case "/desktop":
+      return "/";
+    case "/settings/plugins":
+    case "/settings/extensions":
+    case "/extensions":
+      return "/plugins";
+    case "/settings/context":
+      return "/settings/preferences";
+    case "/connections":
+      return "/settings";
+    case "/memories":
+      return "/settings/memory";
+    case "/data":
+      return "/settings/data";
+    default:
+      return path;
+  }
 };
 function stored(): Persisted {
   try {
@@ -131,6 +152,16 @@ export function App() {
   createEffect(() => {
     if (isTauri() && member() && ownerGeneration()) connectExtensions(storageKey());
   });
+  createEffect(() => {
+    clearModules();
+    if (!member() || !ownerGeneration()) return;
+    const request = ownerCall();
+    let active = true;
+    onCleanup(() => (active = false));
+    void refreshModules(request).catch((error) => {
+      if (active) setNotice(errorMessage(error));
+    });
+  });
   let accountEpoch = 0;
   const tasksPage = () => page().split("?")[0] === "/tasks";
   const protectedPage = () =>
@@ -139,6 +170,7 @@ export function App() {
     !!workspaceFor(page()) ||
     page().startsWith("/settings/providers/api/") ||
     [
+      "/design",
       "/plugins",
       "/settings/providers/api",
       "/settings/orchestrators",
@@ -198,7 +230,6 @@ export function App() {
       setExpired(false);
       setNotice("");
     });
-    void refreshModules().catch((e) => setNotice(errorMessage(e)));
     void publishProviderSnapshot().catch((e) => setNotice(errorMessage(e)));
     void refreshChats();
     if (page() === "/settings/account") navigate("/");
@@ -379,7 +410,6 @@ export function App() {
     });
   });
   onMount(() => {
-    void refreshModules().catch((error) => setNotice(errorMessage(error)));
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<import("./api").NativeEvent>(
@@ -497,11 +527,7 @@ export function App() {
       initial.sidebarCollapsed,
     ),
     [activeChats, setActiveChats] = createSignal<string[]>([]),
-    [page, setPage] = createSignal(
-      location.hash.slice(1) === "/desktop"
-        ? "/"
-        : location.hash.slice(1) || "/",
-    ),
+    [page, setPage] = createSignal(normalize(location.hash.slice(1) || "/")),
     [mobile, setMobile] = createSignal(false),
     [activityOnly, setActivityOnly] = createSignal(false),
     [query, setQuery] = createSignal(""),
@@ -537,20 +563,6 @@ export function App() {
   let searchInput: HTMLInputElement | undefined;
   let searchVersion = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const normalize = (path: string) =>
-    path === "/desktop"
-      ? "/"
-      : path === "/settings/plugins"
-        ? "/plugins"
-        : path === "/settings/context"
-          ? "/settings/preferences"
-          : path === "/connections"
-            ? "/settings"
-            : path === "/memories"
-              ? "/settings/memory"
-              : path === "/data"
-                ? "/settings/data"
-                : path;
   const navigate = (path: string) => {
     path = normalize(path);
     location.hash = path;
@@ -572,6 +584,7 @@ export function App() {
   const isChatPage = () =>
     ["/", "/code", "/design"].includes(page()) || !!workspaceFor(page());
   createEffect(() => {
+    if (!member()) return;
     if (page() === "/design") {
       const first = editors.find((editor) => inSidebar(editor.id));
       if (!first && !modulesLoaded()) return;
@@ -1121,7 +1134,7 @@ export function App() {
         >
           <House size={20} />
         </button>
-        <Show when={inSidebar("code")}>
+        <Show when={member() && inSidebar("code")}>
           <a
             class="rail-control"
             classList={{ active: page() === "/code" }}
@@ -1137,7 +1150,7 @@ export function App() {
         </Show>
         <For each={editors}>
           {(editor) => (
-            <Show when={inSidebar(editor.id)}>
+            <Show when={member() && inSidebar(editor.id)}>
               <a
                 class="rail-control"
                 classList={{ active: page() === editor.path }}
@@ -1156,18 +1169,20 @@ export function App() {
             </Show>
           )}
         </For>
-        <a
-          class="rail-control"
-          classList={{ active: page() === "/plugins" }}
-          aria-current={page() === "/plugins" ? "page" : undefined}
-          href="#/plugins"
-          aria-label="Plugins"
-          title="Plugins"
-          onClick={followLink}
-        >
-          <Puzzle size={20} />
-          <span class="rail-label">Plugins</span>
-        </a>
+        <Show when={member()}>
+          <a
+            class="rail-control"
+            classList={{ active: page() === "/plugins" }}
+            aria-current={page() === "/plugins" ? "page" : undefined}
+            href="#/plugins"
+            aria-label="Plugins"
+            title="Plugins"
+            onClick={followLink}
+          >
+            <Puzzle size={20} />
+            <span class="rail-label">Plugins</span>
+          </a>
+        </Show>
         <a
           class="rail-control"
           classList={{ active: tasksPage() }}
@@ -1467,6 +1482,7 @@ export function App() {
                   ["/settings/theme", "Theme"],
                   ["/settings/memory", "Memory"],
                   ["/settings/preferences", "Preferences"],
+                  ["/settings/updates", "Updates"],
                   ["/settings/data", "Data & backups"],
                 ]}
               >
@@ -1857,6 +1873,7 @@ export function App() {
                 onRestored={() => location.reload()}
                 page={page()}
                 theme={theme()}
+                beforeUpdate={() => checkSavedWork("installing an update")}
                 onTheme={setTheme}
                 settings={settings()}
                 providers={providers()}

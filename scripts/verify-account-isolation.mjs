@@ -813,12 +813,16 @@ const observedDevice = [];
 async function checkDevice(owner, setTheme = false) {
   if (!deviceChecks) return;
   phase = "device controls for " + owner;
-  const modules = await invoke("desktop_modules");
-  assert.equal(modules.length, 4);
-  assert.deepEqual(modules.map(m => m.id).sort(), catalog.modules.map(m => m.id).sort());
-  assert(modules.every(m => m.installed && m.available && !m.pendingRestart));
-  if (!sharedModules) sharedModules = modules;
-  assert.deepEqual(modules, sharedModules);
+  if (owner === "G") {
+    await assert.rejects(invoke("desktop_modules"), /Sign in to Omniwright|LOGIN_REQUIRED/);
+  } else {
+    const modules = await invoke("desktop_modules");
+    assert.equal(modules.length, 4);
+    assert.deepEqual(modules.map(m => m.id).sort(), catalog.modules.map(m => m.id).sort());
+    assert(modules.every(m => m.installed && m.available && !m.pendingRestart));
+    if (!sharedModules) sharedModules = modules;
+    assert.deepEqual(modules, sharedModules);
+  }
   // Recheck each installed file against the catalog without unpacking or installing.
   verifyPluginFixture(join(base, profile, "modules", catalog.build), catalog, true);
   if (setTheme) {
@@ -970,6 +974,8 @@ async function verifyGuestAccess() {
     "save_orchestrators",
     "agent_extension_connect",
     "agent_extension_reply",
+    "desktop_modules",
+    "module_check",
     "agent_invoke",
     "agent_tasks",
     "agent_task_create",
@@ -1008,6 +1014,8 @@ async function verifyGuestAccess() {
     "video",
     "tasks",
     "plugins",
+    "settings/plugins",
+    "settings/extensions",
     "settings/providers/api",
     "settings/providers/api/new",
     "settings/orchestrators",

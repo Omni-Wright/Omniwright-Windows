@@ -1,9 +1,12 @@
 //! The public key and HTTPS endpoint are compiled into a signed release.
-//! Local builds do not load an updater or send background update requests.
+//! Manual checks also work without a signing key. Only signed builds install in-app.
 use crate::core::errors::{AppError, Result};
 #[tauri::command]
-pub async fn update_configuration() -> Result<serde_json::Value> {
-    Ok(serde_json::json!({"configured":cfg!(feature="signed-updater")}))
+pub async fn update_configuration(app: tauri::AppHandle) -> Result<serde_json::Value> {
+    Ok(serde_json::json!({
+        "configured": cfg!(feature="signed-updater"),
+        "currentVersion": app.package_info().version.to_string(),
+    }))
 }
 
 #[cfg(feature = "signed-updater")]
@@ -33,12 +36,67 @@ pub fn initialize(app: &tauri::AppHandle) -> std::result::Result<(), Box<dyn std
 #[cfg(feature = "signed-updater")]
 pub struct Pending(std::sync::Mutex<Option<tauri_plugin_updater::Update>>);
 
+#[cfg(not(feature = "signed-updater"))]
+async fn public_release(current: [u64; 3]) -> Result<serde_json::Value> {
+    const PRODUCT: &str = "windows";
+    let failed = || {
+        AppError::new(
+            "UPDATER",
+            "Could not check desktop releases. Try again later.",
+        )
+    };
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|_| failed())?;
+    let mut response = client
+        .get(format!("https://omniwright.in/api/v1/releases/{PRODUCT}"))
+        .send()
+        .await
+        .map_err(|_| failed())?;
+    if !response.status().is_success() {
+        return Err(failed());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| failed())? {
+        if bytes.len() + chunk.len() > 2_000_000 {
+            return Err(failed());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    let registry: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| failed())?;
+    if registry["product"] != PRODUCT {
+        return Err(failed());
+    }
+    let history = registry["history"].as_array().ok_or_else(failed)?;
+    let Some(release) = history.first() else {
+        return Err(AppError::new(
+            "UPDATER",
+            "No published desktop release is available.",
+        ));
+    };
+    let version = release["version"].as_str().ok_or_else(failed)?;
+    let parts = version
+        .split('.')
+        .map(str::parse::<u64>)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|_| failed())?;
+    let parts: [u64; 3] = parts.try_into().map_err(|_| failed())?;
+    Ok(serde_json::json!({"version": (parts > current).then_some(version)}))
+}
+
 #[tauri::command]
 pub async fn check_update(app: tauri::AppHandle) -> Result<serde_json::Value> {
     #[cfg(feature = "signed-updater")]
     {
         use tauri::Manager;
         use tauri_plugin_updater::UpdaterExt;
+        *app.state::<Pending>()
+            .0
+            .lock()
+            .map_err(|_| AppError::new("STATE", "Update state unavailable."))? = None;
         let update = app
             .updater()
             .map_err(|_| AppError::new("UPDATER", "Updater configuration is unavailable."))?
@@ -54,11 +112,8 @@ pub async fn check_update(app: tauri::AppHandle) -> Result<serde_json::Value> {
     }
     #[cfg(not(feature = "signed-updater"))]
     {
-        let _ = app;
-        Err(AppError::new(
-            "UPDATER_DISABLED",
-            "Signed updates are not configured for this local build.",
-        ))
+        let version = &app.package_info().version;
+        public_release([version.major, version.minor, version.patch]).await
     }
 }
 #[tauri::command]

@@ -619,6 +619,38 @@ describe("minimal account switcher", () => {
   );
 });
 
+it("lists compatible releases and installs only the version the user picks", async () => {
+  const current = packages.find((p) => p.id === "openai")!;
+  const versions = [
+    { ...current, version: "1.2.0", installed: false },
+    { ...current, version: "1.1.0", installed: false },
+    current,
+  ];
+  const original = mocks.call.getMockImplementation()!;
+  mocks.call.mockImplementation(async (command, args) => {
+    if (command !== "check_provider_updates") return original(command, args);
+    packages = [...versions, ...packages.filter((p) => p.id !== "openai")];
+    return structuredClone(versions);
+  });
+  setup("openai");
+  const card = provider("OpenAI Codex");
+  const select = await card.findByRole("combobox", {
+    name: "OpenAI Codex version",
+  });
+  expect(select).toHaveValue("1.0.0");
+  fireEvent.click(card.getByRole("button", { name: "Check for updates" }));
+  expect(await card.findByRole("option", { name: "1.1.0" })).toBeVisible();
+  await waitFor(() => expect(select).not.toBeDisabled());
+  expect(mocks.installProviders).not.toHaveBeenCalled();
+  fireEvent.change(select, { target: { value: "1.1.0" } });
+  fireEvent.click(card.getByRole("button", { name: "Use selected version" }));
+  expect(mocks.installProviders).toHaveBeenCalledWith(
+    ["openai"],
+    expect.any(Function),
+    { openai: "1.1.0" },
+  );
+});
+
 it("verifies only selected signed-in providers after an explicit click and continues past one error", async () => {
   accounts.push(accountFixture("openai", "spare", "Spare"));
   accounts[2].signedIn = false;

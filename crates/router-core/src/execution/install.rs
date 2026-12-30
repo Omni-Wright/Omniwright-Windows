@@ -1,7 +1,8 @@
-//! On-demand official runtime downloads. Only the shipped catalog can supply URLs.
+//! On-demand runtime downloads from the locked catalog and verified publisher metadata.
 use super::{
     runner,
     runtime::{self, RuntimePackage},
+    runtime_releases::{platform_path, version_key},
 };
 use crate::core::errors::{AppError, Result};
 use futures_util::StreamExt;
@@ -64,45 +65,63 @@ impl Drop for Session {
 pub fn validate_source(provider: &RuntimePackage) -> Result<()> {
     let url = url::Url::parse(&provider.url)
         .map_err(|_| AppError::new("RUNTIME_SOURCE", "Invalid official download source."))?;
-    let source = match provider.id.as_str() {
+    let platform = platform_path(&provider.id);
+    let version = &provider.version;
+    let (source, algorithm, expected) = match provider.id.as_str() {
         "openai" => {
-            url.host_str() == Some("github.com")
-                && url.path().starts_with("/openai/codex/releases/download/")
+            let asset = format!("codex-package-{platform}.tar.gz");
+            let exact = match url.host_str() {
+                Some("github.com") => {
+                    format!("/openai/codex/releases/download/rust-v{version}/{asset}")
+                }
+                Some("releases.openai.com") => format!("/codex/releases/{version}/{asset}"),
+                _ => String::new(),
+            };
+            (url.path() == exact, "sha256", 64)
         }
-        "google" => {
+        "google" => (
             url.host_str() == Some("storage.googleapis.com")
                 && url
                     .path()
-                    .starts_with("/antigravity-public/antigravity-cli/")
-        }
-        "claude" => {
+                    .strip_prefix(&format!("/antigravity-public/antigravity-cli/{version}-"))
+                    .and_then(|rest| rest.split_once('/'))
+                    .is_some_and(|(build, filename)| {
+                        !build.is_empty()
+                            && build.bytes().all(|b| b.is_ascii_digit())
+                            && filename == platform
+                    }),
+            "sha512",
+            128,
+        ),
+        "claude" => (
             url.host_str() == Some("downloads.claude.ai")
-                && url.path().starts_with("/claude-code-releases/")
-        }
-        _ => false,
+                && url.path() == format!("/claude-code-releases/{version}/{platform}/claude.exe"),
+            "sha256",
+            64,
+        ),
+        _ => (false, "", 0),
     };
-    let expected = match provider.algorithm.as_str() {
-        "sha256" => 64,
-        "sha512" => 128,
-        _ => 0,
-    };
-    let version = provider.version.split('.').collect::<Vec<_>>();
     if !source
         || url.scheme() != "https"
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
         || url.fragment().is_some()
-        || expected == 0
+        || url.port().is_some()
+        || provider.algorithm != algorithm
         || provider.digest.len() != expected
         || !provider.digest.bytes().all(|b| b.is_ascii_hexdigit())
-        || !matches!(provider.format.as_str(), "exe" | "tar.gz")
-        || provider.version.is_empty()
-        || provider.version.len() > 64
-        || version.len() != 3
-        || version
-            .iter()
-            .any(|part| part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()))
+        || !matches!(
+            (
+                provider.id.as_str(),
+                provider.format.as_str(),
+                provider.entry.as_str()
+            ),
+            ("openai", "tar.gz", "codex/bin/codex.exe")
+                | ("google", "exe", "antigravity/agy.exe")
+                | ("claude", "exe", "claude/claude.exe")
+        )
+        || version_key(version).is_none()
     {
         return Err(AppError::new(
             "RUNTIME_SOURCE",
@@ -119,6 +138,7 @@ fn client() -> Result<reqwest::Client> {
                 attempt.url().host_str(),
                 Some(
                     "github.com"
+                        | "releases.openai.com"
                         | "release-assets.githubusercontent.com"
                         | "objects.githubusercontent.com"
                         | "storage.googleapis.com"
@@ -213,7 +233,11 @@ async fn download(
     }
     output.flush().await?;
     drop(output);
-    if total.is_some_and(|total| total != bytes) {
+    if total.is_some_and(|total| total != bytes)
+        || provider
+            .download_bytes
+            .is_some_and(|expected| expected != bytes)
+    {
         return Err(AppError::new(
             "DOWNLOAD_INCOMPLETE",
             "The download is incomplete. Retry to start again.",
@@ -326,7 +350,7 @@ pub async fn install_one(
     emit: Arc<dyn Fn(InstallProgress) + Send + Sync>,
 ) -> Result<()> {
     validate_source(provider)?;
-    if runtime::binary(&provider.id).is_some() {
+    if runtime::layout()?.installed(provider).is_some() {
         return Ok(());
     }
     let root = runtime::root()?;
@@ -382,7 +406,12 @@ pub async fn install_one(
         |_| Ok(()),
     )
     .await?;
-    if !check.success || !check.stdout.contains(&provider.version) {
+    if !check.success
+        || !check
+            .stdout
+            .split(|c: char| !c.is_ascii_digit() && c != '.')
+            .any(|field| field == provider.version)
+    {
         return Err(AppError::new(
             "RUNTIME_CHECK",
             "The downloaded provider could not start. It was not activated.",
@@ -398,6 +427,7 @@ pub async fn install_one(
         )?,
     )
     .await?;
+    tokio::fs::write(payload.join("release.json"), serde_json::to_vec(provider)?).await?;
     let final_dir = layout.install_dir(provider);
     tokio::fs::create_dir_all(
         final_dir
@@ -423,6 +453,14 @@ pub async fn install_selected(
     cancel: CancellationToken,
     emit: Arc<dyn Fn(InstallProgress) + Send + Sync>,
 ) -> Result<Vec<InstallResult>> {
+    install_versions(providers, Default::default(), cancel, emit).await
+}
+pub async fn install_versions(
+    providers: Vec<String>,
+    versions: std::collections::HashMap<String, String>,
+    cancel: CancellationToken,
+    emit: Arc<dyn Fn(InstallProgress) + Send + Sync>,
+) -> Result<Vec<InstallResult>> {
     if providers.is_empty()
         || providers.len() > 3
         || providers
@@ -430,15 +468,18 @@ pub async fn install_selected(
             .collect::<std::collections::HashSet<_>>()
             .len()
             != providers.len()
+        || !versions.keys().all(|id| providers.contains(id))
     {
         return Err(AppError::new(
             "PROVIDER_SELECTION",
             "Choose one or more different providers.",
         ));
     }
+    let layout = runtime::layout()?;
+    let home = layout.home();
     let recipes = providers
         .iter()
-        .map(|id| runtime::recipe(id))
+        .map(|id| runtime::selection(id, versions.get(id).map(String::as_str)))
         .collect::<Result<Vec<_>>>()?;
     {
         let mut state = STATUS
@@ -476,8 +517,14 @@ pub async fn install_selected(
         } else {
             install_one(&provider, cancel.clone(), emit.clone()).await
         };
+        let result = result.and_then(|()| {
+            if cancel.is_cancelled() {
+                return Err(cancelled());
+            }
+            layout.activate(&home, &provider)
+        });
         let error = result.err();
-        let installed = runtime::binary(&provider.id).is_some();
+        let installed = error.is_none();
         publish(
             InstallProgress {
                 provider: provider.id.clone(),
@@ -490,7 +537,7 @@ pub async fn install_selected(
                 }
                 .into(),
                 message: if installed {
-                    format!("{} installed. Sign in to continue.", provider.name)
+                    format!("{} {} is ready.", provider.name, provider.version)
                 } else {
                     error
                         .as_ref()
@@ -655,6 +702,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let mut p = recipe();
             p.url = server(body, body.len()).await;
+            p.download_bytes = Some(body.len() as u64);
             p.algorithm = algorithm.into();
             p.digest = if algorithm == "sha256" {
                 format!("{:x}", Sha256::digest(body))
@@ -685,6 +733,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut p = recipe();
         p.url = server(body, body.len()).await;
+        p.download_bytes = Some(body.len() as u64);
         p.digest = "0".repeat(64);
         let emit: Arc<dyn Fn(InstallProgress) + Send + Sync> = Arc::new(|_| {});
         assert_eq!(
