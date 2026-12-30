@@ -6,6 +6,8 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or
     throw 'NSIS lifecycle requires an isolated Windows Spot runner'
 }
 
+. "$PSScriptRoot/qa-profile-cleanup.ps1"
+
 # WebView2 rejects SYSTEM. Give the current-user installer a real HKCU and profile.
 $name = 'owqa' + [guid]::NewGuid().ToString('N').Substring(0,12)
 $password = [guid]::NewGuid().ToString('N') + 'aA!1'
@@ -83,16 +85,7 @@ try {
         $sid = $user.SID.Value
         & icacls.exe $output.FullName /remove:g "*$sid" | Out-Null
         if ($LASTEXITCODE) { throw 'Cannot remove native evidence access' }
-        $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"
-        if ($profile) {
-            if ($profile.Special) { throw 'Refusing to remove a system profile' }
-            for ($i = 0; $profile.Loaded -and $i -lt 30; $i++) {
-                Start-Sleep -Seconds 1
-                $profile = Get-CimInstance Win32_UserProfile -Filter "SID='$sid'"
-            }
-            if ($profile.Loaded) { throw 'Disposable QA profile is still in use' }
-            if ($profile) { Remove-CimInstance -InputObject $profile }
-        }
+        Remove-DisposableQaProfile $user
         Write-Output 'Removed disposable test profile and evidence access'
     } finally {
         Remove-LocalUser -SID $user.SID

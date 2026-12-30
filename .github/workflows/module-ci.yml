@@ -234,6 +234,9 @@ jobs:
             if ($value -match '[\r\n]') { throw 'Invalid signing configuration' }
             "$name=$value" >> $env:GITHUB_ENV
           }
+      - name: Test Windows profile cleanup with isolated fixtures
+        shell: powershell
+        run: ./scripts/verify-nsis-cleanup.test.ps1
       - name: Verify disposable Windows user and WebView2 before compilation
         if: runner.os == 'Windows'
         shell: powershell
