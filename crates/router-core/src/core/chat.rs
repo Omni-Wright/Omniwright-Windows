@@ -17,6 +17,112 @@ use tokio_util::sync::CancellationToken;
 #[cfg(test)]
 #[path = "recovery_tests.rs"]
 mod recovery_tests;
+pub(super) struct FallbackReview {
+    generation: String,
+    requested: Instant,
+    account: accounts::AccountRef,
+    model: Option<String>,
+    effort: Option<String>,
+    epoch: Option<i64>,
+    recipient: String,
+    attempts: usize,
+}
+
+fn review_required() -> AppError {
+    AppError::new(
+        "RECIPIENT_REVIEW",
+        "Review the selected account and model again before sending this request.",
+    )
+}
+
+async fn recipient(
+    db: &crate::database::Database,
+    account: &accounts::AccountRef,
+) -> Result<String> {
+    let entry = accounts::list(db)
+        .await?
+        .into_iter()
+        .find(|row| row.id == account.id && row.provider == account.provider && row.signed_in)
+        .ok_or_else(review_required)?;
+    Ok(format!("{} ({})", entry.label, entry.id))
+}
+
+async fn request_fallback(
+    state: &AppState,
+    message: &mut Message,
+    route: &routing::automatic::Route,
+    attempts: usize,
+) -> Result<()> {
+    let recipient = recipient(&state.db, &route.account).await?;
+    let generation = state.db.generation()?;
+    let review = FallbackReview {
+        generation: generation.clone(),
+        requested: Instant::now(),
+        account: route.account.clone(),
+        model: route.model.clone(),
+        effort: route.effort.clone(),
+        epoch: route.epoch,
+        recipient: recipient.clone(),
+        attempts,
+    };
+    message.status = "confirmation".into();
+    message.provider_id = Some(route.account.provider.clone());
+    message.model_id = route.model.clone();
+    message.routing_reason = Some(format!(
+        "Switch to {} on {} using {}. This sends the original request, its context and any partial answer.",
+        recipient, route.account.provider, route.model.as_deref().unwrap_or("the default model"),
+    ));
+    state.db.save_message(message).await?;
+    let mut pending = state
+        .fallback_reviews
+        .lock()
+        .map_err(|_| review_required())?;
+    pending.retain(|_, item| {
+        item.generation == generation && item.requested.elapsed() < Duration::from_secs(300)
+    });
+    pending.insert(message.id.clone(), review);
+    Ok(())
+}
+
+async fn approve_fallback(
+    state: &AppState,
+    input: &ChatInput,
+    detail: &ConversationDetail,
+) -> Result<Option<FallbackReview>> {
+    if input.mode != "auto" || !input.confirm_fallback {
+        if detail.messages.last().is_some_and(|message| {
+            message.status == "confirmation"
+                && input.retry_message_id.as_ref() == Some(&message.id)
+                && (input.mode == "auto" || input.confirm_fallback)
+        }) {
+            return Err(review_required());
+        }
+        return Ok(None);
+    }
+    let message = detail
+        .messages
+        .last()
+        .filter(|message| {
+            message.status == "confirmation"
+                && input.retry_message_id.as_ref() == Some(&message.id)
+                && message.provider_id == input.confirmed_provider
+        })
+        .ok_or_else(review_required)?;
+    let review = state
+        .fallback_reviews
+        .lock()
+        .map_err(|_| review_required())?
+        .remove(&message.id)
+        .ok_or_else(review_required)?;
+    if review.generation != state.db.generation()?
+        || review.requested.elapsed() >= Duration::from_secs(300)
+        || review.recipient != recipient(&state.db, &review.account).await?
+    {
+        return Err(review_required());
+    }
+    Ok(Some(review))
+}
+
 struct AbortWorkerOnDrop(tokio::task::AbortHandle);
 impl Drop for AbortWorkerOnDrop {
     fn drop(&mut self) {
@@ -36,6 +142,7 @@ pub struct ResumeRequest {
 }
 #[derive(Clone)]
 pub struct ActiveChat {
+    pub generation: String,
     pub conversation_id: String,
     pub resume: tokio::sync::mpsc::Sender<ResumeRequest>,
     pub target: Arc<std::sync::Mutex<Emit>>,
@@ -66,11 +173,15 @@ fn set_preparation(
 }
 pub async fn attach(state: &AppState, id: &str, emit: Emit) -> Result<bool> {
     crate::security::id(id)?;
+    let owner = state.db.pin()?;
+    let generation = owner.generation()?;
+    let emit = owner_events(owner, emit);
     let chat = state
         .chats
         .lock()
         .map_err(|_| AppError::new("STATE", "Execution state unavailable."))?
         .get(id)
+        .filter(|chat| chat.generation == generation)
         .cloned();
     let Some(chat) = chat else { return Ok(false) };
     // Preparation can spend a long time in metadata or compaction before its
@@ -91,6 +202,7 @@ pub async fn attach(state: &AppState, id: &str, emit: Emit) -> Result<bool> {
         if chat.preparing.load(std::sync::atomic::Ordering::SeqCst) {
             if let Some(snapshot) = snapshot {
                 emit(ExecutionEvent {
+                    owner_generation: None,
                     execution_id: id.into(),
                     conversation_id: chat.conversation_id.clone(),
                     kind: "snapshot".into(),
@@ -98,6 +210,7 @@ pub async fn attach(state: &AppState, id: &str, emit: Emit) -> Result<bool> {
                 });
             }
             emit(ExecutionEvent {
+                owner_generation: None,
                 execution_id: id.into(),
                 conversation_id: chat.conversation_id.clone(),
                 kind: "progress".into(),
@@ -239,8 +352,24 @@ fn message_content(input: &ChatInput) -> String {
     content.push_str(&super::attachments::marker(&input.images));
     content
 }
-pub fn start(state: AppState, input: ChatInput, emit: Emit) -> Result<String> {
+pub fn start(mut state: AppState, input: ChatInput, emit: Emit) -> Result<String> {
+    state.db = state.db.pin()?;
+    let emit = owner_events(state.db.clone(), emit);
     validate(&input)?;
+    state
+        .db
+        .check_provider_access(&input.mode, input.account_id.as_deref())?;
+    if !state.db.has_access()
+        && (!matches!(input.workspace.as_deref(), None | Some("home" | "chat"))
+            || input.workspace_root.is_some()
+            || input.workspace_context.is_some()
+            || input.design_has_artwork.is_some()
+            || input.interaction_reply.as_ref().is_some_and(|reply| {
+                reply.kind == super::interaction::InteractionReplyKind::ToolResult
+            }))
+    {
+        return Err(AppError::new("LOGIN_REQUIRED", "Sign in to use plugins."));
+    }
     let guard = state.reserve_chat(&input.conversation_id)?;
     let execution_id = id();
     let token = CancellationToken::new();
@@ -253,6 +382,7 @@ pub fn start(state: AppState, input: ChatInput, emit: Emit) -> Result<String> {
         .insert(
             execution_id.clone(),
             ActiveChat {
+                generation: state.db.generation()?,
                 conversation_id: input.conversation_id.clone(),
                 resume,
                 target: target.clone(),
@@ -293,14 +423,14 @@ pub async fn run(
     resumes: tokio::sync::mpsc::Receiver<ResumeRequest>,
     target: Arc<std::sync::Mutex<Emit>>,
 ) {
-    if input.workspace.as_deref() == Some("code")
-        && input
-            .interaction_reply
-            .as_ref()
-            .is_some_and(|r| r.kind == super::interaction::InteractionReplyKind::ToolResult)
+    if input
+        .interaction_reply
+        .as_ref()
+        .is_some_and(|r| r.kind == super::interaction::InteractionReplyKind::ToolResult)
     {
         let send = |kind: &str, data| {
             emit(ExecutionEvent {
+                owner_generation: None,
                 execution_id: execution_id.into(),
                 conversation_id: input.conversation_id.clone(),
                 kind: kind.into(),
@@ -365,12 +495,14 @@ pub async fn run(
             Err(error) => {
                 let _ = end_preparation(state, execution_id, &target);
                 emit(ExecutionEvent {
+                    owner_generation: None,
                     execution_id: execution_id.into(),
                     conversation_id: input.conversation_id.clone(),
                     kind: "error".into(),
                     data: serde_json::json!({"code":error.code,"error":error.message}),
                 });
                 emit(ExecutionEvent {
+                    owner_generation: None,
                     execution_id: execution_id.into(),
                     conversation_id: input.conversation_id.clone(),
                     kind: "done".into(),
@@ -451,6 +583,7 @@ async fn run_inner(
         let cid = conversation_id.clone();
         move |kind: &str, data: serde_json::Value| {
             emit(ExecutionEvent {
+                owner_generation: None,
                 execution_id: eid.clone(),
                 conversation_id: cid.clone(),
                 kind: kind.into(),
@@ -459,11 +592,17 @@ async fn run_inner(
         }
     };
     let mut assistant: Option<Message> = None;
-    let result:Result<()>=async{
-super::code_agent::prepare(&state.db, &mut input).await?;
+    // Keep the large provider future off the recursive Code tool stack.
+    let result:Result<()>=Box::pin(async{
+let confirming = input.mode == "auto" && input.confirm_fallback;
+if !confirming {
+    super::code_agent::prepare(&state.db, &mut input).await?;
+}
 validate(&input)?;
 state.db.check_workspace(&conversation_id,input.workspace.as_deref(),input.workspace_root.as_deref()).await?;
 let mut detail=state.db.detail(&conversation_id).await?;let settings=state.db.scoped_settings(&conversation_id,state.db.settings().await?).await?;
+let approved = Box::pin(approve_fallback(state, &input, &detail)).await?.map(Box::new);
+let partial = approved.as_ref().and_then(|_| detail.messages.last()).map(|m| m.content.clone());
 let interaction_before=state.db.interaction_state(&conversation_id).await?;
 if input.interaction_reply.is_none() && interaction_before.pending().is_some() {return Err(AppError::new("DECISION_PENDING","Answer the pending question, ask for an explanation, delegate the choice, change the request, or cancel it first."));}
 let content=if let Some(reply)=&input.interaction_reply {
@@ -514,12 +653,24 @@ if search && input.mode == "auto" {
     routes.retain(|route| route.account.provider == "openai");
     if routes.is_empty() { return Err(search_unavailable()); }
 }
-let mut attempts = 0;
+if let Some(review) = &approved {
+    routes.retain(|route| route.account == review.account && route.model == review.model
+        && route.effort == review.effort && route.epoch == review.epoch);
+    if routes.is_empty() { return Err(review_required()); }
+}
+let mut attempts = approved.as_ref().map_or(0, |review| review.attempts);
+let mut previous_recipient = None;
 let mut failed_accounts = Vec::new();
 let mut exhausted_groups = Vec::new();
 let mut last_error = None;
-let mut interrupted = String::new();
+let mut interrupted = partial.unwrap_or_default();
 let mut preserved: Option<Message> = None;
+if !interrupted.is_empty() {
+    let mut partial = message.clone();
+    partial.content = interrupted.clone();
+    partial.blocks = IncrementalDocument::parse(&partial.content);
+    preserved = Some(partial);
+}
 let mut design_repair = String::new();
 let tool_activity=Arc::new(std::sync::atomic::AtomicBool::new(false));
 let mut routes = std::collections::VecDeque::from(routes);
@@ -540,16 +691,26 @@ while let Some(route) = routes.pop_front() {
             continue;
         }
     }
+    if previous_recipient.as_ref().is_some_and(|previous| previous != &account_scope) {
+        Box::pin(request_fallback(state, &mut message, &route, attempts)).await?;
+        send("snapshot", serde_json::to_value(&message)?);
+        return Ok(());
+    }
+    previous_recipient = Some(account_scope.clone());
     attempts += 1;
     set_preparation(state, execution_id, &target, true)?;
     let before_attempt=message.clone();
     let output_seen=Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let attempt = accounts::within(account_scope.clone(),async {
+    let attempt = accounts::within_owner(&state.db, account_scope.clone(),async {
 
 message.model_id=route.model.clone();message.provider_id=Some(decision.provider.clone());message.category=Some(decision.category.clone());message.routing_reason=Some(if interrupted.is_empty(){decision.reason.clone()}else{format!("Recovered after an interrupted attempt. {}",decision.reason)});send("route",{let mut d=serde_json::to_value(&decision)?;d["messageId"]=message.id.clone().into();d});assistant=Some(message.clone());state.db.save_message(&message).await?;
 if decision.confirmation_required&&(!input.confirm_fallback||input.confirmed_provider.as_deref()!=Some(decision.provider.as_str())){message.status="confirmation".into();state.db.save_message(&message).await?;send("confirmation",serde_json::json!({"messageId":message.id,"provider":decision.provider,"reason":decision.reason}));return Ok(());}
 let provider_id=decision.provider.clone();
 let request_model = route.model.as_deref();
+if let Some(recipient) = &state.goal_recipient {
+    recipient.check(&state.db, &account_scope, request_model, route.effort.as_deref()).await?;
+}
+state.db.check_provider_access(&provider_id,Some(&account_scope.id))?;
 let mut provider=workspace_provider(state,&provider_id,request_model,route.effort.as_deref(),input.workspace.as_deref()).await?;
 if search && !provider.enable_web_search(&skill_settings.codex_search_mode) {
     return Err(search_unavailable());
@@ -583,7 +744,7 @@ if token.is_cancelled() {return Err(AppError::new("CANCELLED","Generation stoppe
 send("context",serde_json::json!({"messageId":message.id,"memoryIds":package.included_memories,"omittedMessages":package.omitted_messages,"characters":package.text.chars().count()}));for id in &package.included_memories{state.db.link_memory(id,&message.id).await?;}
 
 let latest=detail.messages.iter().rev().find(|m|m.role=="assistant");let stored=state.db.session(&conversation_id).await?;let same_account=accounts::matches_message(&state.db,&account_scope,latest.map(|m|m.id.as_str())).await?;let session=stored.filter(|_|input.workspace.as_deref()!=Some("design")).filter(|_|interaction_state.requests.is_empty()&&interaction_state.receipts.is_empty()).filter(|_|!settings.context_token_mode).filter(|_|same_account).filter(|_|decision.provider=="openai"&&package.omitted_messages==0&&!compacted&&view.checkpoint.summary.is_empty()).filter(|_|request_model.is_none_or(|model|latest.and_then(|m|m.model_id.as_deref())==Some(model))).filter(|(_,last)|latest.map(|m|m.provider_id.as_deref()==Some("openai")&&last==&m.id).unwrap_or(false)).map(|(session,_)|session);
-let prompt=if session.is_some(){let current=detail.messages.iter().rev().find(|m|m.role=="user").cloned().into_iter().collect::<Vec<_>>();format!("{}{}",context::build(&current,&memories,&settings.project_context,settings.context_chars).text,skill_context)}else{format!("{}{}{}{}",package.text,recovery_note,design_repair,skill_context)};let workspace=state.db.path.parent().ok_or_else(||AppError::new("WORKSPACE","Application data unavailable."))?.join("workspaces").join(&account_scope.provider).join(&account_scope.id).join(&conversation_id);tokio::fs::create_dir_all(&workspace).await?;
+let prompt=if session.is_some(){let current=detail.messages.iter().rev().find(|m|m.role=="user").cloned().into_iter().collect::<Vec<_>>();format!("{}{}",context::build(&current,&memories,&settings.project_context,settings.context_chars).text,skill_context)}else{format!("{}{}{}{}",package.text,recovery_note,design_repair,skill_context)};let workspace=state.db.path()?.parent().ok_or_else(||AppError::new("WORKSPACE","Application data unavailable."))?.join("workspaces").join(&account_scope.provider).join(&account_scope.id).join(&conversation_id);tokio::fs::create_dir_all(&workspace).await?;
 
 let log=state.db.start_log(&provider_id,Some(&message.id)).await?;let started=Instant::now();let duration=Duration::from_secs(settings.timeout_seconds);let cancellation=token.clone();let(updates,mut frames)=tokio::sync::watch::channel(String::new());
 
@@ -593,12 +754,16 @@ let (activity, activity_rx)=tokio::sync::watch::channel(tokio::time::Instant::no
 let last_progress_notice=std::sync::Mutex::new(Instant::now()-Duration::from_secs(5));
 let design_request=input.workspace.as_deref()==Some("design");
 let stream_account=account_scope.clone();
+let stream_owner=state.db.pin()?;
 let tools_seen=tool_activity.clone();
 let new_output=output_seen.clone();
 end_preparation(state,execution_id,&target)?;
 let stream_images=request_images.clone();
+if let Some(recipient) = &state.goal_recipient {
+    recipient.check(&state.db, &account_scope, request_model, route.effort.as_deref()).await?;
+}
 let mut work = tokio::spawn(async move {
-    super::attachments::within(stream_images,accounts::within(stream_account, async move {
+    super::attachments::within(stream_images,accounts::within_owner(&stream_owner, stream_account, async move {
         provider.stream(&prompt, session.as_deref(), &workspace, duration, cancellation,
             std::sync::Arc::new(move |event| {
                 activity.send_replace(tokio::time::Instant::now());
@@ -606,7 +771,7 @@ let mut work = tokio::spawn(async move {
                     tools_seen.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
                 match &event {
-                    crate::transport::acp::AgentEvent::Progress { text } => event_emit(ExecutionEvent {execution_id:event_execution.clone(),conversation_id:event_conversation.clone(),kind:"progress".into(),data:serde_json::json!({"text":text})}),
+                    crate::transport::acp::AgentEvent::Progress { text } => event_emit(ExecutionEvent { owner_generation: None, execution_id:event_execution.clone(),conversation_id:event_conversation.clone(),kind:"progress".into(),data:serde_json::json!({"text":text})}),
                     crate::transport::acp::AgentEvent::TextSnapshot { text } => {
                         if !text.is_empty() { new_output.store(true, std::sync::atomic::Ordering::SeqCst); }
                         if let Ok(mut accumulated) = accumulated.lock() { *accumulated=text.clone(); updates.send_replace(text.clone()); }
@@ -619,7 +784,7 @@ let mut work = tokio::spawn(async move {
                         }
                     }
                     crate::transport::acp::AgentEvent::Reasoning { .. } => {},
-                    _ => event_emit(ExecutionEvent {
+                    _ => event_emit(ExecutionEvent { owner_generation: None,
                         execution_id: event_execution.clone(), conversation_id: event_conversation.clone(),
                         kind: "agent".into(), data: serde_json::to_value(&event).unwrap_or_default(),
                     }),
@@ -633,7 +798,7 @@ let mut work = tokio::spawn(async move {
                                 format!("Generating a complete design batch: {} characters received; {}s / {}s request limit.",
                                     accumulated.lock().map(|text| text.chars().count()).unwrap_or(0), started.elapsed().as_secs(), duration.as_secs())
                             } else { format!("Provider is considering the request ({}s).", started.elapsed().as_secs()) };
-                            event_emit(ExecutionEvent { execution_id: event_execution.clone(), conversation_id: event_conversation.clone(), kind: "progress".into(), data: serde_json::json!({"text":text}) });
+                            event_emit(ExecutionEvent { owner_generation: None,  execution_id: event_execution.clone(), conversation_id: event_conversation.clone(), kind: "progress".into(), data: serde_json::json!({"text":text}) });
                         }
                     }
                 }
@@ -685,7 +850,7 @@ let tool = match validation {
 state.db.end_log(&log,"complete",started.elapsed().as_millis()as i64,None,result.usage.as_ref()).await?;
 if let Some(question)=&tool { message.content=serde_json::json!({"prompt_router_tool":question}).to_string(); message.blocks=IncrementalDocument::parse(&message.content); }
 message.status=if explanation_only {"interaction"} else if let Some(tool)=tool {
-    if !matches!(&tool,super::interaction::ApplicationTool::RequestUserInput{..})&&input.workspace.as_deref()!=Some("code") {return Err(AppError::new("TOOL_UNAVAILABLE","Workspace file reads are available only in an opened Code workspace."));}
+    if !tool.agent_action()&&!matches!(&tool,super::interaction::ApplicationTool::RequestUserInput{..})&&input.workspace.as_deref()!=Some("code") {return Err(AppError::new("TOOL_UNAVAILABLE","Workspace file reads are available only in an opened Code workspace."));}
     if let super::interaction::ApplicationTool::ReadWorkspaceFiles{root,..} | super::interaction::ApplicationTool::SearchWorkspaceFiles{root,..} | super::interaction::ApplicationTool::RunWorkspaceCommand{root,..}=&tool {
         state.db.check_workspace(&conversation_id,Some("code"),Some(root)).await?;
     }
@@ -737,7 +902,7 @@ state.db.save_message(&message).await?;send("snapshot",serde_json::to_value(&mes
                 routing::automatic::record_failure(&state.db,&account_scope,route.model.as_deref(),epoch,&error.code).await?;
             }
             if token.is_cancelled() {return Err(AppError::new("CANCELLED","Generation stopped."));}
-            if input.mode != "auto" || attempts >= 3 || input.workspace.as_deref()==Some("design") && error.code=="TIMEOUT" || tool_activity.load(std::sync::atomic::Ordering::SeqCst) || !routing::automatic::retryable(&error.code, !message.content.is_empty()) {
+            if input.mode != "auto" || approved.is_some() || attempts >= 3 || input.workspace.as_deref()==Some("design") && error.code=="TIMEOUT" || tool_activity.load(std::sync::atomic::Ordering::SeqCst) || !routing::automatic::retryable(&error.code, !message.content.is_empty()) {
                 return Err(error);
             }
             if error.code == "QUOTA" {
@@ -752,8 +917,8 @@ state.db.save_message(&message).await?;send("snapshot",serde_json::to_value(&mes
     }
 }
 Err(last_error.unwrap_or_else(||AppError::new("NO_PROVIDER", "No other connected model is available. Refresh your accounts or retry later.")))
-}.await;
-    if result.is_ok() && input.workspace.as_deref() == Some("code") && !token.is_cancelled() {
+}).await;
+    if result.is_ok() && !token.is_cancelled() && !assistant.as_ref().is_some_and(|m| m.status == "confirmation") {
         let next = continue_code(
             state,
             &input,
@@ -827,7 +992,16 @@ async fn continue_code(
     let Some(request) = interactions.pending() else {
         return Ok(None);
     };
+    if !state.db.has_access() && !matches!(request.tool, ApplicationTool::RequestUserInput { .. }) {
+        return Err(AppError::new("LOGIN_REQUIRED", "Sign in to use agent actions."));
+    }
     let title = match &request.tool {
+        ApplicationTool::DiscoverActions {} => "Discover available actions".into(),
+        ApplicationTool::InvokeAction { .. } => "Check saved workspace state".into(),
+        ApplicationTool::CreateTask { .. } => "Save task plan".into(),
+        ApplicationTool::GetTask { .. } => "Read task progress".into(),
+        ApplicationTool::RunTask { .. } => "Run eligible task checks".into(),
+        ApplicationTool::CancelTask { .. } => "Cancel task".into(),
         ApplicationTool::ListSkills { query } => format!("Find skills: {query}"),
         ApplicationTool::ReadSkill { id, .. } => format!("Read skill: {id}"),
         ApplicationTool::SearchMcpTools { query } => format!("Find MCP tools: {query}"),
@@ -842,7 +1016,7 @@ async fn continue_code(
     if rounds >= 8 {
         send(
             "progress",
-            serde_json::json!({"text":"Coding tools paused after eight rounds. Continue when ready."}),
+            serde_json::json!({"text":"Application tools paused after eight rounds. Continue when ready."}),
         );
         return Ok(None);
     }
@@ -852,6 +1026,46 @@ async fn continue_code(
         serde_json::json!({"kind":"tool","id":request.id,"title":title,"status":"running"}),
     );
     let result = match &request.tool {
+        ApplicationTool::DiscoverActions {} => state
+            .actions
+            .catalog(&state.db, &input.conversation_id)
+            .await
+            .and_then(|v| serde_json::to_value(v).map_err(Into::into)),
+        ApplicationTool::InvokeAction { request } => {
+            match serde_json::from_value(request.clone()) {
+                Ok(value) => state
+                    .actions
+                    .invoke(state, &input.conversation_id, &value, None)
+                    .await
+                    .and_then(|v| serde_json::to_value(v).map_err(Into::into)),
+                Err(error) => Err(error.into()),
+            }
+        }
+        ApplicationTool::CreateTask { plan } => match serde_json::from_value(plan.clone()) {
+            Ok(value) => super::tasks::create(state, &input.conversation_id, value)
+                .await
+                .map(|v| super::tasks::model_view(&v)),
+            Err(error) => Err(error.into()),
+        },
+        ApplicationTool::GetTask { id }
+        | ApplicationTool::RunTask { id }
+        | ApplicationTool::CancelTask { id } => {
+            let task = super::tasks::get(&state.db, id).await?;
+            if task.conversation_id != input.conversation_id {
+                return Err(AppError::new(
+                    "TASK_SCOPE",
+                    "Use a task created in this conversation.",
+                ));
+            }
+            let value = match &request.tool {
+                ApplicationTool::RunTask { .. } => super::tasks::run(state, id).await,
+                ApplicationTool::CancelTask { .. } => {
+                    super::tasks::cancel(&state.db, id, task.revision).await
+                }
+                _ => Ok(task),
+            };
+            value.map(|v| super::tasks::model_view(&v))
+        }
         ApplicationTool::ListSkills { query } => {
             super::skills::search(&state.db, &input.conversation_id, query).await
         }
@@ -885,6 +1099,7 @@ async fn continue_code(
             let events: std::sync::Arc<dyn Fn(crate::transport::acp::AgentEvent) + Send + Sync> =
                 std::sync::Arc::new(move |event| {
                     emit(ExecutionEvent {
+                        owner_generation: None,
                         execution_id: execution.clone(),
                         conversation_id: conversation.clone(),
                         kind: "agent".into(),
@@ -921,6 +1136,7 @@ async fn continue_code(
             let events: std::sync::Arc<dyn Fn(crate::transport::acp::AgentEvent) + Send + Sync> =
                 std::sync::Arc::new(move |event| {
                     emit(ExecutionEvent {
+                        owner_generation: None,
                         execution_id: execution.clone(),
                         conversation_id: conversation.clone(),
                         kind: "agent".into(),
@@ -971,8 +1187,22 @@ async fn continue_code(
     });
     Ok(Some(next))
 }
+pub(crate) fn owner_events(db: crate::database::Database, emit: Emit) -> Emit {
+    Arc::new(move |mut event| {
+        if let Ok(generation) = db.generation() {
+            event.owner_generation = Some(generation);
+            emit(event);
+        }
+    })
+}
+
 pub async fn test(state: &AppState, provider: &str) -> Result<serde_json::Value> {
     crate::security::provider(provider)?;
+    let account = accounts::current(provider);
+    state.db.check_provider_access(
+        provider,
+        account.as_ref().map(|account| account.id.as_str()),
+    )?;
     let _guard = state.reserve()?;
     let settings = state.db.settings().await?;
     if !settings
@@ -1081,6 +1311,64 @@ pub async fn test(state: &AppState, provider: &str) -> Result<serde_json::Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn guest_chat_rejects_plugin_and_integration_routes_before_any_side_effect() {
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::database::Database::open_desktop(root.path())
+            .await
+            .unwrap();
+        let conversation = db.create_conversation(None).await.unwrap();
+        let state = AppState::new(db.clone());
+        let emitted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        for (mode, workspace, second_account) in [
+            ("acp", None, false),
+            ("api", None, false),
+            ("orchestrator", None, false),
+            ("auto", Some("code"), false),
+            ("auto", Some("design"), false),
+            ("openai", None, true),
+            ("google", None, true),
+            ("claude", None, true),
+        ] {
+            let mut input = workspace_input(None);
+            input.conversation_id = conversation.id.clone();
+            input.mode = mode.into();
+            input.workspace = workspace.map(str::to_owned);
+            if second_account {
+                input.account_id = Some("11111111-1111-4111-8111-111111111111".into());
+            }
+            let captured = emitted.clone();
+            let error = start(
+                state.clone(),
+                input,
+                Arc::new(move |_| {
+                    captured.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }),
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "LOGIN_REQUIRED");
+        }
+        assert!(state.active.lock().unwrap().is_empty());
+        assert!(state.chats.lock().unwrap().is_empty());
+        assert!(db
+            .detail(&conversation.id)
+            .await
+            .unwrap()
+            .messages
+            .is_empty());
+        assert_eq!(emitted.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(
+            db.call(|connection| Ok(connection.query_row(
+                "SELECT count(*) FROM execution_logs",
+                [],
+                |row| row.get::<_, i64>(0)
+            )?))
+            .await
+            .unwrap(),
+            0
+        );
+        db.close().await;
+    }
     fn workspace_input(context: Option<String>) -> ChatInput {
         serde_json::from_value(serde_json::json!({
             "conversationId": "studio-test", "content": "create a login auth design flow all the page",
@@ -1167,9 +1455,8 @@ mod tests {
     #[tokio::test]
     async fn window_can_reattach_before_the_streaming_loop_starts() {
         let root = tempfile::tempdir().unwrap();
-        let db = crate::database::Database::open(&root.path().join("chat.db"))
-            .await
-            .unwrap();
+        let db = crate::database::Database::open_desktop(root.path()).await.unwrap();
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         let conversation = db.create_conversation(None).await.unwrap();
         let message = db
             .append(&conversation.id, "assistant", "", "running")
@@ -1180,6 +1467,7 @@ mod tests {
         state.chats.lock().unwrap().insert(
             "preparing-job".into(),
             ActiveChat {
+                generation: db.generation().unwrap(),
                 conversation_id: conversation.id.clone(),
                 resume,
                 target: Arc::new(std::sync::Mutex::new(Arc::new(|_| {}))),
@@ -1209,6 +1497,17 @@ mod tests {
                 .any(|event| event.kind == "snapshot" && event.data["id"] == message.id));
             assert!(events.iter().any(|event| event.kind == "progress"));
         }
+        let cancel = CancellationToken::new();
+        state.active.lock().unwrap().insert("preparing-job".into(), cancel.clone());
+        assert_eq!(state.active_chats().unwrap().len(), 1);
+        db.switch_owner(Some("B"), u64::MAX).await.unwrap();
+        assert!(state.active_chats().unwrap().is_empty());
+        assert!(!state.cancel("preparing-job").unwrap());
+        assert!(!cancel.is_cancelled());
+        assert!(!attach(&state, "preparing-job", Arc::new(|_| {})).await.unwrap());
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+        assert!(state.active_chats().unwrap().is_empty());
+        assert!(!attach(&state, "preparing-job", Arc::new(|_| {})).await.unwrap());
         // A failure before streaming closes preparation too. A later observer
         // must refresh the final database state instead of waiting for frames.
         let target = state
@@ -1225,5 +1524,42 @@ mod tests {
             .await
             .unwrap());
         db.close().await;
+    }
+
+    #[tokio::test]
+    async fn closed_owner_stream_cannot_deliver_after_switch_or_relogin() {
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::database::Database::open_desktop(root.path())
+            .await
+            .unwrap();
+        let deliveries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capture = deliveries.clone();
+        let sink: Emit = Arc::new(move |_| {
+            capture.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        let event = || ExecutionEvent {
+            owner_generation: None,
+            execution_id: "delayed".into(),
+            conversation_id: "fixture".into(),
+            kind: "design_job".into(),
+            data: serde_json::json!({"marker":"private"}),
+        };
+        let guest = owner_events(db.pin().unwrap(), sink.clone());
+        guest(event());
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+        guest(event());
+        let a = owner_events(db.pin().unwrap(), sink.clone());
+        a(event());
+        db.set_access_until(0);
+        a(event());
+        db.switch_owner(Some("B"), u64::MAX).await.unwrap();
+        a(event());
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+        a(event());
+        let resumed = owner_events(db.pin().unwrap(), sink);
+        resumed(event());
+        db.close().await;
+        resumed(event());
+        assert_eq!(deliveries.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

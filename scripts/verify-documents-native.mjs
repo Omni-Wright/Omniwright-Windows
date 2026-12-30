@@ -52,7 +52,23 @@ try {
     .find((p) => p.url().startsWith("http://127.0.0.1:1420/"));
   const invoke = (cmd, args = {}) =>
     p.evaluate(
-      ([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a),
+      async ([c, a]) => {
+        const qaInvoke = async (command, args) => {
+          const runtime = window.__TAURI_INTERNALS__;
+          if (
+            command === "data_info" ||
+            command === "auth_status" ||
+            command.startsWith("plugin:")
+          )
+            return runtime.invoke(command, args);
+          const info = await runtime.invoke("data_info");
+          return runtime.invoke(command, {
+            ...args,
+            _ownerGeneration: info.ownerGeneration,
+          });
+        };
+        return qaInvoke(c, a);
+      },
       [cmd, args],
     );
   const { path } = await invoke("data_info");

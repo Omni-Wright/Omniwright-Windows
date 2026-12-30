@@ -7,10 +7,15 @@ import { Chat } from "../src/ui/chat";
 import type { ProviderAccount, Node } from "../src/bindings";
 import { accountFixture } from "./account-fixtures";
 const mocks = vi.hoisted(() => ({ call: vi.fn(), stream: vi.fn() }));
-vi.mock("../src/ui/api.ts", () => ({
-  ...mocks,
-  errorMessage: (error: unknown) => String(error),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      ...mocks,
+      errorMessage: (error: unknown) => String(error),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 const node = (kind: string, text = "", children: Node[] = []): Node => ({
   kind,
   text,

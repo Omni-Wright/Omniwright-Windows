@@ -1,6 +1,6 @@
 {
   "name": "omniwright-desktop",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && npm run build:prepared",
     "build:prepared": "vite build && node scripts/verify-design-branding.mjs --bundle && node scripts/verify-product-branding.mjs && node scripts/module-packs.mjs",
     "modules:pack": "node scripts/module-packs.mjs",
-    "modules:test": "node --test scripts/module-packs.test.mjs scripts/fetch-modules.test.mjs scripts/module-worker.test.mjs scripts/publish-modules.test.mjs scripts/module-workflows.test.mjs scripts/ci-resources.test.mjs scripts/ci-install.test.mjs sdk/runtime.test.mjs",
+    "modules:test": "node --test scripts/qa-account.test.mjs scripts/module-packs.test.mjs scripts/fetch-modules.test.mjs scripts/module-worker.test.mjs scripts/publish-modules.test.mjs scripts/module-workflows.test.mjs scripts/ci-resources.test.mjs scripts/ci-install.test.mjs sdk/runtime.test.mjs",
     "desktop:dev": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs dev",
     "desktop:build:arm64": "node scripts/native.mjs build --target aarch64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.r2.conf.json",
     "desktop:build": "node scripts/prepare-provider-catalog.mjs && node scripts/native.mjs build --target x86_64-pc-windows-msvc --bundles nsis",

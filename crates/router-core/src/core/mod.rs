@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod attachments;
 pub mod chat;
 #[path = "../../../../../Omniwright-Code/crates/router-core/src/core/code_actions.rs"]
@@ -26,6 +27,7 @@ pub mod code_terminal;
 pub mod code_workbench;
 pub mod design_brief;
 pub mod design_workers;
+pub mod drafts;
 pub mod errors;
 #[path = "../../../../../Omniwright-Code/crates/router-core/src/core/git_hosts.rs"]
 pub mod git_hosts;
@@ -33,6 +35,7 @@ pub mod interaction;
 pub mod models;
 pub mod skills;
 pub mod state;
+pub mod tasks;
 
 #[path = "../../../../../Omniwright-Code/crates/router-core/src/core/git_identities.rs"]
 pub mod git_identities;

@@ -1,4 +1,4 @@
-﻿import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   fireEvent,
   render,
@@ -17,10 +17,16 @@ import type {
 } from "../src/bindings";
 import { accountFixture } from "./account-fixtures";
 const mocks = vi.hoisted(() => ({ call: vi.fn(), installProviders: vi.fn() }));
-vi.mock("../src/ui/api.ts", () => ({
-  ...mocks,
-  errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      ...mocks,
+      errorMessage: (e: unknown) =>
+        e instanceof Error ? e.message : String(e),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 let accounts: ProviderAccount[];
 let packages: RuntimeOffer[];
 let failure: string | null;
@@ -52,6 +58,7 @@ const settings = (): Settings => ({
 function setup(
   providerId?: string,
   refresh: (force?: boolean) => Promise<void> = async () => {},
+  guest = false,
 ) {
   const use = vi.fn();
   const Harness = () => {
@@ -67,6 +74,7 @@ function setup(
     };
     return (
       <Providers
+        guest={guest}
         providerId={providerId}
         providers={statuses()}
         settings={value()}
@@ -431,10 +439,30 @@ describe("minimal account switcher", () => {
     fireEvent.click(row.getByRole("button", { name: "Sign in with ChatGPT" }));
     await row.findByText("Connected");
   });
+  it.each(["openai", "google", "claude"])(
+    "keeps %s guest settings on the default slot when member rows arrive",
+    async (providerId) => {
+      const extra = accountFixture(providerId, "account-2", "Private member slot");
+      extra.selected = true;
+      accounts.unshift(extra);
+      setup(providerId, undefined, true);
+      const signIn = await screen.findByRole("link", {
+        name: "Sign in to add another account",
+      });
+      expect(signIn.getAttribute("href")).toBe("#/settings/account");
+      expect(screen.getByText("Accounts (1/1)")).toBeInTheDocument();
+      expect(screen.queryByText(/Private member slot/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "Connect another account" })).toBeNull();
+      expect(mocks.call).not.toHaveBeenCalledWith("add_provider_account", expect.anything());
+    },
+  );
+
   it("adds and selects another account after sign-in", async () => {
     setup("openai");
     await account("OpenAI Codex Account 1");
-    fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Connect another account" }),
+    );
     await account("OpenAI Codex Account 2");
     expect(mocks.call).toHaveBeenCalledWith("sign_in_provider", {
       provider: "openai",
@@ -450,7 +478,9 @@ describe("minimal account switcher", () => {
     setup("openai");
     await account("OpenAI Codex Account 1");
     failure = "Sign-in cancelled";
-    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Connect another account" }),
+    );
     await screen.findByRole("alert");
     const row = await account("OpenAI Codex Account 2");
     expect(
@@ -458,16 +488,20 @@ describe("minimal account switcher", () => {
     ).toBeEnabled();
     expect(row.getByRole("combobox")).toHaveValue("account-2");
   });
-  it("disables Add account at five slots only for that provider", async () => {
+  it("disables Connect another account at five slots only for that provider", async () => {
     for (let n = 2; n <= 5; n++)
       accounts.push(accountFixture("openai", `slot${n}`, `Account ${n}`));
     setup();
     await screen.findByText("Accounts (5/5)");
     expect(
-      provider("OpenAI Codex").getByRole("button", { name: "Add account" }),
+      provider("OpenAI Codex").getByRole("button", {
+        name: "Connect another account",
+      }),
     ).toBeDisabled();
     expect(
-      provider("Antigravity").getByRole("button", { name: "Add account" }),
+      provider("Antigravity").getByRole("button", {
+        name: "Connect another account",
+      }),
     ).toBeEnabled();
   });
   it("restores the current account if switching accounts fails", async () => {

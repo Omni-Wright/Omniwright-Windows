@@ -32,9 +32,42 @@ pub async fn save(db: &Database, input: MemoryInput) -> Result<Memory> {
         time::OffsetDateTime::parse(date, &time::format_description::well_known::Rfc3339)
             .map_err(|_| AppError::new("VALIDATION", "Memory expiry must be an ISO date."))?;
     }
+    let editing = input.id.is_some();
     let id = input.id.unwrap_or_else(id);
     crate::security::id(&id)?;
-    db.call(move|c|{let tx=c.transaction()?;let time=now();tx.execute("INSERT INTO memories(id,title,content,enabled,conversation_id,project_id,project,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,content=excluded.content,enabled=excluded.enabled,conversation_id=excluded.conversation_id,project_id=excluded.project_id,project=excluded.project,expires_at=excluded.expires_at,updated_at=excluded.updated_at",params![id,input.title,input.content,input.enabled,input.conversation_id,input.project_id,input.project,input.expires_at,time,time])?;tx.execute("DELETE FROM provider_sessions",[])?;tx.commit()?;Ok(c.query_row("SELECT * FROM memories WHERE id=?",[id],memory_row)?)}).await
+    db.call(move |c| {
+        let tx = c.transaction()?;
+        let time = now();
+        let sql = if editing {
+            "UPDATE memories SET title=?2,content=?3,enabled=?4,conversation_id=?5,
+             project_id=?6,project=?7,expires_at=?8,updated_at=?9 WHERE id=?1"
+        } else {
+            "INSERT INTO memories(id,title,content,enabled,conversation_id,project_id,
+             project,expires_at,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)"
+        };
+        if tx.execute(
+            sql,
+            params![
+                id,
+                input.title,
+                input.content,
+                input.enabled,
+                input.conversation_id,
+                input.project_id,
+                input.project,
+                input.expires_at,
+                time
+            ],
+        )? == 0
+        {
+            return Err(AppError::new("NOT_FOUND", "Memory not found."));
+        }
+        tx.execute("DELETE FROM provider_sessions", [])?;
+        let saved = tx.query_row("SELECT * FROM memories WHERE id=?", [id], memory_row)?;
+        tx.commit()?;
+        Ok(saved)
+    })
+    .await
 }
 pub async fn delete(db: &Database, id: &str) -> Result<()> {
     crate::security::id(id)?;

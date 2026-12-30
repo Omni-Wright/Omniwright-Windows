@@ -112,6 +112,9 @@ impl Database {
         message: &str,
         tool: ApplicationTool,
     ) -> Result<InteractionRequest> {
+        if !self.has_access() && !matches!(tool, ApplicationTool::RequestUserInput { .. }) {
+            return Err(AppError::new("LOGIN_REQUIRED", "Sign in to use agent actions."));
+        }
         crate::security::id(conversation)?;
         crate::security::id(message)?;
         let conversation = conversation.to_owned();
@@ -146,7 +149,14 @@ impl Database {
             let request = tx.query_row("SELECT * FROM interaction_requests WHERE id=? AND conversation_id=? AND status='pending'", params![reply.request_id, conversation], row).optional()?
                 .ok_or_else(|| AppError::new("INTERACTION_EXPIRED", "This request was already answered, cancelled, or belongs to another conversation."))?;
             let text = reply.content.as_deref().unwrap_or_default();
-            let subject = match &request.tool { ApplicationTool::ListSkills{..}=>"Find relevant coding skills",ApplicationTool::ReadSkill{..}=>"Read the selected coding skill", ApplicationTool::SearchMcpTools{..}=>"Find available MCP tools", ApplicationTool::CallMcpTool{..}=>"Run the approved MCP tool", ApplicationTool::RequestUserInput { question, .. } => question.as_str(), ApplicationTool::ReadWorkspaceFiles { .. } => "Read selected workspace files", ApplicationTool::SearchWorkspaceFiles { .. } => "Search project files", ApplicationTool::RunWorkspaceCommand { .. } => "Run the approved project command" };
+            let subject = match &request.tool {
+                ApplicationTool::DiscoverActions{}=>"Discover available actions",
+                ApplicationTool::InvokeAction{..}=>"Check saved workspace state",
+                ApplicationTool::CreateTask{..}=>"Save task plan",
+                ApplicationTool::GetTask{..}=>"Read task progress",
+                ApplicationTool::RunTask{..}=>"Run eligible task checks",
+                ApplicationTool::CancelTask{..}=>"Cancel task",
+                ApplicationTool::ListSkills{..}=>"Find relevant coding skills",ApplicationTool::ReadSkill{..}=>"Read the selected coding skill", ApplicationTool::SearchMcpTools{..}=>"Find available MCP tools", ApplicationTool::CallMcpTool{..}=>"Run the approved MCP tool", ApplicationTool::RequestUserInput { question, .. } => question.as_str(), ApplicationTool::ReadWorkspaceFiles { .. } => "Read selected workspace files", ApplicationTool::SearchWorkspaceFiles { .. } => "Search project files", ApplicationTool::RunWorkspaceCommand { .. } => "Run the approved project command" };
             let is_question = matches!(&request.tool, ApplicationTool::RequestUserInput { .. });
             if (reply.kind == InteractionReplyKind::ToolResult && is_question) || (!is_question && !matches!(reply.kind, InteractionReplyKind::ToolResult | InteractionReplyKind::Cancel | InteractionReplyKind::Revise)) {
                 return Err(AppError::new("INTERACTION_REPLY", "Choose a response appropriate to this request."));

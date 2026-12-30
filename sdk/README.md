@@ -1,5 +1,27 @@
 # Omniwright extension SDK 1
 
+## Optional command metadata
+
+Existing API 1 commands remain manual. To describe an action, include an `action` object in the command before signing the complete package.
+
+```json
+{
+  "id": "greet",
+  "title": "Greet",
+  "action": {
+    "schemaVersion": 1,
+    "input": "text",
+    "output": "text",
+    "permissions": [],
+    "effect": "read"
+  }
+}
+```
+
+`describeActions(manifest)` returns static host descriptors. Only text enters and leaves the action interface. The worker enforces 64 KiB on the complete encoded payload. Use `"effect": "write"` with `"permissions": ["storage.local"]` for a command that must return private state. Declare that permission in the package as well. A read command cannot return state. A command sees only its declared permissions and stops if any required grant was revoked.
+
+Metadata does not enable autonomous execution. The native task runner still needs a verified publisher, a current installation and explicit owner approval before it can offer these actions.
+
 A local extension contributes commands to **Plugins > Local extensions** on both desktops. The same WebAssembly package runs on Windows and Linux hosts for x64 and ARM64. Developers can distribute the file directly. The offline release CLI can verify a publisher against a locally pinned key. The desktop can verify detached publisher receipts online. The public store and automatic updates for SDK commands remain future work.
 
 ## Start a project

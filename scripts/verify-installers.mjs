@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { packageInputs } from "./publish-modules.mjs";
+import { windowsDigests } from "./windows-trust.mjs";
 
 const report = "artifacts/module-native/result.json";
 const results = JSON.parse(readFileSync(report));
@@ -9,6 +10,14 @@ const catalog = JSON.parse(readFileSync("artifacts/module-packs/catalog.json"));
 assert.equal(results.passed, true);
 assert.equal(results.build, catalog.build);
 results.installers = {};
+results.beforeInstall = JSON.parse(
+  readFileSync("artifacts/windows-before-install.json"),
+);
+assert.deepEqual(
+  windowsDigests(packageInputs(process.cwd(), "windows-x64")),
+  results.beforeInstall,
+  "Signed artifacts changed during the native installer test",
+);
 for (const { path, arm, source, binary } of packageInputs(
   process.cwd(),
   "windows-x64",

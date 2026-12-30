@@ -1,15 +1,28 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { inspect, type Extension } from "../../sdk/runtime.mjs";
-import { call, errorMessage } from "./api";
+import {
+  commandPermissions,
+  describeActions,
+  digest,
+  type Hardware,
+  inspect,
+  type Extension,
+} from "../../sdk/runtime.mjs";
+import { ownerCall, call, errorMessage } from "./api";
+import { Channel } from "@tauri-apps/api/core";
+import type { ActionDescriptor, ActionRequest } from "./agent-types";
 
 import { verifyRelease } from "../../sdk/trust.mjs";
 
 type Proof = { source: string; receipt: unknown };
-async function verifyPublisher(pack: Extension, proof?: Proof) {
+async function verifyPublisher(
+  pack: Extension,
+  proof: Proof | undefined,
+  request = call,
+) {
   if (!proof) return;
   if (JSON.stringify(JSON.parse(proof.source)) !== JSON.stringify(pack))
     throw Error("Saved package differs from its publisher receipt.");
-  const policy = await call("publisher_policy");
+  const policy = await request("publisher_policy");
   await verifyRelease(
     new TextEncoder().encode(proof.source),
     proof.receipt,
@@ -17,7 +30,6 @@ async function verifyPublisher(pack: Extension, proof?: Proof) {
   );
 }
 
-const key = "omniwright.extensions.v1";
 type Grants = Extension["manifest"]["permissions"];
 type Release = {
   pack: Extension;
@@ -26,6 +38,190 @@ type Release = {
   revoked?: Grants;
 };
 type Installed = Release & { enabled: boolean; previous?: Release };
+type ExtensionMessage = { ticket: string; request: ActionRequest | null };
+
+function startWorker(
+  row: Installed,
+  command: string,
+  text: string,
+  hardware: Hardware | undefined,
+  approved: Grants,
+  complete: (result: { text: string; state?: string }) => void,
+  fail: (error: Error) => void,
+) {
+  const permissions = commandPermissions(row.pack.manifest, command, approved);
+  const worker = new Worker(new URL("./extension-worker.ts", import.meta.url), {
+    type: "module",
+  });
+  let pending = true;
+  const cancel = () => {
+    if (!pending) return;
+    pending = false;
+    clearTimeout(timeout);
+    worker.terminate();
+  };
+  const timeout = setTimeout(() => {
+    cancel();
+    fail(Error("Extension timed out."));
+  }, 5000);
+  worker.onerror = () => {
+    if (!pending) return;
+    cancel();
+    fail(Error("Extension failed to load."));
+  };
+  worker.onmessage = ({ data }) => {
+    if (!pending) return;
+    cancel();
+    if (data.error) fail(Error(data.error));
+    else complete(data.result);
+  };
+  try {
+    worker.postMessage({
+      pack: row.pack,
+      command,
+      text,
+      hardware,
+      state: permissions.includes("storage.local") ? row.state : "",
+      approved,
+    });
+  } catch (error) {
+    cancel();
+    throw error;
+  }
+  return cancel;
+}
+
+function grants(row: Installed) {
+  return row.pack.manifest.permissions.filter((p) => !row.revoked?.includes(p));
+}
+
+export function connectExtensions(owner: string) {
+  const call = ownerCall();
+  const key = "omniwright.extensions.v1:" + owner;
+  const channel = new Channel<ExtensionMessage>();
+  // Discovery must not expose a stable hash of short, private extension values.
+  const sessionNonce = crypto.randomUUID();
+  const running = new Set<() => void>();
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+    for (const cancel of running) cancel();
+  });
+
+  async function handle(request: ActionRequest | null) {
+    const snapshot = localStorage.getItem(key);
+    const current = () => !disposed && localStorage.getItem(key) === snapshot;
+    const rows: Installed[] = JSON.parse(snapshot ?? "[]");
+    const available: ActionDescriptor[] = [];
+    for (const row of rows) {
+      if (!row.enabled || !row.proof) continue;
+      const manifest = row.pack.manifest;
+      if (
+        request &&
+        !request.actionId.startsWith("extension." + manifest.id + ".")
+      )
+        continue;
+      const actions = describeActions(manifest).filter(
+        (action) =>
+          action.sideEffects === "none" &&
+          action.requiredGrants.every(
+            (grant) => !row.revoked?.includes(grant as Grants[number]),
+          ),
+      );
+      if (!actions.length) continue;
+      try {
+        await verifyPublisher(row.pack, row.proof, call);
+      } catch {
+        if (request) throw Error("denied");
+        continue;
+      }
+      if (!current()) throw Error("denied");
+      const approved = grants(row);
+      for (const action of actions) {
+        const command = action.id.split(".").at(-1)!;
+        const permissions = commandPermissions(manifest, command, approved);
+        const revision = await digest(
+          new TextEncoder().encode(
+            JSON.stringify({
+              sessionNonce,
+              source: row.proof.source,
+              permissions,
+              state: permissions.includes("storage.local")
+                ? row.state
+                : undefined,
+            }),
+          ),
+        );
+        if (!request) {
+          const schema = action.inputSchema as {
+            required: string[];
+            properties: Record<string, unknown>;
+          };
+          schema.required.push("revision");
+          schema.properties.revision = { const: revision };
+          schema.properties.text = { type: "string", maxLength: 4096 };
+          action.requiredGrants.push("task_review");
+          available.push(action);
+          continue;
+        }
+        if (
+          request.actionId !== action.id ||
+          request.pluginVersion !== action.pluginVersion ||
+          request.input.revision !== revision ||
+          typeof request.input.text !== "string"
+        )
+          continue;
+        const hardware = permissions.includes("hardware.read")
+          ? await call("plugin_hardware")
+          : undefined;
+        if (!current()) throw Error("denied");
+        let cancel: (() => void) | undefined;
+        const text = request.input.text;
+        try {
+          const output = await new Promise<{ text: string; state?: string }>(
+            (resolve, reject) => {
+              const stop = startWorker(
+                row,
+                command,
+                text,
+                hardware,
+                approved,
+                resolve,
+                reject,
+              );
+              cancel = () => {
+                stop();
+                reject(Error("denied"));
+              };
+              running.add(cancel);
+            },
+          );
+          if (!current() || output.state !== undefined) throw Error("denied");
+          return { text: output.text };
+        } finally {
+          if (cancel) running.delete(cancel);
+        }
+      }
+    }
+    if (request || !current()) throw Error("denied");
+    return available;
+  }
+  channel.onmessage = async ({ ticket, request }) => {
+    if (disposed) return;
+    const response = await handle(request).then(
+      (result) => ({ result }),
+      (error) => ({
+        error: error.message === "Extension timed out." ? "timeout" : "denied",
+      }),
+    );
+    if (!disposed)
+      await call("agent_extension_reply", { ticket, ...response }).catch(
+        () => {},
+      );
+  };
+  void call("agent_extension_connect", { channel }).catch(() => {});
+}
+
 function newer(next: string, current: string) {
   const parts = current.split(".").map(Number);
   for (const [i, n] of next.split(".").map(Number).entries()) {
@@ -33,7 +229,16 @@ function newer(next: string, current: string) {
   }
   return false;
 }
-export function Extensions() {
+export function Extensions(props: { owner: string }) {
+  return (
+    <Show when={props.owner} keyed>
+      {(owner) => <OwnerExtensions owner={owner} />}
+    </Show>
+  );
+}
+function OwnerExtensions(props: { owner: string }) {
+  const call = ownerCall();
+  const key = "omniwright.extensions.v1:" + props.owner;
   const [rows, setRows] = createSignal<Installed[]>([]);
   const [candidate, review] = createSignal<Extension>();
   const [proof, setProof] = createSignal<Proof>();
@@ -43,11 +248,22 @@ export function Extensions() {
   const [text, setText] = createSignal("");
   const [output, report] = createSignal("");
   const [running, setRunning] = createSignal(false);
-  let worker: Worker | undefined;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let worker: ReturnType<typeof startWorker> | undefined;
   let damaged = false;
+  let snapshot: string | null = null;
+  function currentStorage() {
+    try {
+      if (localStorage.getItem(key) === snapshot) return true;
+    } catch {
+      // Preserve the existing records if access to storage changed.
+    }
+    damaged = true;
+    report("Extension access changed. Reopen this page before continuing.");
+    return false;
+  }
   try {
-    const restored = JSON.parse(localStorage.getItem(key) ?? "[]");
+    snapshot = localStorage.getItem(key);
+    const restored = JSON.parse(snapshot ?? "[]");
     if (
       !Array.isArray(restored) ||
       restored.some((r) => !Array.isArray(r?.pack?.manifest?.commands))
@@ -61,9 +277,11 @@ export function Extensions() {
     );
   }
   function save(next: Installed[]) {
-    if (damaged) return false;
+    if (damaged || !currentStorage()) return false;
     try {
-      localStorage.setItem(key, JSON.stringify(next));
+      const serialized = JSON.stringify(next);
+      localStorage.setItem(key, serialized);
+      snapshot = serialized;
       setRows(next);
       return true;
     } catch {
@@ -136,24 +354,26 @@ export function Extensions() {
   async function rollback(row: Installed) {
     if (!row.previous || running()) return;
     const old = row.previous;
+    const ticket = ++generation;
     setRunning(true);
     try {
       await inspect(old.pack);
+      if (ticket !== generation) return;
       await verifyPublisher(old.pack, old.proof);
+      if (ticket !== generation) return;
       if (old.pack.manifest.id !== row.pack.manifest.id)
         throw Error("Saved extension identity mismatch.");
       replace(row, old);
     } catch (error) {
-      report(errorMessage(error));
+      if (ticket === generation) report(errorMessage(error));
     } finally {
-      setRunning(false);
+      if (ticket === generation) setRunning(false);
     }
   }
   let generation = 0;
   function stop() {
     generation++;
-    clearTimeout(timeout);
-    worker?.terminate();
+    worker?.();
     worker = undefined;
     setRunning(false);
   }
@@ -162,55 +382,57 @@ export function Extensions() {
     stop();
   });
   async function run(row: Installed, command: string) {
-    if (!row.enabled || running()) return;
+    if (!row.enabled || running() || damaged || !currentStorage()) return;
     const ticket = ++generation;
+    const input = text();
     report("");
     setRunning(true);
     try {
       if (row.proof) await verifyPublisher(row.pack, row.proof);
-      if (ticket !== generation) return;
-      const permissions = row.pack.manifest.permissions.filter(
-        (p) => !row.revoked?.includes(p),
+      if (ticket !== generation || !currentStorage()) {
+        if (ticket === generation) stop();
+        return;
+      }
+      const approved = grants(row);
+      const permissions = commandPermissions(
+        row.pack.manifest,
+        command,
+        approved,
       );
-      const pack = {
-        ...row.pack,
-        manifest: { ...row.pack.manifest, permissions },
-      };
-      const state = permissions.includes("storage.local") ? row.state : "";
-      const current = new Worker(
-        new URL("./extension-worker.ts", import.meta.url),
-        { type: "module" },
-      );
-      worker = current;
-      timeout = setTimeout(() => {
-        stop();
-        report("Extension timed out.");
-      }, 5000);
-      current.onerror = () => {
-        if (worker !== current) return;
-        stop();
-        report("Extension failed to load.");
-      };
-      current.onmessage = ({ data }) => {
-        if (worker !== current) return;
-        stop();
-        if (data.error) return report(data.error);
-        if (
-          data.result.state !== undefined &&
-          !save(
-            rows().map((r) =>
-              r === row ? { ...r, state: data.result.state } : r,
-            ),
-          )
-        )
-          return;
-        report(data.result.text);
-      };
-      const hardware = pack.manifest.permissions.includes("hardware.read")
+      const hardware = permissions.includes("hardware.read")
         ? await call("plugin_hardware")
         : undefined;
-      if (worker === current)
-        current.postMessage({ pack, state, command, text: text(), hardware });
+      if (ticket !== generation || !currentStorage()) {
+        if (ticket === generation) stop();
+        return;
+      }
+      worker = startWorker(
+        row,
+        command,
+        input,
+        hardware,
+        approved,
+        (result) => {
+          if (ticket !== generation) return;
+          stop();
+          if (!currentStorage()) return;
+          if (
+            result.state !== undefined &&
+            !save(
+              rows().map((r) =>
+                r === row ? { ...r, state: result.state! } : r,
+              ),
+            )
+          )
+            return;
+          report(result.text);
+        },
+        (error) => {
+          if (ticket !== generation) return;
+          stop();
+          report(error.message);
+        },
+      );
     } catch (error) {
       if (ticket !== generation) return;
       stop();
@@ -303,6 +525,7 @@ export function Extensions() {
         <label>
           Command input{" "}
           <textarea
+            disabled={running()}
             maxLength={60000}
             value={text()}
             onInput={(e) => setText(e.currentTarget.value)}

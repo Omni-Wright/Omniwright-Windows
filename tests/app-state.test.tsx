@@ -1,33 +1,52 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@solidjs/testing-library";
 import { App } from "../src/ui/app";
+vi.mock("../src/ui/account", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/ui/account")>()),
+  readAccount: async () => ({
+    id: "member",
+    email: "member@example.org",
+    expiresAt: 4102444800,
+  }),
+}));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async () => () => {}),
 }));
 vi.mock("../src/ui/chat.tsx", () => ({ Chat: () => <div>Chat ready</div> }));
-vi.mock("../src/ui/api.ts", () => ({
-  call: vi.fn(async (command) =>
-    command === "desktop_modules"
-      ? ["code", "uiux", "image", "video"].map((id) => ({
-          id,
-          available: true,
-          installed: true,
-          version: "0.3.2",
-          bytes: 1000,
-          listing: {
-            name: id === "code" ? "Code" : id,
-            description: "Test workspace",
-            logo: { color: "#4473D9", path: "M1 2L3 4" },
-          },
-        }))
-      : command === "get_settings"
-        ? { defaultMode: "auto", onboardingComplete: true, providers: [] }
-        : command === "code_agent_state"
-          ? { root: null, files: [], shared: {}, proposals: [], result: null }
-          : [],
-  ),
-  errorMessage: (error: unknown) => String(error),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      call: vi.fn(async (command) =>
+        command === "desktop_modules"
+          ? ["code", "uiux", "image", "video"].map((id) => ({
+              id,
+              available: true,
+              installed: true,
+              version: "0.3.2",
+              bytes: 1000,
+              listing: {
+                name: id === "code" ? "Code" : id,
+                description: "Test workspace",
+                logo: { color: "#4473D9", path: "M1 2L3 4" },
+              },
+            }))
+          : command === "get_settings"
+            ? { defaultMode: "auto", onboardingComplete: true, providers: [] }
+            : command === "code_agent_state"
+              ? {
+                  root: null,
+                  files: [],
+                  shared: {},
+                  proposals: [],
+                  result: null,
+                }
+              : [],
+      ),
+      errorMessage: (error: unknown) => String(error),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 afterEach(() => vi.restoreAllMocks());
 it("keeps navigation usable when appearance storage cannot be written", async () => {
   await import("@omniwright/code/src/ui/task-workspace.tsx");
@@ -46,9 +65,9 @@ it("keeps navigation usable when appearance storage cannot be written", async ()
   });
   expect(() => render(App)).not.toThrow();
   expect(
-    within(document.querySelector<HTMLElement>(".chat-surface")!).getByText(
-      "Chat ready",
-    ),
+    await within(
+      document.querySelector<HTMLElement>(".chat-surface")!,
+    ).findByText("Chat ready"),
   ).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Hide sidebar" }));
   expect(screen.getByRole("button", { name: "Show sidebar" })).toBeVisible();
@@ -74,20 +93,24 @@ it("keeps navigation usable when appearance storage cannot be written", async ()
   const navigation = within(
     screen.getByRole("navigation", { name: "Workspace" }),
   );
-  expect(navigation.getByRole("link", { name: "Design" })).toBeVisible();
-  expect(navigation.getByRole("link", { name: "Settings" })).toBeVisible();
-  fireEvent.click(screen.getByRole("link", { name: "Design" }));
-  expect(location.hash).toBe("#/design");
-  expect(screen.getByRole("link", { name: "Design" })).toHaveAttribute(
-    "aria-current",
-    "page",
-  );
-  expect(
-    screen.getByRole("region", { name: "Design workspace" }),
-  ).toBeVisible();
-  expect(
-    screen.getByRole("heading", { name: "Design projects" }),
-  ).toBeVisible();
+  expect(navigation.queryByRole("link", { name: "Design" })).toBeNull();
+  for (const [name, hash, heading] of [
+    ["UI/UX", "#/uiux", "UI/UX projects"],
+    ["Images", "#/images", "Image gallery"],
+    ["Video", "#/video", "Video timelines"],
+  ]) {
+    const link = navigation.getByRole("link", { name });
+    fireEvent.click(link);
+    expect(location.hash).toBe(hash);
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(
+      screen.getByRole("region", { name: name + " workspace" }),
+    ).toBeVisible();
+    expect(screen.getByRole("heading", { name: heading })).toBeVisible();
+    expect(screen.getAllByRole("region", { name: / workspace$/ })).toHaveLength(
+      1,
+    );
+  }
   expect(
     screen.queryByRole("complementary", { name: "Navigation" }),
   ).toBeNull();

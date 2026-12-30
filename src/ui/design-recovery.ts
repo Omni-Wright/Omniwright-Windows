@@ -2,25 +2,47 @@ import { validateStudioFile } from "@omniwright/uiux/src/ui/design-document.ts";
 import type { StudioBridge } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 
 const prefix = "prompt-router.design-recovery:";
-let database: Promise<IDBDatabase> | undefined;
+const databases = new Map<string, Promise<IDBDatabase>>();
 
-export function designStore() {
+let paused = false;
+
+function requireWritable() {
+  if (paused) throw Error("A restore is in progress. Retry the edit after it finishes.");
+}
+
+// Existing transactions drain before the inventory cursor opens. Keep late
+// saves out of this desktop from that snapshot through native activation.
+export function pauseEditorWrites() {
+  requireWritable();
+  paused = true;
+  return () => { paused = false; };
+}
+
+export function editorWrite(db: IDBDatabase, durability: IDBTransactionDurability = "default") {
+  requireWritable();
+  return db.transaction("projects", "readwrite", { durability });
+}
+
+export function designStore(owner = "guest") {
+  const name = "omniwright-design-recovery:" + owner;
+  let database = databases.get(name);
   database ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const open = indexedDB.open("omniwright-design-recovery", 1);
+    const open = indexedDB.open(name, 1);
     open.onupgradeneeded = () => open.result.createObjectStore("projects");
     open.onsuccess = () => {
       const db = open.result;
       db.onclose = db.onversionchange = () => {
-        database = undefined;
+        databases.delete(name);
         db.close();
       };
       resolve(db);
     };
     open.onerror = () => reject(open.error);
   }).catch((error) => {
-    database = undefined;
+    databases.delete(name);
     throw error;
   });
+  databases.set(name, database);
   return database;
 }
 
@@ -43,16 +65,21 @@ function withRecoveryRevision(
   };
 }
 
-export async function writeRecovery(key: string, data: string) {
+export async function writeRecovery(
+  key: string,
+  data: string,
+  owner = "guest",
+  current = () => true,
+) {
+  if (!current()) return;
   if (!globalThis.indexedDB) {
-    localStorage.setItem(key, JSON.stringify([data]));
+    requireWritable();
+    localStorage.setItem(owner + ":" + key, JSON.stringify([data]));
     return;
   }
-  const db = await designStore();
+  const db = await designStore(owner);
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("projects", "readwrite", {
-      durability: "strict",
-    });
+    const tx = editorWrite(db, "strict");
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
     const records = tx.objectStore("projects");
@@ -60,16 +87,16 @@ export async function writeRecovery(key: string, data: string) {
     // A delayed snapshot from an earlier save must not replace a newer revision.
     const revision = Number(key.slice(start.length));
     withRecoveryRevision(records, start, (previous) => {
-      if (previous > revision) return;
+      if (!current() || previous > revision) return;
       records.put({ key, data }, start);
       records.put(revision, "revision:" + start);
     });
   });
 }
 
-export async function readRecovery(key: string) {
+export async function readRecovery(key: string, owner = "guest") {
   if (!globalThis.indexedDB) return;
-  const db = await designStore();
+  const db = await designStore(owner);
   const record = await new Promise<{ key: string; data: string } | undefined>(
     (resolve, reject) => {
       const req = db
@@ -83,24 +110,36 @@ export async function readRecovery(key: string) {
   if (record?.key === key) return validateStudioFile({ data: record.data });
 }
 
-export async function clearRecovery(id: string, through = Infinity) {
+export async function clearRecovery(
+  id: string,
+  through = Infinity,
+  owner = "guest",
+) {
   const start = prefix + id + ":";
   const matches = (key: string) =>
     key.startsWith(start) && Number(key.slice(start.length)) <= through;
+  requireWritable();
   for (let i = localStorage.length - 1; i >= 0; i--) {
     const key = localStorage.key(i);
-    if (key && matches(key)) localStorage.removeItem(key);
+    if (key?.startsWith(owner + ":") && matches(key.slice(owner.length + 1)))
+      localStorage.removeItem(key);
   }
   if (!globalThis.indexedDB) return;
-  const db = await designStore();
+  const db = await designStore(owner);
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("projects", "readwrite");
+    const tx = editorWrite(db);
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
     const records = tx.objectStore("projects");
     if (through === Infinity) {
       records.delete("thumbnail:" + id);
       records.delete("video:" + id);
+      records.delete("video-index:" + id);
+      records.delete("video-source:" + id);
+      records.delete("video-grant:" + id);
+      records.delete("video-png:" + id);
+      records.delete("video-grant:original:" + id);
+      records.delete("video-png:original:" + id);
     }
     withRecoveryRevision(records, start, (current) => {
       if (current > through) return;
@@ -110,9 +149,9 @@ export async function clearRecovery(id: string, through = Infinity) {
   });
 }
 
-export async function projectThumbnail(id: string) {
+export async function projectThumbnail(id: string, owner = "guest") {
   if (!globalThis.indexedDB) return;
-  const db = await designStore();
+  const db = await designStore(owner);
   return new Promise<string | undefined>((resolve, reject) => {
     const request = db
       .transaction("projects")
@@ -129,9 +168,15 @@ export async function projectThumbnail(id: string) {
   });
 }
 
-export async function saveThumbnail(id: string, studio: StudioBridge) {
-  if (!globalThis.indexedDB || studio.engine === "video") return;
-  const db = await designStore();
+export async function saveThumbnail(
+  id: string,
+  studio: StudioBridge,
+  owner = "guest",
+  current: () => boolean,
+) {
+  if (!globalThis.indexedDB || studio.engine === "video" || !current()) return;
+  const db = await designStore(owner);
+  if (!current()) return;
   let thumbnail: string | undefined;
   if (studio.engine === "images") {
     const frame = await studio.api.request<{
@@ -186,9 +231,8 @@ export async function saveThumbnail(id: string, studio: StudioBridge) {
         thumbnail = "data:image/png;base64," + image.data;
     }
   }
-  const records = db
-    .transaction("projects", "readwrite")
-    .objectStore("projects");
+  if (!current()) return;
+  const records = editorWrite(db).objectStore("projects");
   if (thumbnail && thumbnail.length <= 400000)
     records.put(thumbnail, "thumbnail:" + id);
   else records.delete("thumbnail:" + id);

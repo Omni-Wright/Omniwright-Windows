@@ -3,6 +3,17 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { nsisHash } from "./nsis-hash.mjs";
+test("the standard user verifies the publisher before setup and checks both installed payloads", () => {
+  const user = readFileSync(new URL("verify-nsis-user.ps1", import.meta.url), "utf8");
+  const ci = readFileSync(new URL("verify-nsis-ci.ps1", import.meta.url), "utf8");
+  for (const name of ["OMNIWRIGHT_CERT_THUMBPRINT", "OMNIWRIGHT_PUBLISHER_SUBJECT"]) {
+    assert(ci.includes("$env:" + name));
+    assert(user.includes("$env:" + name + " = $qa["));
+  }
+  assert.equal(user.match(/verify-publisher\.ps1" -Candidate \$setup\s+Invoke-InstallerCheck \$setup/g)?.length, 2);
+  assert.equal(user.match(/verify-publisher\.ps1" -Candidate \$binary/g)?.length, 2);
+  assert(user.indexOf("-Candidate $binary") < user.indexOf("node scripts/verify-modules-native"));
+});
 import {
   moduleWorkflows,
   modules,
@@ -48,6 +59,20 @@ test("main builds one portable plugin without publishing from pull requests", ()
     preflight >= 0 && preflight < template.indexOf("npm run desktop:build"),
   );
   const lifecycle = template.indexOf(nsis + "\n");
+  assert.match(template, /npm run desktop:build:signed -- --prepared\n/);
+  assert.match(template, /npm run desktop:build:signed -- --prepared --arm64/);
+  assert.doesNotMatch(template, /npm run desktop:build(?: |:arm64|\n)/);
+  assert(
+    template.indexOf("node scripts/build-signed.mjs --preflight") <
+      template.indexOf("npm run build:prepared"),
+  );
+  const beforeInstall = template.indexOf(
+    "node scripts/publish-modules.mjs --verify-windows",
+  );
+  assert(
+    beforeInstall > template.indexOf("--prepared --arm64") &&
+      beforeInstall < lifecycle,
+  );
   assert(lifecycle > template.indexOf("npm run desktop:build"));
   const order = [
     "node scripts/fetch-modules.mjs",
@@ -115,6 +140,7 @@ test("main builds one portable plugin without publishing from pull requests", ()
       module === "code" ? 0 : 1,
     );
     assert(!workflow.includes("secrets: inherit"));
+    assert.doesNotMatch(workflow, /TAURI_SIGNING|OMNIWRIGHT_UPDATER_KEY_FILE/);
     assert(!workflow.includes("extend_measurement"));
     assert.match(workflow, /branches: \[main\]/);
     assert.doesNotMatch(

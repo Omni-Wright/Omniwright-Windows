@@ -1,5 +1,5 @@
 import { createSignal, For, onMount, Show } from "solid-js";
-import { call, errorMessage, type ProviderId } from "./api";
+import { ownerCall, call, errorMessage, type ProviderId } from "./api";
 import "../api-models.css";
 
 type Format = "openai-chat" | "openai-responses" | "anthropic" | "gemini";
@@ -36,6 +36,7 @@ export function ApiModels(props: {
   onChanged: () => Promise<void>;
   onUse: (provider: ProviderId, accountId?: string, modelId?: string) => void;
 }) {
+  const call = ownerCall();
   const [config, setConfig] = createSignal<ApiModelsConfig>({
     schemaVersion: 1,
     connections: [],

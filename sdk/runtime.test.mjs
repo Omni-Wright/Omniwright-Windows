@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
-import { inspect, execute, digest } from "./runtime.mjs";
+import {
+  inspect,
+  execute,
+  digest,
+  describeActions,
+  commandPermissions,
+} from "./runtime.mjs";
 const pack = JSON.parse(
   readFileSync(
     new URL("./example/example.echo-0.1.0.owplugin", import.meta.url),
@@ -28,6 +34,73 @@ test("portable wasm example can echo user text but receives no implicit host dat
   await assert.rejects(execute(pack, "missing", ""), /Unknown/);
   await assert.rejects(execute(pack, "echo", "a".repeat(65536)), /64 KiB/);
 });
+function annotated(change = {}) {
+  const fixture = structuredClone(pack);
+  fixture.manifest.permissions = ["storage.local", "hardware.read"];
+  fixture.manifest.commands[0].action = {
+    schemaVersion: 1,
+    input: "text",
+    output: "text",
+    permissions: [],
+    effect: "read",
+    ...change,
+  };
+  return fixture;
+}
+
+test("manual API 1 stays undiscoverable and annotated commands use host-defined text schemas", async () => {
+  assert.deepEqual(describeActions(pack.manifest), []);
+  const fixture = annotated();
+  const [descriptor] = describeActions(fixture.manifest);
+  assert.equal(descriptor.id, "extension.example.echo.echo");
+  assert.equal(descriptor.pluginVersion, pack.manifest.version);
+  assert.deepEqual(descriptor.requiredGrants, [
+    "membership",
+    "verified_publisher",
+  ]);
+  assert.deepEqual(descriptor.inputSchema, descriptor.outputSchema);
+  assert.equal(descriptor.outputSchema.additionalProperties, false);
+  assert.equal(descriptor.maxOutputBytes, 65536);
+  assert.deepEqual(commandPermissions(fixture.manifest, "echo"), []);
+  assert.deepEqual(
+    await execute(fixture, "echo", "hello", { workers: 4 }, "secret"),
+    { text: "hello" },
+  );
+  await assert.rejects(execute(fixture, "echo", "x".repeat(65536)), /64 KiB/);
+});
+
+test("an action cannot widen grants, change the schema or persist on a read", async () => {
+  for (const change of [
+    { schemaVersion: 2 },
+    { input: "shell" },
+    { output: "html" },
+    { effect: "write" },
+    { effect: "run" },
+    { extra: true },
+    { permissions: ["network"] },
+    { permissions: ["storage.local", "storage.local"] },
+  ])
+    await assert.rejects(inspect(annotated(change)));
+  const read = annotated({ permissions: ["storage.local"] });
+  await assert.rejects(
+    execute(read, "echo", "hello", undefined, "state"),
+    /permission/,
+  );
+  const write = annotated({ permissions: ["storage.local"], effect: "write" });
+  await assert.rejects(
+    execute(write, "echo", "hello", undefined, "state", []),
+    /revoked/,
+  );
+  assert.deepEqual(
+    await execute(write, "echo", "hello", undefined, "state", [
+      "storage.local",
+    ]),
+    { text: "hello", state: "state" },
+  );
+  write.manifest.permissions = [];
+  await assert.rejects(inspect(write), /permission/);
+});
+
 test("reject tampering, unknown grants, incompatible APIs, impersonation and duplicate commands", async () => {
   await assert.rejects(
     inspect({ ...pack, sha256: "0".repeat(64) }),

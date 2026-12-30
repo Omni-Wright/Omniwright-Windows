@@ -1,3 +1,5 @@
+import { signInForNativeCheck } from "./qa-account.mjs";
+import { chromium } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { createServer, preview } from "vite";
 import { randomUUID } from "node:crypto";
@@ -70,6 +72,16 @@ try {
   }
   if (app.exitCode !== null || !ok) throw Error("No QA page");
   await new Promise((r) => setTimeout(r, 7000));
+  const browser = await chromium.connectOverCDP(url);
+  try {
+    const page = browser
+      .contexts()
+      .flatMap((c) => c.pages())
+      .find((p) => p.url().startsWith(origin + "/"));
+    await signInForNativeCheck(page, profile);
+  } finally {
+    await browser.close();
+  }
   for (const name of process.argv.includes("--video-4k")
     ? ["video-4k"]
     : process.argv.includes("--video")
@@ -80,7 +92,13 @@ try {
     let child = spawn(
       process.execPath,
       [
-        "scripts/verify-" + name + "-native.mjs",
+        join(
+          "..",
+          "Omniwright-" +
+            (name === "ui-ux" ? "UIUX" : name === "images" ? "Image" : "Video"),
+          "scripts",
+          "verify-" + name + "-native.mjs",
+        ),
         ...(reload ? ["--reload"] : []),
       ],
       {

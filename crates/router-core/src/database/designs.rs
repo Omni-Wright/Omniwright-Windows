@@ -11,6 +11,13 @@ pub struct DesignProjectInfo {
     pub updated_at: String,
 }
 
+#[derive(Serialize)]
+pub struct DesignProjectSummary {
+    #[serde(flatten)]
+    pub info: DesignProjectInfo,
+    pub revision: i64,
+}
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignProject {
@@ -30,7 +37,7 @@ fn info(row: &rusqlite::Row<'_>) -> rusqlite::Result<DesignProjectInfo> {
     })
 }
 
-fn project(connection: &Connection, id: &str) -> Result<DesignProject> {
+pub(super) fn project(connection: &Connection, id: &str) -> Result<DesignProject> {
     let value = connection.query_row("SELECT id,name,description,kind,updated_at,document,revision FROM design_projects WHERE id=?", [id], |row| {
         Ok((info(row)?, row.get::<_, String>(5)?, row.get::<_, i64>(6)?))
     }).optional()?.ok_or_else(|| AppError::new("NOT_FOUND", "Design project not found."))?;
@@ -41,11 +48,46 @@ fn project(connection: &Connection, id: &str) -> Result<DesignProject> {
     })
 }
 
+pub(super) fn check_editor(kind: &str, document: &serde_json::Value) -> Result<()> {
+    if kind != "video" && document.get("videoDelivery").is_some() {
+        return Err(AppError::new("INVALID_DESIGN", "Video delivery requirements need a Video project."));
+    }
+    if let Some(studio) = document.get("studio") {
+        let expected = match kind {
+            "vector-graphics" => "vector",
+            "pixel-graphics" => "pixel",
+            "images" => "images",
+            "video" => "video",
+            _ => "ui-ux",
+        };
+        let actual = studio
+            .get("engine")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("ui-ux");
+        if actual != expected
+            && !(actual == "images" && matches!(kind, "vector-graphics" | "pixel-graphics"))
+        {
+            return Err(AppError::new(
+                "INVALID_DESIGN",
+                "The saved document belongs to a different graphics editor.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Database {
     pub async fn design_projects(&self) -> Result<Vec<DesignProjectInfo>> {
+        Ok(self.design_project_summaries().await?.into_iter().map(|p| p.info).collect())
+    }
+
+    pub async fn design_project_summaries(&self) -> Result<Vec<DesignProjectSummary>> {
         self.call(|connection| {
-            let mut statement = connection.prepare("SELECT id,name,description,kind,updated_at FROM design_projects ORDER BY updated_at DESC,id")?;
-            let rows = statement.query_map([], info)?.collect::<std::result::Result<Vec<_>, _>>()?;
+            let mut statement = connection.prepare("SELECT id,name,description,kind,updated_at,revision FROM design_projects ORDER BY updated_at DESC,id")?;
+            let rows = statement.query_map([], |row| Ok(DesignProjectSummary {
+                info: info(row)?,
+                revision: row.get(5)?,
+            }))?.collect::<std::result::Result<Vec<_>, _>>()?;
             Ok(rows)
         }).await
     }
@@ -90,7 +132,15 @@ impl Database {
     }
 
     pub async fn design_project(&self, id: String) -> Result<DesignProject> {
-        self.call(move |connection| project(connection, &id)).await
+        self.with_design_project(id, Ok).await
+    }
+
+    pub async fn with_design_project<T: Send + 'static>(
+        &self,
+        id: String,
+        work: impl FnOnce(DesignProject) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        self.call(move |connection| work(project(connection, &id)?)).await
     }
 
     pub async fn manage_design(
@@ -141,13 +191,9 @@ impl Database {
         let encoded = serde_json::to_string(&document)?;
         self.call(move |connection| {
             let transaction = connection.transaction()?;
-            if let Some(studio) = document.get("studio") {
+            if document.get("studio").is_some() || document.get("videoDelivery").is_some() {
                 let kind: String = transaction.query_row("SELECT kind FROM design_projects WHERE id=?", [&id], |row| row.get(0))?;
-                let expected = match kind.as_str() { "vector-graphics" => "vector", "pixel-graphics" => "pixel", "images" => "images", "video" => "video", _ => "ui-ux" };
-                let actual = studio.get("engine").and_then(serde_json::Value::as_str).unwrap_or("ui-ux");
-                if actual != expected && !(actual == "images" && matches!(kind.as_str(), "vector-graphics" | "pixel-graphics")) {
-                    return Err(AppError::new("INVALID_DESIGN", "The saved document belongs to a different graphics editor."));
-                }
+                check_editor(&kind,&document)?;
             }
             let changed = transaction.execute("UPDATE design_projects SET document=?,revision=revision+1,updated_at=? WHERE id=? AND revision=?", params![encoded,now(),id,revision])?;
             if changed != 1 { return Err(AppError::new("DESIGN_CONFLICT", "This project changed in another window. Your edits are still on this canvas. Reopen the project to load its saved version.")); }
@@ -196,6 +242,7 @@ mod tests {
             assert_eq!(unchanged.revision, 0);
             assert_eq!(unchanged.document, source.document);
         }
+        let recovery_started = std::time::Instant::now();
         db.call(|c| Ok(c.execute_batch("PRAGMA query_only=OFF")?))
             .await
             .unwrap();
@@ -208,6 +255,12 @@ mod tests {
         assert_eq!(durable.revision, 1);
         assert_eq!(durable.document, saved.document);
         reopened.close().await;
+        println!(
+            "SQLite storage recovery os={} duration_ms={} prior_revision=0 saved_revision={}",
+            std::env::consts::OS,
+            recovery_started.elapsed().as_millis(),
+            durable.revision,
+        );
     }
 
     #[tokio::test]
@@ -242,6 +295,29 @@ mod tests {
         assert_eq!(db.design_project(copy.id).await.unwrap().info.name, "New");
         db.close().await;
     }
+    #[tokio::test]
+    async fn video_delivery_preserves_approved_cue_bounds() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(&root.path().join("router.db")).await.unwrap();
+        let video = db.create_design("Preview".into(), "".into(), "video".into()).await.unwrap();
+        let image = db.create_design("Cover".into(), "".into(), "images".into()).await.unwrap();
+        let mut document = video.document;
+        document["videoDelivery"] = serde_json::json!({
+            "durationSeconds": 15, "aspectRatio": "9:16", "frameRate": 25,
+            "audio": "source", "captions": "approved-transcript",
+            "captionCues": [{"start": 2000, "end": 3000, "text": "Hello"}]
+        });
+        assert!(db.save_design(image.info.id, image.revision, document.clone()).await.is_err());
+        let saved = db.save_design(video.info.id.clone(), video.revision, document).await.unwrap();
+        let mut outside = saved.document.clone();
+        outside["videoDelivery"]["captionCues"][0]["end"] = 15_001.into();
+        assert!(db.save_design(video.info.id.clone(), saved.revision, outside).await.is_err());
+        db.close().await;
+        let db = Database::open(&root.path().join("router.db")).await.unwrap();
+        assert_eq!(db.design_project(video.info.id).await.unwrap().document, saved.document);
+        db.close().await;
+    }
+
     #[tokio::test]
     async fn images_keep_legacy_projects_and_reject_cross_workspace_archives() {
         use base64::Engine as _;
@@ -382,7 +458,7 @@ mod tests {
                 );
                 assert_eq!(
                     c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-                    15
+                    16
                 );
                 assert!(!c
                     .prepare("PRAGMA foreign_key_check")?

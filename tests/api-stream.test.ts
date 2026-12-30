@@ -2,7 +2,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 import type { ChatInput } from "../src/bindings";
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({
-  invoke,
+  invoke: (command: string, args: unknown) =>
+    command === "data_info"
+      ? Promise.resolve({ ownerGeneration: "test-generation" })
+      : invoke(command, args),
   isTauri: () => true,
   Channel: class {
     onmessage: unknown;
@@ -47,6 +50,7 @@ for (const resume of [false, true]) {
       : stream({} as ChatInput, observer, signal);
     const outcome = expect(work).rejects.toThrow("Render failed");
     await Promise.resolve();
+    await vi.waitFor(() => expect(channel).toBeDefined());
     const event = {
       executionId: "execution",
       conversationId: "chat",
@@ -55,8 +59,15 @@ for (const resume of [false, true]) {
     };
     expect(() => channel.onmessage(event)).not.toThrow();
     await outcome;
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "cancel_execution",
+        expect.anything(),
+      ),
+    );
     expect(invoke).toHaveBeenCalledWith("cancel_execution", {
       executionId: "execution",
+      _ownerGeneration: "test-generation",
     });
     channel.onmessage({ ...event, type: "done" });
     expect(observer).toHaveBeenCalledTimes(1);
@@ -78,6 +89,7 @@ it("drops late stream events after done and removes cancellation listeners", asy
     type: "done",
     data: {},
   };
+  await vi.waitFor(() => expect(channel).toBeDefined());
   channel.onmessage(done);
   await work;
   channel.onmessage({ ...done, type: "progress" });

@@ -25,8 +25,9 @@ impl Provider for Fake {
         if cancel.is_cancelled() {
             return Err(AppError::new("CANCELLED", "Stopped"));
         }
-        let account =
-            accounts::current("api").expect("A direct API account must scope every stage");
+        let account = accounts::current("api")
+            .or_else(|| accounts::current("openai"))
+            .expect("A direct account must scope every stage");
         self.calls
             .lock()
             .unwrap()
@@ -37,6 +38,27 @@ impl Provider for Fake {
             .unwrap()
             .pop_front()
             .expect("Unexpected extra inference call");
+        if answer == "CHANGE_PROFILE" {
+            let mut profile = list(&self.db).await.unwrap().remove(0);
+            profile.executor = profile.orchestrator.clone();
+            save(&self.db, vec![profile]).await.unwrap();
+        }
+        if answer == "CHANGE_ENDPOINT" {
+            let mut config = super::super::api::config(&self.db).await.unwrap();
+            config.connections[1].url = "http://localhost:1236/v1/chat/completions".into();
+            super::super::api::save(&self.db, &serde_json::to_string(&config).unwrap())
+                .await
+                .unwrap();
+        }
+        if answer == "RECONNECT_EXECUTOR" {
+            self.db.call(|c| {
+                assert_eq!(c.execute(
+                    "UPDATE provider_accounts SET epoch=epoch+1 WHERE provider='openai' AND id='default'",
+                    [],
+                )?, 1);
+                Ok(())
+            }).await.unwrap();
+        }
         if answer == "DISABLE_EXECUTOR" {
             let profile = list(&self.db).await.unwrap().remove(0);
             let mut config = super::super::api::config(&self.db).await.unwrap();
@@ -339,6 +361,40 @@ async fn code_uses_workspace_review_and_missing_models_never_substitute() {
     state.db.close().await;
 }
 #[tokio::test]
+async fn active_quota_and_cancellation_block_inference_before_disclosure() {
+    let (_root, state, profile) = setup().await;
+    let mut rows = accounts::list_direct(&state.db).await.unwrap();
+    let settings = state.db.settings().await.unwrap();
+    let executor = rows
+        .iter_mut()
+        .find(|row| row.id == profile.executor.account_id)
+        .unwrap();
+    executor.usage.windows.push(accounts::UsageWindow {
+        id: "weekly".into(),
+        label: "Weekly".into(),
+        used_percent: 100.0,
+        remaining_percent: 0.0,
+        resets_at: Some(i64::MAX),
+        group_name: None,
+    });
+    assert_eq!(
+        destination(&rows, &profile.executor, &settings)
+            .err()
+            .unwrap()
+            .code,
+        "ORCHESTRATOR_QUOTA"
+    );
+    assert!(destination(&rows, &profile.orchestrator, &settings).is_ok());
+    let executor = rows
+        .iter_mut()
+        .find(|row| row.id == profile.executor.account_id)
+        .unwrap();
+    executor.usage.windows[0].resets_at = Some(1);
+    assert!(destination(&rows, &profile.executor, &settings).is_ok());
+    state.db.close().await;
+}
+
+#[tokio::test]
 async fn planner_failure_and_cancellation_do_not_start_the_executor() {
     for cancelled in [false, true] {
         let (_root, state, profile) = setup().await;
@@ -365,6 +421,7 @@ async fn planner_failure_and_cancellation_do_not_start_the_executor() {
                 .is_err());
         })
         .await;
+        assert_eq!(calls.lock().unwrap().len(), usize::from(!cancelled));
         assert!(calls
             .lock()
             .unwrap()
@@ -372,6 +429,49 @@ async fn planner_failure_and_cancellation_do_not_start_the_executor() {
             .all(|(role, _, _)| role == "planner"));
         state.db.close().await;
     }
+}
+
+#[tokio::test]
+async fn destination_changes_require_renewed_approval_before_executor_dispatch() {
+    for change in ["CHANGE_ENDPOINT", "CHANGE_PROFILE"] {
+        let (_root, state, profile) = setup().await;
+        let calls = fakes(&state, &[change], &["Should never be sent"]);
+        let (_, messages, _) = chat(&state, &profile).await;
+        assert_eq!(messages.last().unwrap().status, "error");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "planner");
+        assert_eq!(calls[0].1, profile.orchestrator.account_id);
+        drop(calls);
+        state.db.close().await;
+    }
+}
+
+#[tokio::test]
+async fn reconnecting_a_native_slot_during_planning_stops_before_executor_inference() {
+    let (_root, state, mut profile) = setup().await;
+    let mut executor = accounts::list_direct(&state.db).await.unwrap()
+        .into_iter().find(|row| row.id == profile.executor.account_id).unwrap();
+    executor.provider = "openai".into();
+    executor.id = "default".into();
+    let snapshot = serde_json::to_string(&executor).unwrap();
+    state.db.call(move |c| {
+        assert_eq!(c.execute(
+            "UPDATE provider_accounts SET snapshot=? WHERE provider='openai' AND id='default'",
+            [snapshot],
+        )?, 1);
+        Ok(())
+    }).await.unwrap();
+    profile.executor.provider = executor.provider;
+    profile.executor.account_id = executor.id;
+    save(&state.db, vec![profile.clone()]).await.unwrap();
+
+    let calls = fakes(&state, &["RECONNECT_EXECUTOR"], &["Must never be sent"]);
+    let (_, messages, _) = chat_in(&state, &profile, "code").await;
+    let last = messages.last().unwrap();
+    assert_eq!(last.error_code.as_deref(), Some("ORCHESTRATOR_RECIPIENT_CHANGED"));
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    state.db.close().await;
 }
 
 #[tokio::test]
@@ -503,6 +603,7 @@ async fn real_http_adapters_keep_planner_and_executor_models_credentials_and_usa
         .await
         .unwrap();
     let server = tokio::spawn(async move {
+        let mut recipients = Vec::new();
         for (role, answer) in [
             ("planner", "Plan"),
             ("executor", "First draft"),
@@ -539,6 +640,7 @@ async fn real_http_adapters_keep_planner_and_executor_models_credentials_and_usa
                             serde_json::from_slice(&bytes[end + 4..]).unwrap();
                         assert_eq!(body["model"], format!("{role}-model"));
                         assert!(body.to_string().contains("Earlier context"));
+                        recipients.push(role);
                         break;
                     }
                 }
@@ -547,6 +649,7 @@ async fn real_http_adapters_keep_planner_and_executor_models_credentials_and_usa
             let body=json!({"choices":[{"message":{"content":answer},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}).to_string();
             socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
         }
+        recipients
     });
     let (_, messages, events) = chat(&state, &profile).await;
     assert_eq!(
@@ -565,12 +668,21 @@ async fn real_http_adapters_keep_planner_and_executor_models_credentials_and_usa
         messages.last().unwrap().content,
         "Corrected live fixture answer"
     );
-    tokio::time::timeout(Duration::from_secs(5), server)
+    let recipients = tokio::time::timeout(Duration::from_secs(5), server)
         .await
         .unwrap()
         .unwrap();
-    let (logs,tokens)=state.db.call(|c|Ok(c.query_row("SELECT COUNT(*),SUM(json_extract(token_usage,'$.input_tokens')) FROM execution_logs WHERE provider='api' AND outcome='complete'",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?)))?)).await.unwrap();
-    assert_eq!(logs, 5);
-    assert_eq!(tokens, 50);
+    assert_eq!(recipients, ["planner", "executor", "planner", "executor", "planner"]);
+    let (logs, input, output) = state.db.call(|c| {
+        Ok(c.query_row(
+            "SELECT COUNT(*), SUM(json_extract(token_usage,'$.input_tokens')),
+                    SUM(json_extract(token_usage,'$.output_tokens'))
+             FROM execution_logs WHERE provider='api' AND outcome='complete'",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+        )?)
+    }).await.unwrap();
+    assert_eq!((logs, input, output), (5, 50, 25));
+    println!("Loopback API calls={logs} recipients={recipients:?} input_tokens={input} output_tokens={output} billed_calls=0");
     state.db.close().await;
 }

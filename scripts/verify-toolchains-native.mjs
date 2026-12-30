@@ -52,7 +52,23 @@ try {
   page.setDefaultTimeout(60000);
   const invoke = (c, args = {}) =>
     page.evaluate(
-      ([c, args]) => window.__TAURI_INTERNALS__.invoke(c, args),
+      async ([c, args]) => {
+        const qaInvoke = async (command, args) => {
+          const runtime = window.__TAURI_INTERNALS__;
+          if (
+            command === "data_info" ||
+            command === "auth_status" ||
+            command.startsWith("plugin:")
+          )
+            return runtime.invoke(command, args);
+          const info = await runtime.invoke("data_info");
+          return runtime.invoke(command, {
+            ...args,
+            _ownerGeneration: info.ownerGeneration,
+          });
+        };
+        return qaInvoke(c, args);
+      },
       [c, args],
     );
   const info = await invoke("data_info");

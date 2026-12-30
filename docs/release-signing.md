@@ -1,4 +1,10 @@
-Signing is not configured on this laptop. The normal local installer is unsigned and the updater feature is disabled. No update server is contacted in that build.
+# Windows release trust
+
+**Signed promotion is blocked as of 28 December 2026.** Neither personal certificate store on the review machine had a code-signing certificate. The approved publisher, timestamp service and independent protected updater key pair are unconfirmed. The public Windows 0.5.1 download remains unsigned. Ordinary local builds disable the updater and do not contact an update server.
+
+The developer workflow in `.github/workflows/windows.yml` does not promote a release. In `.github/workflows/module-ci.yml` the release job runs `scripts/build-signed.mjs --prepared` for x64 and repeats it with `--arm64`. Each architecture produces a loose `omniwright.exe`, an NSIS installer in `bundle/nsis` and its detached updater signature. The installed binary is a separate verification target because NSIS packaging changes the bundle marker.
+
+`publish-modules.mjs --verify-windows` verifies the publisher, timestamp and detached signatures and records the six file digests before installation. The disposable test user receives the public publisher policy through the existing QA pipe and rechecks each installer and installed binary. The x64 runner does not execute the ARM64 application. Preserve the installed payload hash check. A mismatch blocks promotion until the signed payload is independently reconciled. Staging and promotion require the same tested bytes and a compatible registry validator. No real signed build, update or rollback has been qualified.
 
 Omniwright uses `OMNIWRIGHT_*` configuration below. Existing `PROMPT_ROUTER_*`
 names remain accepted so current signing setups keep working.
@@ -6,6 +12,7 @@ names remain accepted so current signing setups keep working.
 For a signed release, configure these environment variables in a protected release environment:
 
 - `OMNIWRIGHT_CERT_THUMBPRINT`: Windows certificate-store SHA-1 thumbprint for an installed code-signing certificate with access to its private key.
+- `OMNIWRIGHT_PUBLISHER_SUBJECT`: approved exact certificate subject, checked independently of the thumbprint.
 - `TAURI_SIGNING_PRIVATE_KEY`: protected Tauri updater key file reference. Set `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if needed.
 - `OMNIWRIGHT_UPDATER_PUBLIC_KEY_FILE`: path to the matching public-key file.
 - `OMNIWRIGHT_UPDATER_ENDPOINT`: HTTPS update-manifest URL, including Tauri placeholders if needed.

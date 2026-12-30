@@ -17,7 +17,12 @@ import {
   type ModuleStatus,
 } from "../src/ui/modules";
 import { call } from "../src/ui/api";
-vi.mock("../src/ui/api", () => ({ call: vi.fn(), errorMessage: String }));
+vi.mock("../src/ui/api", () =>
+  (() => {
+    const api = { call: vi.fn(), errorMessage: String };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   Channel: class {
@@ -96,7 +101,7 @@ it("keeps missing modules gated until restart and checks unsaved work before res
   }
   render(() => (
     <>
-      <DesktopPlugins checkSavedWork={beforeRestart} />
+      <DesktopPlugins owner="fixture" checkSavedWork={beforeRestart} />
       <ModuleGate id="code">
         <Code />
       </ModuleGate>
@@ -145,7 +150,7 @@ it("retains the active native workspace until a removal is activated by restarti
   );
   render(() => (
     <>
-      <DesktopPlugins />
+      <DesktopPlugins owner="fixture" />
       <ModuleGate id="image">
         <div>Images canvas</div>
       </ModuleGate>
@@ -173,7 +178,7 @@ it("leaves modules unavailable when a download fails integrity verification", as
     );
   });
   await refreshModules();
-  render(() => <DesktopPlugins />);
+  render(() => <DesktopPlugins owner="fixture" />);
   await screen.findByRole("heading", { name: "Code" });
   fireEvent.click(
     screen.getAllByRole("button", { name: "Download and install" })[0]!,
@@ -189,7 +194,7 @@ it("leaves modules unavailable when a download fails integrity verification", as
 
 it("filters editor cards independently of local extensions", async () => {
   vi.mocked(call).mockResolvedValue(rows() as never);
-  render(() => <DesktopPlugins />);
+  render(() => <DesktopPlugins owner="fixture" />);
   await screen.findByRole("heading", { name: "Code" });
   fireEvent.input(screen.getByRole("searchbox"), { target: { value: "uiux" } });
   expect(screen.queryByRole("heading", { name: "Code" })).toBeNull();
@@ -212,7 +217,7 @@ it("updates only the approved release digest and permits return to the base plug
   vi.mocked(call).mockImplementation(
     async (command) => (command === "module_check" ? next : current) as never,
   );
-  render(() => <DesktopPlugins />);
+  render(() => <DesktopPlugins owner="fixture" />);
   const card = (await screen.findByRole("heading", { name: "Code" })).closest(
     "article",
   )!;
@@ -231,4 +236,18 @@ it("updates only the approved release digest and permits return to the base plug
   );
   fireEvent.click(within(card).getByText("Restore 0.0.9"));
   expect(call).toHaveBeenCalledWith("module_rollback", { id: "code" });
+});
+
+it("opens each installed editor directly from Plugins", async () => {
+  vi.mocked(call).mockResolvedValue(rows(true) as never);
+  render(() => <DesktopPlugins owner="fixture" />);
+  for (const [name, path] of [
+    ["UI/UX", "uiux"],
+    ["Images", "images"],
+    ["Video", "video"],
+  ]) {
+    expect(
+      await screen.findByRole("link", { name: "Open " + name }),
+    ).toHaveAttribute("href", "#/" + path);
+  }
 });

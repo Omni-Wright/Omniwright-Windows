@@ -113,6 +113,8 @@ try {
       result: null,
     };
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === "data_info")
+        return { ownerGeneration: "synthetic-layout-session", member: true };
       if (command === "get_conversation_context")
         return {
           conversationId: args.conversationId,
@@ -189,7 +191,7 @@ try {
       return original(command, args);
     };
   });
-  await page.goto("http://127.0.0.1:1437/");
+  await page.goto("http://127.0.0.1:1437/",{waitUntil:"domcontentloaded"});
   mkdirSync("artifacts", { recursive: true });
   await page.getByRole("heading", { name: "What can I help with?" }).waitFor();
   assert.equal(
@@ -290,9 +292,7 @@ try {
     .click();
   await page.waitForFunction(() => window.fileSaves === 1);
   await code.getByRole("button", { name: "Back to task", exact: true }).click();
-  await code
-    .getByRole("link", { name: "Context & memory", exact: true })
-    .click();
+  await code.getByRole("link", { name: "Memory", exact: true }).click();
   await page
     .getByRole("heading", { name: "Context & memory", exact: true })
     .waitFor();
@@ -340,7 +340,7 @@ try {
     await page.getByRole("button", { name: "Refresh apps" }).count(),
     0,
   );
-  await page.getByRole("link", { name: "Design", exact: true }).click();
+  await page.getByRole("link", { name: "UI/UX", exact: true }).click();
   await page
     .getByRole("button", { name: "Open Welcome screen", exact: true })
     .click();

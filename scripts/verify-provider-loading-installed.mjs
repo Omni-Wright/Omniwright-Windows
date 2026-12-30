@@ -15,7 +15,23 @@ try {
   page.on("pageerror", (error) => errors.push(error.message));
   const invoke = (command, args) =>
     page.evaluate(
-      ({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args),
+      async ({ command, args }) => {
+        const qaInvoke = async (command, args) => {
+          const runtime = window.__TAURI_INTERNALS__;
+          if (
+            command === "data_info" ||
+            command === "auth_status" ||
+            command.startsWith("plugin:")
+          )
+            return runtime.invoke(command, args);
+          const info = await runtime.invoke("data_info");
+          return runtime.invoke(command, {
+            ...args,
+            _ownerGeneration: info.ownerGeneration,
+          });
+        };
+        return qaInvoke(command, args);
+      },
       { command, args },
     );
   await page.evaluate(() => {
@@ -113,10 +129,25 @@ try {
     includeUsage: true,
   });
   const stages = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+
     const elapsedMs = Math.round(
       performance.now() - window.__providerStages.started,
     );
-    await window.__TAURI_INTERNALS__.invoke("plugin:event|unlisten", {
+    await qaInvoke("plugin:event|unlisten", {
       event: "provider_account_updated",
       eventId: window.__providerStageListener,
     });

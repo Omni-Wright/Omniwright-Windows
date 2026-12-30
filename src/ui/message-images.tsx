@@ -1,11 +1,12 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
-import { call, errorMessage } from "./api";
+import { ownerCall, call, errorMessage } from "./api";
 import type { ImageAttachment } from "../bindings";
 import "./message-images.css";
 export function MessageImages(props: {
   conversation: string;
   message: string;
 }) {
+  const call = ownerCall();
   const [images, setImages] = createSignal<ImageAttachment[]>([]),
     [error, setError] = createSignal("");
   let active = true,

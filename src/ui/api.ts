@@ -1,4 +1,29 @@
-import { invoke, Channel, isTauri } from "@tauri-apps/api/core";
+import { invoke as tauriInvoke, Channel, isTauri } from "@tauri-apps/api/core";
+import { OwnerTransport } from "./owner-transport";
+import { getOwner, onCleanup } from "solid-js";
+const ownerTransport = new OwnerTransport(tauriInvoke);
+const invoke = <T>(command: string, args?: Record<string, unknown>) =>
+  ownerTransport.invoke<T>(command, args);
+export function ownerCall(): typeof call {
+  const bound = ownerTransport.scope();
+  let disposed = false;
+  if (getOwner())
+    onCleanup(() => {
+      disposed = true;
+    });
+  return (async (command: string, args?: Record<string, unknown>) => {
+    if (disposed)
+      throw Object.assign(new Error("This account view is closed."), {
+        code: "OWNER_CHANGED",
+      });
+    const result = await bound(command, args);
+    if (disposed)
+      throw Object.assign(new Error("This account view is closed."), {
+        code: "OWNER_CHANGED",
+      });
+    return result;
+  }) as typeof call;
+}
 import type {
   BlockDiff,
   ChatInput,
@@ -50,6 +75,7 @@ export interface Usage {
   }[];
 }
 export interface PreviewState {
+  ownerGeneration?: string;
   conversationId: string;
   url: string;
   title: string;
@@ -177,7 +203,92 @@ export type AndroidManagement =
   | { kind: "create"; spec: AndroidSpec }
   | { kind: "start"; id: string; cold: boolean; wipe: boolean }
   | { kind: "stop" | "delete"; id: string };
+export interface Identity {
+  id: string;
+  storageKey?: string;
+  generation?: string;
+  email: string;
+  expiresAt: number;
+}
 export interface Commands {
+  chat_draft_read: { args: { key: string }; result: string | null };
+  chat_draft_save: { args: { key: string; text: string }; result: void };
+  agent_extension_connect: {
+    args: {
+      channel: Channel<{
+        ticket: string;
+        request: import("./agent-types").ActionRequest | null;
+      }>;
+    };
+    result: void;
+  };
+  agent_extension_reply: {
+    args: { ticket: string; result?: unknown; error?: string };
+    result: void;
+  };
+  agent_catalog: {
+    args: { conversationId: string };
+    result: import("./agent-types").ActionCatalog;
+  };
+  agent_invoke: {
+    args: {
+      conversationId: string;
+      request: import("./agent-types").ActionRequest;
+    };
+    result: import("./agent-types").ActionReceipt;
+  };
+  agent_tasks: { args?: never; result: import("./agent-types").TaskSummary[] };
+  agent_task_create: {
+    args: { conversationId: string; plan: import("./agent-types").TaskPlan };
+    result: import("./agent-types").AgentTask;
+  };
+  agent_task_get: {
+    args: { id: string; openOperation?: string };
+    result: import("./agent-types").AgentTask;
+  };
+  agent_task_run: {
+    args: { id: string };
+    result: import("./agent-types").AgentTask;
+  };
+  agent_task_bind: {
+    args: {
+      id: string;
+      revision: number;
+      stepId: string;
+      conversationId: string;
+      expectedRevision?: number;
+    };
+    result: import("./agent-types").AgentTask;
+  };
+  agent_task_attach_png: {
+    args: {
+      id: string;
+      revision: number;
+      stepId: string;
+      artwork: import("./agent-types").Artwork;
+      data: string;
+    };
+    result: import("./agent-types").AgentTask;
+  };
+  agent_task_skip: {
+    args: { id: string; revision: number; stepId: string };
+    result: import("./agent-types").AgentTask;
+  };
+  agent_task_cancel: {
+    args: { id: string; revision: number };
+    result: import("./agent-types").AgentTask;
+  };
+  auth_status: { args?: never; result: Identity | null };
+  auth_login: {
+    args: { email: string; password: string; signup: boolean };
+    result: Identity;
+  };
+  auth_email: { args: { email: string; reset: boolean }; result: null };
+  auth_code: { args: { email: string | null; code: string; attempt?: string }; result: Identity };
+  auth_browser_begin: { args?: never; result: { url: string; attempt: string } };
+  auth_browser_wait: { args: { attempt: string }; result: string };
+  auth_browser_cancel: { args: { attempt: string }; result: void };
+  auth_logout: { args?: never; result: boolean };
   publisher_policy: { args?: never; result: unknown };
   plugin_hardware: {
     args?: never;
@@ -615,6 +726,20 @@ export interface Commands {
     args: { path: string; expectedRoot: string; conversationId: string };
     result: { path: string; content: string; hash: string | null };
   };
+  code_workspace_import_png: {
+    args: {
+      expectedRoot: string;
+      conversationId: string;
+      image: {
+        project: string;
+        revision: number;
+        sourceDigest: string;
+        digest: string;
+        data: string;
+      };
+    };
+    result: string | null;
+  };
   code_workspace_save: {
     args: {
       path: string;
@@ -628,7 +753,7 @@ export interface Commands {
   };
   list_design_projects: {
     args?: never;
-    result: import("@omniwright/uiux/src/ui/design-document.ts").DesignProjectInfo[];
+    result: (import("@omniwright/uiux/src/ui/design-document.ts").DesignProjectInfo & { revision: number })[];
   };
   create_design_project: {
     args: {
@@ -805,15 +930,29 @@ export interface Commands {
   reset_settings: { args?: never; result: Settings };
   data_info: {
     args?: never;
-    result: { path: string; bytes: number; encrypted: boolean };
+    result: {
+      path: string | null;
+      bytes: number;
+      encrypted: boolean;
+      locked?: boolean;
+      legacyAvailable?: boolean;
+      restoreId: string | null;
+      ownerGeneration?: string;
+      member?: boolean;
+    };
   };
-  choose_legacy: { args?: never; result: ImportPreview | null };
+  choose_legacy: {
+    args?: { previousDevice: boolean };
+    result: ImportPreview | null;
+  };
+  cancel_import: { args: { ticket: string }; result: void };
   import_legacy: {
     args: {
       ticket: string;
       fingerprint: string;
       preferences: boolean;
       approved: boolean;
+      editorInventorySha256?: string;
     };
     result: ImportReport;
   };
@@ -826,12 +965,13 @@ export interface Commands {
     result: string | null;
   };
   export_artwork: {
-    args: { name: string; data: string };
-    result: string | null;
+    args: { name: string; data: string; source?: { id: string; revision: number; restoreId: string | null; editor?: "ui-ux" | "video" } };
+    result: string | { path: string; source: { id: string; revision: number } } | null;
   };
   export_data: { args?: never; result: string | null };
   copy_text: { args: { text: string }; result: void };
   open_external: { args: { url: string }; result: void };
+  auth_browser_url: { args: { method: "google" | "email" }; result: string };
   import_answer: {
     args: { conversationId: string; messageId: string; content: string };
     result: { ok: boolean };
@@ -872,6 +1012,8 @@ export async function call<K extends keyof Commands>(
   try {
     return await invoke(command, args as Record<string, unknown>);
   } catch (error) {
+    if (typeof error === "object" && error && "code" in error)
+      throw Object.assign(new Error(errorMessage(error)), { code: error.code });
     throw new Error(
       typeof error === "object" && error && "message" in error
         ? String(error.message)
@@ -880,6 +1022,7 @@ export async function call<K extends keyof Commands>(
   }
 }
 export interface NativeEvent {
+  ownerGeneration?: string;
   executionId: string;
   conversationId: string;
   type: string;
@@ -901,6 +1044,8 @@ export function stream(
     return Promise.reject(
       new DOMException("Generation was stopped before starting.", "AbortError"),
     );
+  const scoped = ownerTransport.scope();
+  const owner = ownerTransport.ownerSignal;
   return new Promise((resolve, reject) => {
     let executionId: string | undefined;
     let finished = false;
@@ -909,17 +1054,19 @@ export function stream(
       finished = true;
       signal.removeEventListener("abort", cancel);
       observer?.removeEventListener("abort", detach);
+      owner.removeEventListener("abort", detach);
       resolve();
     };
     const cancel = () => {
       if (executionId)
-        void call("cancel_execution", { executionId }).catch(() => {});
+        void scoped("cancel_execution", { executionId }).catch(() => {});
     };
     const fail = (error: unknown) => {
       if (finished) return;
       finished = true;
       signal.removeEventListener("abort", cancel);
       observer?.removeEventListener("abort", detach);
+      owner.removeEventListener("abort", detach);
       reject(new Error(errorMessage(error)));
     };
     const channel = new Channel<NativeEvent>();
@@ -933,17 +1080,13 @@ export function stream(
         fail(error);
         return;
       }
-      if (event.type === "done") {
-        finished = true;
-        signal.removeEventListener("abort", cancel);
-        observer?.removeEventListener("abort", detach);
-        resolve();
-      }
+      if (event.type === "done") detach();
     };
+    owner.addEventListener("abort", detach, { once: true });
     signal.addEventListener("abort", cancel, { once: true });
     observer?.addEventListener("abort", detach, { once: true });
     if (observer?.aborted) detach();
-    void invoke<string>("start_chat", { input, onEvent: channel })
+    void scoped<string>("start_chat", { input, onEvent: channel })
       .then((id) => {
         executionId = id;
         if (signal.aborted && !finished) cancel();
@@ -964,6 +1107,8 @@ export function resumeStream(
         "AbortError",
       ),
     );
+  const scoped = ownerTransport.scope();
+  const owner = ownerTransport.ownerSignal;
   return new Promise((resolve, reject) => {
     let finished = false;
     const detach = () => {
@@ -971,16 +1116,18 @@ export function resumeStream(
       finished = true;
       signal.removeEventListener("abort", cancel);
       observer?.removeEventListener("abort", detach);
+      owner.removeEventListener("abort", detach);
       resolve();
     };
     const cancel = () => {
-      void call("cancel_execution", { executionId }).catch(() => {});
+      void scoped("cancel_execution", { executionId }).catch(() => {});
     };
     const fail = (error: unknown) => {
       if (finished) return;
       finished = true;
       signal.removeEventListener("abort", cancel);
       observer?.removeEventListener("abort", detach);
+      owner.removeEventListener("abort", detach);
       reject(new Error(errorMessage(error)));
     };
     const channel = new Channel<NativeEvent>();
@@ -993,24 +1140,17 @@ export function resumeStream(
         fail(error);
         return;
       }
-      if (event.type === "done") {
-        finished = true;
-        signal.removeEventListener("abort", cancel);
-        observer?.removeEventListener("abort", detach);
-        resolve();
-      }
+      if (event.type === "done") detach();
     };
+    owner.addEventListener("abort", detach, { once: true });
     signal.addEventListener("abort", cancel, { once: true });
     observer?.addEventListener("abort", detach, { once: true });
     if (observer?.aborted) detach();
-    void invoke<boolean>("attach_execution", { executionId, onEvent: channel })
+    void scoped<boolean>("attach_execution", { executionId, onEvent: channel })
       .then((attached) => {
         if (finished) return;
-        if (!attached) {
-          finished = true;
-          signal.removeEventListener("abort", cancel);
-          resolve();
-        } else if (signal.aborted) cancel();
+        if (!attached) detach();
+        else if (signal.aborted) cancel();
       })
       .catch(fail);
   });

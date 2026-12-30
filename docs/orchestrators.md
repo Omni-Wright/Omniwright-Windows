@@ -27,7 +27,7 @@ All stages share the request's total timeout, cancellation and conversation/proj
 
 Each profile stores provider, account ID, model ID and optional reasoning level separately for both roles. Supported sources are connected Codex, Antigravity and Claude accounts plus configured direct API models. A profile cannot reference another orchestrator. Both roles may use the same model, or different models/accounts/providers.
 
-An unavailable account, disabled provider, missing model or unsupported saved reasoning level requires reconnecting or editing the profile. No replacement account/model or paid fallback is selected. Auto routing does not select named orchestrators. API credentials remain in their API connection's protected storage; profiles contain references, not keys.
+An unavailable account, disabled provider, missing model or unsupported saved reasoning level requires reconnecting or editing the profile. If an account reconnects or the API configuration changes during a run, the next stage pauses for renewed review. No replacement account/model or paid fallback is selected. Auto routing does not select named orchestrators. API credentials remain in their API connection's protected storage; profiles contain references, not keys.
 
 Planning, execution, reviews and revisions each use their selected account's allowance or API billing. Individual completed stages record provider-reported usage under the correct account. Interrupted stages have no invented usage or price. With two revisions, Chat can make up to seven inference calls per turn. It stops earlier when approved or when the shared time limit is reached.
 

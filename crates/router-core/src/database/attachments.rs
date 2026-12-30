@@ -33,7 +33,7 @@ pub async fn store(db: &Database, bytes: Vec<u8>, mime: &str) -> Result<Attachme
     let hash = format!("{:x}", Sha256::digest(&bytes));
     let mime = mime.to_owned();
     let directory = db
-        .path
+        .path()?
         .parent()
         .ok_or_else(|| AppError::new("ATTACHMENT_PATH", "Application data path unavailable."))?
         .join("attachments");

@@ -2939,12 +2939,13 @@ dependencies = [
 
 [[package]]
 name = "omniwright-desktop"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
  "csv",
  "flate2",
+ "minisign-verify",
  "open",
  "regex",
  "reqwest",
@@ -3775,7 +3776,7 @@ dependencies = [
 
 [[package]]
 name = "router-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

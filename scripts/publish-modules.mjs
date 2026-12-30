@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { resolve, join } from "node:path";
 import { ids, listing, safePath } from "./module-packs.mjs";
 import { fileURLToPath } from "node:url";
+import { verifyWindowsTrust, windowsDigests } from "./windows-trust.mjs";
 
 export const products = {
   all: "Omniwright",
@@ -47,6 +48,7 @@ function identity(env) {
       `Omni-Wright/${repository(selected, env.BUILD_TARGET)}` ||
     !/^[a-f0-9]{40}$/.test(env.SOURCE_SHA ?? "") ||
     !/^[a-f0-9]{40}$/.test(env.HOST_SHA ?? "") ||
+    (selected === "all" && env.HOST_SHA !== env.SOURCE_SHA) ||
     !/^refs\/(heads|tags|pull)\/[A-Za-z0-9_./-]+$/.test(env.SOURCE_REF ?? "") ||
     !/^[1-9]\d*$/.test(env.BUILD_RUN_ID ?? "") ||
     !/^[1-9]\d*$/.test(env.BUILD_RUN_ATTEMPT ?? "")
@@ -125,6 +127,12 @@ function binaries(target) {
   return [
     target === "linux-x64" ? "desktop/omniwright" : "desktop/omniwright.exe",
     ...installerPaths(target),
+    ...(target === "windows-x64"
+      ? [
+          "desktop/omniwright-arm64.exe",
+          ...installerPaths(target).map((path) => path + ".sig"),
+        ]
+      : []),
   ];
 }
 export function packageInputs(root, target) {
@@ -155,6 +163,16 @@ export function packageInputs(root, target) {
   });
 }
 function verifyInstallers(directory, target, result) {
+  if (
+    result.cleanup?.revokedSessions !== 3 ||
+    result.cleanup.profileRemoved !== true
+  )
+    throw Error("Native session or profile cleanup is incomplete");
+  if (target === "windows-x64") {
+    for (const file of binaries(target))
+      if (fingerprint(directory, file).sha256 !== result.beforeInstall?.[file])
+        throw Error("Unverified or duplicate installer evidence for " + file);
+  }
   const seen = new Set();
   for (const path of installerPaths(target)) {
     const digest = fingerprint(directory, path).sha256;
@@ -205,6 +223,7 @@ export function prepareBuild({
   root = resolve(import.meta.dirname, ".."),
   directory = join(root, "artifacts/r2-release"),
   env = process.env,
+  trust = verifyWindowsTrust,
 } = {}) {
   const source = identity(env),
     packs = join(root, "artifacts/module-packs"),
@@ -242,6 +261,11 @@ export function prepareBuild({
       throw Error(
         "Native module verification must pass for this exact harness",
       );
+    if (source.target === "windows-x64") {
+      files.push(copy(packages[1].binary, "desktop/omniwright-arm64.exe"));
+      for (const pack of packages)
+        files.push(copy(pack.source + ".sig", pack.path + ".sig"));
+    }
     verifyInstallers(directory, source.target, result);
     files.push(
       copy(
@@ -252,6 +276,9 @@ export function prepareBuild({
   }
   const manifest = {
     schema: 1,
+    ...(source.target === "windows-x64"
+      ? { windowsTrust: trust(directory, env) }
+      : {}),
     ...source,
     version: productVersion,
     createdAt: new Date().toISOString(),
@@ -319,6 +346,7 @@ export function publishModules({
   upload = execFileSync,
   download = execFileSync,
   log = console.log,
+  trust = verifyWindowsTrust,
 } = {}) {
   const source = identity(env),
     manifest = json(join(directory, "build.json")),
@@ -331,6 +359,8 @@ export function publishModules({
   );
   if (
     manifest.schema !== 1 ||
+    (source.module === "all" &&
+      JSON.stringify(manifest.architectures) !== '["x64","arm64"]') ||
     manifest.os !== source.target.split("-")[0] ||
     manifest.architecture !== (source.target === "portable" ? "any" : "x64") ||
     new Date(manifest.createdAt).toISOString() !== manifest.createdAt ||
@@ -385,6 +415,14 @@ export function publishModules({
     verifyInstallers(directory, source.target, result);
     if (!result.passed || result.build !== catalog.build)
       throw Error("Native module verification is missing");
+    if (
+      source.target === "windows-x64" &&
+      JSON.stringify(trust(directory, env)) !==
+        JSON.stringify(manifest.windowsTrust)
+    )
+      throw Error(
+        "Windows trust evidence no longer matches the staged release",
+      );
   }
   const buildFile = fingerprint(directory, "build.json");
   const checksums =
@@ -494,6 +532,21 @@ export function publishModules({
       throw Error("R2 content mismatch: " + key);
     log(`Verified s3://${env.R2_BUCKET}/${key}`);
   }
+  const record = releaseRecord(manifest);
+  const key = "releases/" + record.product + "/" + record.version + ".json";
+  function existingRelease() {
+    if (!head(key)) return false;
+    const old = JSON.parse(readBack(key));
+    if (
+      ["api", "product", "version", "sha", "sha256", "bytes"].some(
+        (k) => old[k] !== record[k],
+      )
+    )
+      throw Error("Conflicting release for " + key);
+    return true;
+  }
+  // Check before uploading the build and again in case another run won the race.
+  existingRelease();
   for (const file of files) put(file, `${prefix}/${file.path}`);
   if (source.module === "all")
     for (const module of catalog.modules)
@@ -504,17 +557,7 @@ export function publishModules({
   put(fingerprint(directory, "SHA256SUMS.txt"), `${prefix}/SHA256SUMS.txt`);
   // A build becomes complete only after every binary and plugin object has been verified in R2.
   put(buildFile, `${prefix}/build.json`);
-  const record = releaseRecord(manifest);
-  const key = "releases/" + record.product + "/" + record.version + ".json";
-  if (head(key)) {
-    const old = JSON.parse(readBack(key));
-    if (
-      ["api", "product", "version", "sha", "sha256", "bytes"].some(
-        (k) => old[k] !== record[k],
-      )
-    )
-      throw Error("Conflicting release for " + key);
-  } else {
+  if (!existingRelease()) {
     writeFileSync(
       join(directory, "release.json"),
       JSON.stringify(record) + "\n",
@@ -538,6 +581,17 @@ if (
       process.platform.replace("win32", "windows") + "-" + process.arch
   )
     throw Error("Runner and release target differ");
-  if (process.argv.includes("--prepare")) prepareBuild();
-  else publishModules();
+  if (process.argv[2] === "--verify-windows") {
+    const packages = packageInputs(process.cwd(), "windows-x64");
+    const before = windowsDigests(packages);
+    verifyWindowsTrust(process.cwd(), process.env, packages);
+    if (JSON.stringify(before) !== JSON.stringify(windowsDigests(packages)))
+      throw Error("Signed inputs changed during verification");
+    writeFileSync(
+      "artifacts/windows-before-install.json",
+      JSON.stringify(before),
+    );
+  } else if (process.argv[2] === "--prepare") prepareBuild();
+  else if (process.argv.length === 2) publishModules();
+  else throw Error("Unrecognized release operation");
 }

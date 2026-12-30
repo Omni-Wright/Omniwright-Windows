@@ -69,6 +69,20 @@ function fixture(module = "code", linux = false) {
       [linux ? "desktop/installer.deb" : "desktop/installer.exe"]:
         digest(native),
     };
+    if (!linux) {
+      put(
+        "src-tauri/target/aarch64-pc-windows-msvc/release/omniwright.exe",
+        native,
+      );
+      put(
+        "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/fixture-setup.exe.sig",
+        "test proof",
+      );
+      put(
+        "src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/fixture.exe.sig",
+        "test proof arm",
+      );
+    }
     for (const arm of [false, true]) {
       const triple =
         (arm ? "aarch64" : "x86_64") +
@@ -86,7 +100,21 @@ function fixture(module = "code", linux = false) {
     }
     put(
       "artifacts/module-native/result.json",
-      JSON.stringify({ passed: true, build: catalog.build, installers }),
+      JSON.stringify({
+        passed: true,
+        cleanup: { revokedSessions: 3, profileRemoved: true },
+        build: catalog.build,
+        installers,
+        beforeInstall: linux
+          ? undefined
+          : {
+              ...installers,
+              "desktop/omniwright.exe": digest(native),
+              "desktop/omniwright-arm64.exe": digest(native),
+              "desktop/installer.exe.sig": digest("test proof"),
+              "desktop/installer-arm64.exe.sig": digest("test proof arm"),
+            },
+      }),
     );
   }
   const repo = {
@@ -106,7 +134,7 @@ function fixture(module = "code", linux = false) {
     RELEASE_MODULE: module,
     SOURCE_REPOSITORY: "Omni-Wright/" + repo,
     SOURCE_SHA: "b".repeat(40),
-    HOST_SHA: "c".repeat(40),
+    HOST_SHA: (module === "all" ? "b" : "c").repeat(40),
     SOURCE_REF: "refs/heads/main",
     BUILD_RUN_ID: "12345",
     BUILD_RUN_ATTEMPT: "1",
@@ -138,6 +166,7 @@ function fixture(module = "code", linux = false) {
     uploads.push(key);
   };
   const host = join(root, "Omniwright");
+  const trust = () => ({ publisher: "fixture", authenticode: "fixture" });
   for (const folder of ["artifacts", "src-tauri"]) {
     if (folder === "src-tauri" && module !== "all") continue;
     mkdirSync(host, { recursive: true });
@@ -155,10 +184,44 @@ function fixture(module = "code", linux = false) {
       writeFileSync(args.at(-1), bodies.get(value(args, "--key"))),
     upload,
     log: () => {},
-    prepare: () => prepareBuild({ root: host, env }),
+    trust,
+    prepare: () => prepareBuild({ root: host, env, trust }),
     clean: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+test("desktop evidence must name the actual checkout and all tested architectures", () => {
+  const f = fixture("all");
+  try {
+    f.env.HOST_SHA = "c".repeat(40);
+    assert.throws(f.prepare, /CI build identity/);
+    f.env.HOST_SHA = f.env.SOURCE_SHA;
+    const manifest = f.prepare();
+    manifest.architectures = ["x64"];
+    writeFileSync(join(f.directory, "build.json"), JSON.stringify(manifest));
+    assert.throws(() => publishModules(f), /does not match this CI run/);
+    assert.equal(f.uploads.length, 0);
+  } finally {
+    f.clean();
+  }
+});
+test("no promotion without complete QA sign-out and profile cleanup", () => {
+  for (const cleanup of [
+    undefined,
+    { revokedSessions: 2, profileRemoved: true },
+    { revokedSessions: 3, profileRemoved: false },
+  ]) {
+    const f = fixture("all");
+    try {
+      const file = join(f.root, "artifacts/module-native/result.json");
+      const report = JSON.parse(readFileSync(file));
+      writeFileSync(file, JSON.stringify({ ...report, cleanup }));
+      assert.throws(f.prepare, /cleanup is incomplete/);
+      assert.equal(f.uploads.length, 0);
+    } finally {
+      f.clean();
+    }
+  }
+});
 test("all five independent products automatically save their tested packs and only the desktop publishes installers", () => {
   for (const module of ["all", "code", "uiux", "image", "video"]) {
     const f = fixture(module);
@@ -276,6 +339,29 @@ test("changing an installer after verification blocks publication", () => {
     f.clean();
   }
 });
+test("Windows promotion checks trust independently before uploading any bytes", () => {
+  const f = fixture("all");
+  try {
+    f.prepare();
+    assert.throws(
+      () => publishModules({ ...f, trust: undefined }),
+      /release blocked/,
+    );
+    assert.throws(
+      () => publishModules({ ...f, trust: () => ({ publisher: "other" }) }),
+      /trust evidence/,
+    );
+    assert.equal(f.uploads.length, 0);
+    writeFileSync(
+      join(f.directory, "desktop/installer-arm64.exe.sig"),
+      "changed",
+    );
+    assert.throws(() => publishModules(f), /Damaged artifact/);
+    assert.equal(f.uploads.length, 0);
+  } finally {
+    f.clean();
+  }
+});
 test("desktop needs native verification", () => {
   const f = fixture("all");
   try {
@@ -296,6 +382,41 @@ test("desktop needs native verification", () => {
     f.clean();
   }
 });
+test("a different pack digest under a released version stops before any upload", () => {
+  for (const id of ["uiux", "image", "video"]) {
+    const f = fixture(id);
+    try {
+      const manifest = f.prepare();
+      const key = "releases/" + id + "/" + manifest.version + ".json";
+      const existing = JSON.stringify({
+        api: 1,
+        product: id,
+        version: manifest.version,
+        sha: manifest.sha,
+        bytes: f.catalog.modules[0].bytes,
+        sha256: digest("different pack"),
+      });
+      f.objects.set(key, {
+        Metadata: { sha256: digest(existing) },
+        ContentLength: existing.length,
+      });
+      assert.throws(
+        () =>
+          publishModules({
+            ...f,
+            download: (cmd, args) => {
+              if (args.includes(key)) writeFileSync(args.at(-1), existing);
+              else f.download(cmd, args);
+            },
+          }),
+        /Conflicting release/,
+      );
+      assert.deepEqual(f.uploads, []);
+    } finally {
+      f.clean();
+    }
+  }
+});
 test("an existing different object or failed remote verification never publishes a complete build", () => {
   const f = fixture();
   try {
@@ -304,13 +425,16 @@ test("an existing different object or failed remote verification never publishes
       () =>
         publishModules({
           ...f,
-          inspect: () => ({
-            status: 0,
-            stdout: JSON.stringify({
-              Metadata: { sha256: "wrong" },
-              ContentLength: 1,
-            }),
-          }),
+          inspect: (cmd, args) =>
+            args.some((arg) => arg.startsWith("releases/"))
+              ? f.inspect(cmd, args)
+              : {
+                  status: 0,
+                  stdout: JSON.stringify({
+                    Metadata: { sha256: "wrong" },
+                    ContentLength: 1,
+                  }),
+                },
         }),
       /immutable artifact/,
     );

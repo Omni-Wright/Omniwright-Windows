@@ -221,6 +221,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn memory_edits_require_an_existing_record_in_this_store() {
+        let (_a, a) = fixture().await;
+        let (_b, b) = fixture().await;
+        let row = remember(&a, "Original", None, None).await;
+        let edit = || MemoryInput {
+            id: Some(row.id.clone()),
+            title: "Edited".into(),
+            content: "Updated preference".into(),
+            enabled: true,
+            conversation_id: None,
+            project_id: None,
+            project: String::new(),
+            expires_at: None,
+        };
+        assert_eq!(memory::save(&b, edit()).await.unwrap_err().code, "NOT_FOUND");
+        assert!(memory::list(&b, "").await.unwrap().is_empty());
+        assert_eq!(memory::list(&a, "").await.unwrap()[0].title, "Original");
+        assert_eq!(memory::save(&a, edit()).await.unwrap().title, "Edited");
+        memory::delete(&a, &row.id).await.unwrap();
+        assert_eq!(memory::save(&a, edit()).await.unwrap_err().code, "NOT_FOUND");
+        assert!(memory::list(&a, "").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn project_and_individual_memories_never_cross_domains_and_global_is_opt_in() {
         let (dir, db) = fixture().await;
         let a = db

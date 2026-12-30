@@ -12,7 +12,17 @@ use router_core::{
     },
     transport::acp::AcpClient,
 };
-use tauri::{Emitter, State};
+use tauri::Emitter;
+
+fn account_updated(
+    app: &tauri::AppHandle,
+    db: &crate::database::Database,
+    payload: serde_json::Value,
+) {
+    if let Some(payload) = crate::owner_state::event_payload(db, payload) {
+        let _ = app.emit("provider_account_updated", payload);
+    }
+}
 
 #[tauri::command]
 pub async fn provider_packages() -> Result<Vec<runtime::RuntimeOffer>> {
@@ -24,7 +34,7 @@ pub async fn provider_install_status() -> Result<install::InstallSnapshot> {
 }
 #[tauri::command]
 pub async fn install_providers(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     providers: Vec<String>,
     on_progress: tauri::ipc::Channel<install::InstallProgress>,
 ) -> Result<Vec<install::InstallResult>> {
@@ -71,12 +81,14 @@ pub async fn restore_runtime(db: &crate::database::Database) -> Result<()> {
     }).await
 }
 #[tauri::command]
-pub async fn provider_connections(state: State<'_, AppState>) -> Result<Vec<AgentConnection>> {
+pub async fn provider_connections(
+    state: crate::owner_state::OwnerState,
+) -> Result<Vec<AgentConnection>> {
     accounts::connections(&state.db).await
 }
 #[tauri::command]
 pub async fn set_provider_enabled(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
     enabled: bool,
 ) -> Result<Settings> {
@@ -97,7 +109,7 @@ pub async fn set_provider_enabled(
 }
 #[tauri::command]
 pub async fn set_provider_default(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
 ) -> Result<Settings> {
     crate::security::provider(&provider)?;
@@ -120,7 +132,7 @@ pub async fn set_provider_default(
 }
 #[tauri::command]
 pub async fn configure_agent_provider(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
     model: String,
     auto_routing: bool,
@@ -142,7 +154,7 @@ pub async fn configure_agent_provider(
 }
 #[tauri::command]
 pub async fn sign_in_provider(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     app: tauri::AppHandle,
     provider: String,
     account_id: Option<String>,
@@ -150,7 +162,8 @@ pub async fn sign_in_provider(
     let account = accounts::resolve(&state.db, &provider, account_id.as_deref()).await?;
     let operation = state.reserve_provider_sign_in(&provider, &account.id)?;
     let epoch = google::epoch(&state.db, &account).await?;
-    let authenticated = accounts::within(
+    let authenticated = accounts::within_owner(
+        &state.db,
         account.clone(),
         sign_in_scoped(&state, provider, operation.cancel.clone()),
     )
@@ -165,10 +178,11 @@ pub async fn sign_in_provider(
         )
         .await?;
         let payload = serde_json::json!({"provider":account.provider,"accountId":account.id});
+        let db = state.db.pin()?;
+        let event_db = db.clone();
         let updated = std::sync::Arc::new(move || {
-            let _ = app.emit("provider_account_updated", &payload);
+            account_updated(&app, &event_db, payload.clone());
         });
-        let db = state.db.clone();
         tauri::async_runtime::spawn(google::finish(db, account, epoch, authenticated, updated));
         return Ok(serde_json::json!({"ok":true}));
     }
@@ -254,34 +268,36 @@ async fn sign_in_scoped(
 
 #[tauri::command]
 pub fn provider_operations(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<Vec<router_core::core::state::ProviderOperation>> {
     state.provider_operations()
 }
 
 #[tauri::command]
-pub async fn provider_accounts(state: State<'_, AppState>) -> Result<Vec<ProviderAccount>> {
+pub async fn provider_accounts(
+    state: crate::owner_state::OwnerState,
+) -> Result<Vec<ProviderAccount>> {
     accounts::list(&state.db).await
 }
 #[tauri::command]
-pub async fn api_models_json(state: State<'_, AppState>) -> Result<String> {
+pub async fn api_models_json(state: crate::owner_state::OwnerState) -> Result<String> {
     router_core::providers::api::json(&state.db).await
 }
 #[tauri::command]
 pub async fn orchestrators(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<Vec<router_core::providers::orchestrators::Profile>> {
     router_core::providers::orchestrators::list(&state.db).await
 }
 #[tauri::command]
 pub async fn skill_settings(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<router_core::core::skills::SkillSettings> {
     router_core::core::skills::settings(&state.db).await
 }
 #[tauri::command]
 pub async fn save_skill_settings(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     settings: router_core::core::skills::SkillSettings,
 ) -> Result<router_core::core::skills::SkillSettings> {
     let _guard = state.reserve_metadata()?;
@@ -293,20 +309,23 @@ pub fn builtin_skills() -> serde_json::Value {
 }
 #[tauri::command]
 pub async fn save_orchestrators(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     profiles: Vec<router_core::providers::orchestrators::Profile>,
 ) -> Result<Vec<router_core::providers::orchestrators::Profile>> {
     let _guard = state.reserve_metadata()?;
     router_core::providers::orchestrators::save(&state.db, profiles).await
 }
 #[tauri::command]
-pub async fn save_api_models_json(state: State<'_, AppState>, json: String) -> Result<String> {
+pub async fn save_api_models_json(
+    state: crate::owner_state::OwnerState,
+    json: String,
+) -> Result<String> {
     let _guard = state.reserve_metadata()?;
     router_core::providers::api::save(&state.db, &json).await
 }
 #[tauri::command]
 pub async fn test_api_model(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     account_id: String,
     model_id: String,
 ) -> Result<()> {
@@ -331,13 +350,16 @@ pub async fn test_api_model(
     .await
 }
 #[tauri::command]
-pub async fn add_provider_account(state: State<'_, AppState>, provider: String) -> Result<String> {
+pub async fn add_provider_account(
+    state: crate::owner_state::OwnerState,
+    provider: String,
+) -> Result<String> {
     let _guard = state.reserve()?;
     accounts::add(&state.db, &provider).await
 }
 #[tauri::command]
 pub async fn rename_provider_account(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
     account_id: String,
     label: String,
@@ -348,7 +370,7 @@ pub async fn rename_provider_account(
 }
 #[tauri::command]
 pub async fn select_provider_account(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
     account_id: String,
 ) -> Result<()> {
@@ -358,7 +380,7 @@ pub async fn select_provider_account(
 }
 #[tauri::command]
 pub async fn refresh_provider_account(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     app: tauri::AppHandle,
     provider: String,
     account_id: String,
@@ -380,14 +402,14 @@ pub async fn refresh_provider_account(
         let models = async {
             let result =
                 accounts::inspect(&state.db, account.clone(), refresh.unwrap_or(true)).await;
-            let _ = app.emit("provider_account_updated", &payload);
+            account_updated(&app, &state.db, payload.clone());
             result
         };
         let quota = async {
             let result =
                 accounts::refresh_google_usage(&state.db, account.clone(), refresh.unwrap_or(true))
                     .await;
-            let _ = app.emit("provider_account_updated", &payload);
+            account_updated(&app, &state.db, payload.clone());
             result
         };
         tokio::try_join!(models, quota)?;
@@ -405,13 +427,13 @@ pub async fn refresh_provider_account(
 }
 #[tauri::command]
 pub async fn sign_out_provider_account(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
     account_id: String,
 ) -> Result<()> {
     let _guard = state.reserve()?;
     let account = accounts::resolve(&state.db, &provider, Some(&account_id)).await?;
-    accounts::within(account.clone(), async {
+    accounts::within_owner(&state.db, account.clone(), async {
         if let Some(binary) = runtime::binary(&provider) {
             if provider == "google" {
                 let workspace = runtime::workspace(&provider)?;
@@ -481,7 +503,7 @@ pub async fn sign_out_provider_account(
 
 #[tauri::command]
 pub async fn set_provider_account_email(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
     account_id: String,
     email: String,

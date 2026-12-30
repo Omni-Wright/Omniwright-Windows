@@ -28,7 +28,8 @@ async fn domain_conversation(db: &Database, workspace: &str) -> Conversation {
         db.detail(&project.info.id).await.unwrap().conversation
     } else {
         let root = (workspace == "code").then(|| {
-            db.path
+            db.path()
+                .unwrap()
                 .parent()
                 .unwrap()
                 .canonicalize()
@@ -580,6 +581,60 @@ async fn questions_pause_explanations_stay_unanswered_and_explicit_answers_resum
 }
 
 #[tokio::test]
+async fn guest_models_cannot_queue_member_actions_or_resume_them_as_tools() {
+    let (_dir, mut state, _) = fixture(1).await;
+    state.db.require_desktop_login();
+    let chat = state.db.create_conversation(None).await.unwrap();
+    let (prompts, events) = interaction_turn(
+        &state, &chat.id, "chat", Some("Check the project"), None,
+        Some(r#"{"prompt_router_tool":{"name":"discover_actions"}}"#),
+    ).await;
+    assert_eq!(prompts.len(), 1);
+    assert!(events.iter().any(|e| e.kind == "error" && e.data["code"] == "LOGIN_REQUIRED"));
+    assert!(state.db.interaction_state(&chat.id).await.unwrap().requests.is_empty());
+    let mut reply: ChatInput = serde_json::from_value(serde_json::json!({
+        "conversationId":chat.id,"mode":"auto","workspace":"chat",
+        "interactionReply":{"requestId":"old-task","kind":"tool_result","content":"stale"},
+    })).unwrap();
+    assert_eq!(start(state.clone(), reply.clone(), Arc::new(|_| {})).unwrap_err().code, "LOGIN_REQUIRED");
+    reply.interaction_reply = None;
+    reply.content = Some("Ask a question".into());
+    let (calls, _) = interaction_turn(
+        &state, &chat.id, "chat", reply.content.as_deref(), None, Some(QUESTION),
+    ).await;
+    assert_eq!(calls.len(), 1);
+    assert!(state.db.interaction_state(&chat.id).await.unwrap().pending().is_some());
+    state.db.close().await;
+}
+
+#[tokio::test]
+async fn guest_auto_uses_only_its_default_provider_and_cannot_start_a_second_account() {
+    let (_dir, mut state, _) = fixture(1).await;
+    state.db.require_desktop_login();
+    let chat = state.db.create_conversation(None).await.unwrap();
+    let (prompts, events) = interaction_turn(
+        &state, &chat.id, "chat", Some("Explain a calendar"), None, Some("A list of dates."),
+    ).await;
+    assert_eq!(prompts.len(), 1);
+    let account = prompts[0].1.as_ref().unwrap();
+    assert_eq!((account.provider.as_str(), account.id.as_str()), ("openai", "default"));
+    assert!(events.iter().any(|event| event.kind == "complete"));
+    assert_eq!(state.db.detail(&chat.id).await.unwrap().messages.len(), 2);
+    let before = state.db.usage().await.unwrap();
+    let mut retry: ChatInput = serde_json::from_value(serde_json::json!({
+        "conversationId": chat.id, "content": "A second account", "mode": "openai",
+        "accountId": "11111111-1111-4111-8111-111111111111",
+    })).unwrap();
+    assert_eq!(start(state.clone(), retry.clone(), Arc::new(|_| {})).unwrap_err().code, "LOGIN_REQUIRED");
+    retry.mode = "api".into();
+    retry.account_id = None;
+    assert_eq!(start(state.clone(), retry, Arc::new(|_| {})).unwrap_err().code, "LOGIN_REQUIRED");
+    assert_eq!(state.db.usage().await.unwrap(), before);
+    assert_eq!(state.db.detail(&chat.id).await.unwrap().messages.len(), 2);
+    state.db.close().await;
+}
+
+#[tokio::test]
 async fn question_cancellation_calls_no_model_and_delegation_does_not_grant_action_permission() {
     use super::super::interaction::{InteractionReply, InteractionReplyKind};
     let (_dir, state, _) = fixture(1).await;
@@ -1101,14 +1156,21 @@ async fn fixture(count: usize) -> (tempfile::TempDir, AppState, String) {
     .unwrap();
     (dir, AppState::new(db), conversation.id)
 }
+type ObservedPrompt = (String, Option<accounts::AccountRef>, bool);
 async fn execute(
     state: &AppState,
     id: &str,
     steps: Vec<(&'static str, Option<&'static str>, bool, bool)>,
-) -> (
-    Vec<(String, Option<accounts::AccountRef>, bool)>,
-    Vec<ExecutionEvent>,
-) {
+) -> (Vec<ObservedPrompt>, Vec<ExecutionEvent>) {
+    let (prompts, events) = execute_pending(state, id, steps).await;
+    let captured = prompts.lock().unwrap().clone();
+    (captured, events)
+}
+async fn execute_pending(
+    state: &AppState,
+    id: &str,
+    steps: Vec<(&'static str, Option<&'static str>, bool, bool)>,
+) -> (Arc<Mutex<Vec<ObservedPrompt>>>, Vec<ExecutionEvent>) {
     let prompts = Arc::new(Mutex::new(vec![]));
     for (text, failure, cancel, tool) in steps {
         state
@@ -1156,14 +1218,133 @@ async fn execute(
         Arc::new(Mutex::new(emit)),
     )
     .await;
-    let prompts = prompts.lock().unwrap().clone();
     let events = events.lock().unwrap().clone();
     (prompts, events)
+}
+async fn confirm_review(
+    state: &AppState,
+    pending: &Message,
+    workspace: Option<&str>,
+    root: Option<String>,
+) -> Vec<ExecutionEvent> {
+    let input: ChatInput = serde_json::from_value(serde_json::json!({
+        "conversationId": pending.conversation_id,
+        "workspace": workspace,
+        "workspaceRoot": root,
+        "mode": "auto",
+        "retryMessageId": pending.id,
+        "confirmFallback": true,
+        "confirmedProvider": pending.provider_id,
+    }))
+    .unwrap();
+    let events = Arc::new(Mutex::new(vec![]));
+    let captured = events.clone();
+    let emit: Emit = Arc::new(move |event| captured.lock().unwrap().push(event));
+    let (_tx, rx) = tokio::sync::mpsc::channel(1);
+    run(
+        state,
+        input,
+        "confirmed",
+        emit.clone(),
+        CancellationToken::new(),
+        rx,
+        Arc::new(Mutex::new(emit)),
+    )
+    .await;
+    let result = events.lock().unwrap().clone();
+    result
+}
+#[tokio::test]
+async fn changed_recipient_needs_a_fresh_confirmation_before_disclosure() {
+    let (_dir, state, id) = fixture(2).await;
+    let (prompts, _) = execute(
+        &state,
+        &id,
+        vec![
+            ("Private partial", Some("QUOTA"), false, false),
+            ("Must not run", None, false, false),
+        ],
+    )
+    .await;
+    assert_eq!(prompts.len(), 1);
+    let detail = state.db.detail(&id).await.unwrap();
+    let pending = detail.messages.last().unwrap();
+    assert_eq!(pending.status, "confirmation");
+    assert_eq!(pending.content, "Private partial");
+    assert!(pending
+        .routing_reason
+        .as_deref()
+        .unwrap()
+        .contains("Account 2"));
+    state.db.close().await;
+}
+#[tokio::test]
+async fn stale_recipient_reviews_never_dispatch() {
+    for change in ["expired", "changed account", "changed session", "revoked"] {
+        let (_dir, state, id) = fixture(2).await;
+        let (prompts, _) = execute(
+            &state,
+            &id,
+            vec![
+                ("Private partial", Some("QUOTA"), false, false),
+                ("Must not run", None, false, false),
+            ],
+        )
+        .await;
+        assert_eq!(prompts.len(), 1);
+        let pending = state.db.detail(&id).await.unwrap().messages.pop().unwrap();
+        let account = state.fallback_reviews.lock().unwrap()[&pending.id]
+            .account
+            .clone();
+        match change {
+            "expired" => {
+                state
+                    .fallback_reviews
+                    .lock()
+                    .unwrap()
+                    .get_mut(&pending.id)
+                    .unwrap()
+                    .requested -= Duration::from_secs(300)
+            }
+            "changed account" => {
+                state
+                    .db
+                    .call(move |c| {
+                        c.execute(
+                            "UPDATE provider_accounts SET epoch=epoch+1 WHERE provider=? AND id=?",
+                            rusqlite::params![account.provider, account.id],
+                        )?;
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+            }
+            "changed session" => {
+                state
+                    .fallback_reviews
+                    .lock()
+                    .unwrap()
+                    .get_mut(&pending.id)
+                    .unwrap()
+                    .generation = "expired".into()
+            }
+            _ => state.clear_fallback_reviews(),
+        }
+        let events = confirm_review(&state, &pending, None, None).await;
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == "error" && event.data["code"] == "RECIPIENT_REVIEW"),
+            "{change}"
+        );
+        assert_eq!(state.test_providers.lock().unwrap().len(), 1);
+        state.db.close().await;
+    }
 }
 #[tokio::test]
 async fn partial_quota_failure_switches_account_and_rebuilds_complete_context() {
     let (_dir, state, id) = fixture(2).await;
-    let (prompts, events) = execute(
+    let (prompts, events) = execute_pending(
         &state,
         &id,
         vec![
@@ -1172,6 +1353,16 @@ async fn partial_quota_failure_switches_account_and_rebuilds_complete_context() 
         ],
     )
     .await;
+    let pending = state.db.detail(&id).await.unwrap().messages.pop().unwrap();
+    assert_eq!(pending.status, "confirmation");
+    assert_eq!(prompts.lock().unwrap().len(), 1);
+    let confirmed = confirm_review(&state, &pending, None, None).await;
+    assert!(confirmed.iter().any(|event| event.kind == "complete"));
+    let replay = confirm_review(&state, &pending, None, None).await;
+    assert!(replay
+        .iter()
+        .any(|event| event.kind == "error" && event.data["code"] == "RECIPIENT_REVIEW"));
+    let prompts = prompts.lock().unwrap().clone();
     assert_eq!(prompts.len(), 2);
     assert_ne!(prompts[0].1, prompts[1].1);
     for (prompt, _, session) in &prompts {
@@ -1199,11 +1390,9 @@ async fn partial_quota_failure_switches_account_and_rebuilds_complete_context() 
         .await
         .unwrap();
     assert_eq!(count, 1);
-    assert!(events.iter().any(|e| e.kind == "progress"
-        && e.data["text"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("rebuilding")));
+    assert!(events
+        .iter()
+        .any(|event| event.kind == "snapshot" && event.data["status"] == "confirmation"));
     assert_eq!(events.iter().filter(|e| e.kind == "assistant").count(), 1);
     assert_eq!(events.iter().filter(|e| e.kind == "done").count(), 1);
     assert!(events
@@ -1271,7 +1460,7 @@ async fn recovery_can_change_provider_and_model_without_reusing_native_sessions(
         })
         .await
         .unwrap();
-    let (prompts, _) = execute(
+    let (prompts, _) = execute_pending(
         &state,
         &id,
         vec![
@@ -1280,6 +1469,16 @@ async fn recovery_can_change_provider_and_model_without_reusing_native_sessions(
         ],
     )
     .await;
+    let pending = state.db.detail(&id).await.unwrap().messages.pop().unwrap();
+    assert_eq!(pending.status, "confirmation");
+    assert_eq!(prompts.lock().unwrap().len(), 1);
+    let confirmed = confirm_review(&state, &pending, None, None).await;
+    assert!(confirmed.iter().any(|event| event.kind == "complete"));
+    let replay = confirm_review(&state, &pending, None, None).await;
+    assert!(replay
+        .iter()
+        .any(|event| event.kind == "error" && event.data["code"] == "RECIPIENT_REVIEW"));
+    let prompts = prompts.lock().unwrap().clone();
     assert_eq!(prompts.len(), 2);
     assert_eq!(prompts[0].1.as_ref().unwrap().provider, "openai");
     assert_eq!(prompts[1].1.as_ref().unwrap().provider, "claude");
@@ -1326,7 +1525,11 @@ async fn repeated_failures_are_bounded_and_last_partial_survives_empty_failures(
         ],
     )
     .await;
-    assert_eq!(prompts.len(), 3);
+    assert_eq!(prompts.len(), 1);
+    let pending = state.db.detail(&id).await.unwrap().messages.pop().unwrap();
+    assert_eq!(pending.status, "confirmation");
+    confirm_review(&state, &pending, None, None).await;
+    assert_eq!(state.test_providers.lock().unwrap().len(), 2);
     let detail = state.db.detail(&id).await.unwrap();
     let answer = detail.messages.last().unwrap();
     assert_eq!(answer.status, "error");
@@ -1410,6 +1613,10 @@ async fn image_content_survives_account_recovery_in_the_native_worker_scope() {
     })
     .await
     .unwrap();
+    let pending = state.db.detail(&conversation.id).await.unwrap().messages.pop().unwrap();
+    assert_eq!(pending.status, "confirmation");
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    confirm_review(&state, &pending, Some("code"), root).await;
     let seen = calls.lock().unwrap();
     assert_eq!(seen.len(), 2);
     assert_eq!(seen[0].0, seen[1].0);

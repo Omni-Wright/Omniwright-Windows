@@ -7,6 +7,14 @@ import {
   waitFor,
 } from "@solidjs/testing-library";
 import { App } from "../src/ui/app";
+vi.mock("../src/ui/account", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/ui/account")>()),
+  readAccount: async () => ({
+    id: "member",
+    email: "member@example.org",
+    expiresAt: 4102444800,
+  }),
+}));
 
 const mock = vi.hoisted(() => ({
   theme: vi.fn(),
@@ -24,15 +32,20 @@ vi.mock("@tauri-apps/api/event", () => ({
     return () => mock.listeners.delete(name);
   }),
 }));
-vi.mock("../src/ui/api.ts", () => ({
-  call: vi.fn(async (name) =>
-    name === "get_settings"
-      ? { defaultMode: "auto", onboardingComplete: true, providers: [] }
-      : [],
-  ),
-  installProviders: vi.fn(),
-  errorMessage: String,
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      call: vi.fn(async (name) =>
+        name === "get_settings"
+          ? { defaultMode: "auto", onboardingComplete: true, providers: [] }
+          : [],
+      ),
+      installProviders: vi.fn(),
+      errorMessage: String,
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 vi.mock("../src/ui/chat.tsx", () => ({ Chat: () => <div>Chat</div> }));
 vi.mock("../src/ui/design.tsx", () => ({ Design: () => <div>Design</div> }));
 
@@ -59,8 +72,10 @@ const nativeChange = (theme: string) =>
   mock.listeners.get("tauri://theme-changed")!({ payload: theme });
 
 it("uses native dark when WebView reports light, while explicit themes override device changes", async () => {
+  const key = "prompt-router-desktop-ui";
+  localStorage.setItem(key, JSON.stringify({ state: { mode: "api", theme: "system" } }));
   render(App);
-  await screen.findByRole("radio", { name: "Same as device" });
+  await screen.findByRole("radio", { name: "Same as device" }, { timeout: 5000 });
   await waitFor(() => expect(document.documentElement).toHaveClass("dark"));
   mock.mediaChange!({ matches: false });
   expect(document.documentElement).toHaveClass("dark");
@@ -74,9 +89,9 @@ it("uses native dark when WebView reports light, while explicit themes override 
   expect(document.documentElement).not.toHaveClass("dark");
   nativeChange("dark");
   expect(document.documentElement).toHaveClass("dark");
-  expect(
-    JSON.parse(localStorage.getItem("prompt-router-desktop-ui")!).state.theme,
-  ).toBe("system");
+  const preferences = JSON.parse(localStorage.getItem(key)!).state;
+  expect(preferences.theme).toBe("system");
+  expect(preferences).not.toHaveProperty("mode");
   cleanup();
   render(App);
   await waitFor(() => expect(mock.theme).toHaveBeenCalledTimes(2));

@@ -8,6 +8,7 @@ import {
 } from "@solidjs/testing-library";
 import { createSignal, For } from "solid-js";
 import { Chat, type ChatProps } from "../src/ui/chat";
+import { flushTextDrafts } from "../src/ui/draft-queue";
 import { documentContext } from "../src/ui/document-input";
 import { studioPrompt } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 import { accountFixture } from "./account-fixtures";
@@ -22,10 +23,15 @@ const mocks = vi.hoisted(() => ({
   stream: vi.fn(),
   resumeStream: vi.fn(),
 }));
-vi.mock("../src/ui/api.ts", () => ({
-  ...mocks,
-  errorMessage: (error: unknown) => String(error),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      ...mocks,
+      errorMessage: (error: unknown) => String(error),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 vi.mock("../src/ui/virtual-messages.tsx", () => ({
   VirtualMessages: (props: any) => (
     <div>
@@ -39,6 +45,9 @@ vi.mock("../src/ui/message.tsx", () => ({
   MessageView: (props: any) => (
     <article data-block-count={props.message.blocks?.length ?? 0}>
       {props.message.content}
+      {props.message.status === "confirmation" && (
+        <button onClick={props.confirm}>Approve recipient</button>
+      )}
       {props.message.role === "assistant" && (
         <button onClick={() => props.retry()}>Regenerate fixture</button>
       )}
@@ -141,6 +150,94 @@ it("routes the Code review control to the workspace without leaving the conversa
   expect(location.hash).toBe(originalHash);
   expect(document.querySelector(".task-conversation")).not.toBeNull();
 });
+
+it("discards queued editor events and completion refreshes after its owner view unmounts", async () => {
+  const reply = deferred<void>();
+  let receive!: (event: any) => void;
+  mocks.stream.mockImplementation((_input, handler) => {
+    receive = handler;
+    return reply.promise;
+  });
+  const onCodeState = vi.fn(),
+    onDesignEvent = vi.fn(),
+    refreshProviders = vi.fn();
+  const app = setup("A", [], {
+    workspace: "code",
+    onCodeState,
+    onDesignEvent,
+    refreshProviders,
+  });
+  await screen.findByText("A message 1");
+  fireEvent.input(screen.getByLabelText("Message", { exact: true }), {
+    target: { value: "Private task" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(mocks.stream).toHaveBeenCalled());
+  app.unmount();
+  mocks.call.mockClear();
+  for (const type of ["code_state", "design_job"])
+    receive({
+      executionId: "late",
+      conversationId: "A",
+      type,
+      data: { marker: "private" },
+    });
+  reply.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(onCodeState).not.toHaveBeenCalled();
+  expect(onDesignEvent).not.toHaveBeenCalled();
+  expect(refreshProviders).not.toHaveBeenCalled();
+  expect(mocks.call).not.toHaveBeenCalled();
+});
+
+it("isolates clipboard previews and drops an unfinished paste when the owner view closes", async () => {
+  const paste = (name: string) => {
+    const file = new File(["fixture"], name, { type: "image/png" });
+    fireEvent.paste(screen.getByLabelText("Message", { exact: true }), {
+      clipboardData: { files: [file] },
+    });
+  };
+  const first = setup("A");
+  await screen.findByText("A message 1");
+  paste("private-A.png");
+  expect(await screen.findByAltText("private-A.png")).toBeVisible();
+  paste("late-A.png");
+  first.unmount();
+  setup("B");
+  await screen.findByText("B message 1");
+  paste("private-B.png");
+  expect(await screen.findByAltText("private-B.png")).toBeVisible();
+  expect(screen.queryByAltText("private-A.png")).toBeNull();
+  expect(screen.queryByAltText("late-A.png")).toBeNull();
+  expect(mocks.stream).not.toHaveBeenCalled();
+});
+
+it("never starts a provider when its owner view closes during conversation creation", async () => {
+  const created = deferred<ConversationDetail>();
+  const original = mocks.call.getMockImplementation()!;
+  mocks.call.mockImplementation((name, args) =>
+    name === "create_conversation" ? created.promise : original(name, args),
+  );
+  const refreshProviders = vi.fn();
+  const app = setup(null, [], { refreshProviders });
+  fireEvent.input(screen.getByLabelText("Message", { exact: true }), {
+    target: { value: "A private draft" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() =>
+    expect(mocks.call).toHaveBeenCalledWith(
+      "create_conversation",
+      expect.anything(),
+    ),
+  );
+  app.unmount();
+  mocks.call.mockClear();
+  created.resolve(detail("late-creation"));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(mocks.stream).not.toHaveBeenCalled();
+  expect(mocks.call).not.toHaveBeenCalled();
+  expect(refreshProviders).not.toHaveBeenCalled();
+});
 it("keeps full Code replies and native markdown blocks while hiding raw file proposals", async () => {
   const answer: Message = {
     ...message("A", 2),
@@ -190,6 +287,133 @@ it("keeps full Code replies and native markdown blocks while hiding raw file pro
     "0",
   );
 });
+it("recovers a guest text draft after remount and never sends it automatically", async () => {
+  const original = mocks.call.getMockImplementation()!;
+  let saved = "Guest unsent request";
+  mocks.call.mockImplementation(async (command, args) => {
+    if (command === "chat_draft_read") return saved;
+    if (command === "chat_draft_save") {
+      saved = args.text;
+      return;
+    }
+    return original(command, args);
+  });
+  const first = setup(null, [], { storageKey: "guest" });
+  const input = await screen.findByLabelText("Message", { exact: true });
+  await waitFor(() => expect(input).toHaveValue("Guest unsent request"));
+  fireEvent.input(input, { target: { value: "My edited guest prompt" } });
+  await waitFor(() => expect(saved).toBe("My edited guest prompt"));
+  first.unmount();
+  setup(null, [], { storageKey: "guest" });
+  await waitFor(() =>
+    expect(screen.getByLabelText("Message", { exact: true })).toHaveValue(
+      "My edited guest prompt",
+    ),
+  );
+  expect(mocks.stream).not.toHaveBeenCalled();
+});
+it("never writes over a saved draft when recovery fails and retries the read", async () => {
+  const original = mocks.call.getMockImplementation()!;
+  let failed = false;
+  mocks.call.mockImplementation(async (command, args) => {
+    if (command !== "chat_draft_read") return original(command, args);
+    if (failed) return "Recovered private draft";
+    failed = true;
+    throw Error("Unavailable");
+  });
+  setup(null, [], { storageKey: "guest", guest: true });
+  const retry = await screen.findByRole("button", {
+    name: "Retry draft recovery",
+  });
+  expect(
+    mocks.call.mock.calls.some(([name]) => name === "chat_draft_save"),
+  ).toBe(false);
+  fireEvent.click(retry);
+  await waitFor(() =>
+    expect(screen.getByLabelText("Message", { exact: true })).toHaveValue(
+      "Recovered private draft",
+    ),
+  );
+  expect(mocks.stream).not.toHaveBeenCalled();
+});
+it.each([true, false])(
+  "adds guest text only on a second explicit decision (%s)",
+  async (allow) => {
+    const original = mocks.call.getMockImplementation()!;
+    const dismiss = vi.fn();
+    mocks.call.mockImplementation(async (command, args) =>
+      command === "chat_draft_read" ? "Member draft" : original(command, args),
+    );
+    setup(null, [], {
+      workspace: "home",
+      storageKey: "member",
+      guest: false,
+      guestCopy: "Guest draft",
+      copyRecipient: "member@example.org",
+      dismissGuestCopy: dismiss,
+    });
+    const input = screen.getByLabelText("Message", { exact: true });
+    await waitFor(() => expect(input).toHaveValue("Member draft"));
+    expect(screen.getByText(/member@example.org/)).toBeVisible();
+    expect(JSON.stringify(mocks.call.mock.calls)).not.toContain("Guest draft");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: allow ? "Add guest text" : "Keep separate",
+      }),
+    );
+    const expected = allow ? "Member draft\n\nGuest draft" : "Member draft";
+    expect(input).toHaveValue(expected);
+    await waitFor(() =>
+      expect(mocks.call).toHaveBeenCalledWith("chat_draft_save", {
+        key: "new/home",
+        text: expected,
+      }),
+    );
+    expect(dismiss).toHaveBeenCalledOnce();
+    expect(mocks.stream).not.toHaveBeenCalled();
+  },
+);
+it("holds account changes while a draft edit is waiting for recovery", async () => {
+  const original = mocks.call.getMockImplementation()!;
+  const pending = deferred<string>();
+  mocks.call.mockImplementation(async (command, args) =>
+    command === "chat_draft_read" ? pending.promise : original(command, args),
+  );
+  setup(null, [], { storageKey: "guest", guest: true });
+  fireEvent.input(screen.getByLabelText("Message", { exact: true }), {
+    target: { value: "Keep until recovery" },
+  });
+  await expect(flushTextDrafts()).rejects.toThrow(/finish recovering/);
+  pending.resolve("");
+  await waitFor(() =>
+    expect(mocks.call).toHaveBeenCalledWith("chat_draft_save", {
+      key: "new/home",
+      text: "Keep until recovery",
+    }),
+  );
+  await expect(flushTextDrafts()).resolves.toBeUndefined();
+});
+it("does not replace a new typed draft with a delayed saved draft", async () => {
+  const original = mocks.call.getMockImplementation()!;
+  const saved = deferred<string>();
+  mocks.call.mockImplementation(async (command, args) => {
+    if (command === "chat_draft_read") return saved.promise;
+    if (command === "chat_draft_save") return;
+    return original(command, args);
+  });
+  setup(null, [], { storageKey: "guest" });
+  const input = screen.getByLabelText("Message", { exact: true });
+  fireEvent.input(input, { target: { value: "New intentional draft" } });
+  saved.resolve("Older recovered text");
+  await waitFor(() =>
+    expect(mocks.call).toHaveBeenCalledWith("chat_draft_save", {
+      key: "new/home",
+      text: "New intentional draft",
+    }),
+  );
+  expect(input).toHaveValue("New intentional draft");
+  expect(mocks.stream).not.toHaveBeenCalled();
+});
 beforeEach(() => {
   pages.clear();
   pages.set("A", detail("A"));
@@ -217,6 +441,112 @@ beforeEach(() => {
   });
 });
 
+it("keeps the first draft through setup, disconnect and unavailable quota until one explicit send", async () => {
+  const drafts = new Map<string, string>();
+  let owner = "guest";
+  const [accounts, setAccounts] = createSignal<
+    ReturnType<typeof accountFixture>[]
+  >([]);
+  const original = mocks.call.getMockImplementation()!;
+  mocks.call.mockImplementation(async (command, args) => {
+    if (command === "chat_draft_read")
+      return drafts.get(owner + "/" + args.key) ?? "";
+    if (command === "chat_draft_save") {
+      drafts.set(owner + "/" + args.key, args.text);
+      return;
+    }
+    if (command === "create_conversation") return detail("first", 1, 0);
+    return original(command, args);
+  });
+  mocks.stream.mockImplementation(async (input, receive) => {
+    const result = detail("first", 1, 2);
+    result.messages[0].content = input.content;
+    result.messages[1].role = "assistant";
+    result.messages[1].content = "First fixture reply";
+    pages.set("first", result);
+    for (const data of result.messages)
+      receive({ conversationId: "first", type: data.role, data });
+  });
+  const start = () =>
+    setup(null, [], {
+      workspace: "home",
+      storageKey: owner,
+      guest: owner === "guest",
+      mode: "auto",
+      get accounts() {
+        return accounts();
+      },
+    });
+  let view = start();
+  const message = () => screen.getByLabelText("Message", { exact: true });
+  const submit = () => screen.getByRole("button", { name: "Send message" });
+  await waitFor(() => expect(message()).toBeEnabled());
+  const field = message();
+  fireEvent.input(field, { target: { value: "First fixture request" } });
+  expect(
+    screen.getByRole("link", { name: "Connect a chat provider" }),
+  ).toHaveAttribute("href", "#/settings/providers");
+  expect(screen.getByText(/Use one account per provider/)).toBeVisible();
+  expect(submit()).toBeDisabled();
+  await flushTextDrafts();
+  view.unmount();
+  view = start();
+  await waitFor(() => expect(message()).toHaveValue("First fixture request"));
+  setAccounts([accountFixture("openai", "default", "Account 1", false)]);
+  expect(screen.getByText(/Provider disconnected/)).toBeVisible();
+  const limited = accountFixture();
+  limited.status.eligible = false;
+  limited.status.quota = "Exhausted";
+  setAccounts([limited, accountFixture("api"), accountFixture("orchestrator")]);
+  expect(
+    screen.getByRole("link", { name: "Review provider connection" }),
+  ).toBeVisible();
+  expect(submit()).toBeDisabled();
+  fireEvent.submit(message().closest("form")!);
+  expect(
+    mocks.call.mock.calls.some(([cmd]) => cmd === "create_conversation"),
+  ).toBe(false);
+  await flushTextDrafts();
+  view.unmount();
+  owner = "member";
+  view = start();
+  await waitFor(() => expect(message()).toBeEnabled());
+  await flushTextDrafts();
+  expect(message()).toHaveValue("");
+  view.unmount();
+  owner = "guest";
+  start();
+  await waitFor(() => expect(message()).toHaveValue("First fixture request"));
+  setAccounts([accountFixture()]);
+  expect(screen.getByText(/Provider connected/)).toBeVisible();
+  expect(mocks.stream).not.toHaveBeenCalled();
+  fireEvent.click(submit());
+  expect(await screen.findByText("First fixture reply")).toBeVisible();
+  expect(screen.getAllByText("First fixture request")).toHaveLength(1);
+  expect(mocks.stream).toHaveBeenCalledTimes(1);
+  expect(
+    mocks.call.mock.calls.filter(([cmd]) => cmd === "create_conversation"),
+  ).toHaveLength(1);
+});
+it("appends a guest outline without replacing text or sending it", () => {
+  const dismissOutline = vi.fn();
+  setup(null, [], {
+    workspace: "home",
+    guest: true,
+    outlineFor: "Video",
+    dismissOutline,
+  });
+  const field = screen.getByLabelText("Message", {
+    exact: true,
+  }) as HTMLTextAreaElement;
+  fireEvent.input(field, { target: { value: "My draft" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add to draft" }));
+  expect(field.value).toMatch(
+    /^My draft\n\nOutline the steps for my Video task/,
+  );
+  expect(dismissOutline).toHaveBeenCalledOnce();
+  expect(mocks.stream).not.toHaveBeenCalled();
+});
 it("keeps a task and its review open when the workspace rejects deletion", async () => {
   setup("A", [], {
     compact: true,
@@ -712,6 +1042,21 @@ describe("chat request and pagination races", () => {
         screen.queryByRole("button", { name: "Stop generation" }),
       ).toBeNull(),
     );
+  });
+  it("confirms the reviewed Auto recipient without substituting a selected account", async () => {
+    const chat = detail("A", 1, 2);
+    Object.assign(chat.messages[1], {
+      role: "assistant", status: "confirmation", providerId: "claude", modelId: "target-model",
+    });
+    pages.set("A", chat);
+    const app = setup();
+    app.mode("auto");
+    fireEvent.click(await screen.findByRole("button", { name: "Approve recipient" }));
+    await waitFor(() => expect(mocks.stream).toHaveBeenCalledTimes(1));
+    expect(mocks.stream.mock.calls[0][0]).toMatchObject({
+      mode: "auto", accountId: null, modelId: null, retryMessageId: "A-2",
+      confirmFallback: true, confirmedProvider: "claude", content: null,
+    });
   });
   it("sends Auto without pinning a previous account, model or reasoning effort", async () => {
     const app = setup();

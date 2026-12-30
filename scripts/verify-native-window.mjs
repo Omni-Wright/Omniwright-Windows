@@ -24,9 +24,24 @@ try {
     .locator(".app-shell")
     .waitFor({ state: "visible", timeout: 20000 });
   const result = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+
     if (!window.__TAURI_INTERNALS__)
       throw new Error("The native Tauri runtime is absent.");
-    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const invoke = qaInvoke;
     const settings = await invoke("get_settings");
     const conversations = await invoke("list_conversations", { query: "" });
     const data = await invoke("data_info");

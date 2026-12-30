@@ -454,6 +454,12 @@ export type ProposalResult = {
 export type ProposalStatus = "review" | "applied" | "rejected" | "discarded";
 export type QuestionOption = { label: string; description: string };
 export type ApplicationTool =
+  | { name: "discover_actions" }
+  | { name: "invoke_action"; request: JsonValue }
+  | { name: "create_task"; plan: JsonValue }
+  | { name: "get_task"; id: string }
+  | { name: "run_task"; id: string }
+  | { name: "cancel_task"; id: string }
   | { name: "list_skills"; query: string }
   | {
       name: "read_skill";
@@ -537,6 +543,7 @@ export type ImportPreview = {
   warnings: Array<string>;
 };
 export type ImportReport = {
+  journal: string;
   importedConversations: number;
   importedMessages: number;
   importedLogs: number;

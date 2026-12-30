@@ -1,6 +1,7 @@
 import { createMemo, createSignal, For, onMount, Show } from "solid-js";
 import type { ProviderAccount } from "../bindings";
 import {
+  ownerCall,
   call,
   errorMessage,
   type OrchestratorProfile,
@@ -182,6 +183,7 @@ export function Orchestrators(props: {
   onChanged: () => Promise<void>;
   onUse: (provider: ProviderId, accountId?: string, modelId?: string) => void;
 }) {
+  const call = ownerCall();
   const [profiles, setProfiles] = createSignal<OrchestratorProfile[]>([]);
   const [loaded, setLoaded] = createSignal(false);
   const [pending, setPending] = createSignal(false);

@@ -4,11 +4,16 @@ import { Orchestrators } from "../src/ui/orchestrators";
 import type { OrchestratorProfile } from "../src/ui/api";
 import { accountFixture } from "./account-fixtures";
 const mocks = vi.hoisted(() => ({ call: vi.fn() }));
-vi.mock("../src/ui/api.ts", () => ({
-  ...mocks,
-  errorMessage: (error: unknown) =>
-    error instanceof Error ? error.message : String(error),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      ...mocks,
+      errorMessage: (error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 let saved: OrchestratorProfile[];
 beforeEach(() => {
   saved = [];

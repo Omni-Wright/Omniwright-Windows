@@ -5,7 +5,17 @@ export type Extension = {
     name: string;
     version: string;
     permissions: ("hardware.read" | "storage.local")[];
-    commands: { id: string; title: string }[];
+    commands: {
+      id: string;
+      title: string;
+      action?: {
+        schemaVersion: 1;
+        input: "text";
+        output: "text";
+        permissions: Permission[];
+        effect: "read" | "write";
+      };
+    }[];
   };
   wasm: string;
   sha256: string;
@@ -21,6 +31,14 @@ export type Hardware = {
 };
 export const limit: 65536;
 export function validate(manifest: unknown): void;
+export function describeActions(
+  manifest: Extension["manifest"],
+): import("../src/ui/agent-types").ActionDescriptor[];
+export function commandPermissions(
+  manifest: Extension["manifest"],
+  command: string,
+  approved?: Permission[],
+): Permission[];
 export function digest(bytes: Uint8Array): Promise<string>;
 export function inspect(pack: Extension): Promise<WebAssembly.Module>;
 export function execute(
@@ -29,4 +47,5 @@ export function execute(
   text: string,
   hardware: Hardware | undefined,
   state: string,
+  approved?: Permission[],
 ): Promise<{ text: string; state?: string }>;

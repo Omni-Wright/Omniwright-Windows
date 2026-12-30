@@ -13,7 +13,12 @@ const mocks = vi.hoisted(() => ({ render: vi.fn() }));
 vi.mock("mermaid", () => ({
   default: { initialize: vi.fn(), render: mocks.render },
 }));
-vi.mock("../src/ui/api.ts", () => ({ call: vi.fn() }));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = { call: vi.fn() };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 const diagram: Node = {
   kind: "codeBlock",
   text: "graph TD; A-->B",

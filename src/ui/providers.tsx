@@ -17,9 +17,16 @@ import type {
   RuntimeOffer,
   InstallSnapshot,
 } from "../bindings";
-import { call, errorMessage, installProviders, type ProviderId } from "./api";
+import {
+  ownerCall,
+  call,
+  errorMessage,
+  installProviders,
+  type ProviderId,
+} from "./api";
 
 export interface ProvidersProps {
+  guest?: boolean;
   providers: ProviderStatus[];
   settings: Settings | null;
   onSettings: (settings: Settings) => void | Promise<void>;
@@ -49,6 +56,7 @@ const labels: Record<string, string> = {
 };
 type Run = (key: string, action: () => Promise<string | void>) => Promise<void>;
 export function Providers(props: ProvidersProps) {
+  const call = ownerCall();
   const [accountRows, setAccountRows] = createStore<
     (ProviderAccount & { key: string })[]
   >(
@@ -59,7 +67,10 @@ export function Providers(props: ProvidersProps) {
   const [operationsLoaded, setOperationsLoaded] = createSignal(false);
   const [cancelling, setCancelling] = createSignal(false);
   let cancellationRequested = false;
-  const accounts = () => accountRows;
+  const accounts = () =>
+    props.guest
+      ? accountRows.filter((account) => account.id === "default")
+      : accountRows;
   const [shownAccounts, setShownAccounts] = createSignal<
     Record<string, string>
   >({});
@@ -570,39 +581,57 @@ export function Providers(props: ProvidersProps) {
                       <div class="account-heading">
                         <strong>
                           Accounts ({loaded() ? providerAccounts().length : "…"}
-                          /5)
+                          /{props.guest ? 1 : 5})
                         </strong>
-                        <button
-                          class="button button-outline button-small"
-                          disabled={
-                            busy() ||
-                            !providerAccounts().length ||
-                            providerAccounts().length >= 5
-                          }
-                          onClick={() =>
-                            void run(`${id}:sign-in`, async () => {
-                              const accountId = await call(
-                                "add_provider_account",
-                                { provider: id },
-                              );
-                              setShownAccounts((values) => ({
-                                ...values,
-                                [id]: accountId,
-                              }));
-                              await call("sign_in_provider", {
-                                provider: id,
-                                accountId,
-                              });
-                              await call("select_provider_account", {
-                                provider: id,
-                                accountId,
-                              });
-                              return "Account connected.";
-                            })
+                        <Show
+                          when={!props.guest}
+                          fallback={
+                            <Show
+                              when={providerAccounts().some(
+                                (row) => row.signedIn,
+                              )}
+                            >
+                              <a
+                                class="button button-outline button-small"
+                                href="#/settings/account"
+                              >
+                                Sign in to add another account
+                              </a>
+                            </Show>
                           }
                         >
-                          Add account
-                        </button>
+                          <button
+                            class="button button-outline button-small"
+                            disabled={
+                              busy() ||
+                              !providerAccounts().length ||
+                              providerAccounts().length >= 5
+                            }
+                            onClick={() =>
+                              void run(`${id}:sign-in`, async () => {
+                                const accountId = await call(
+                                  "add_provider_account",
+                                  { provider: id },
+                                );
+                                setShownAccounts((values) => ({
+                                  ...values,
+                                  [id]: accountId,
+                                }));
+                                await call("sign_in_provider", {
+                                  provider: id,
+                                  accountId,
+                                });
+                                await call("select_provider_account", {
+                                  provider: id,
+                                  accountId,
+                                });
+                                return "Account connected.";
+                              })
+                            }
+                          >
+                            Connect another account
+                          </button>
+                        </Show>
                       </div>
                       <Show when={activeAccount()}>
                         {(account) => (
@@ -661,6 +690,7 @@ function AccountCard(props: {
   run: Run;
   onSelect: (id: string) => void;
 }) {
+  const call = ownerCall();
   const account = () => props.account;
   const name = () => `${names[account().provider]} ${account().label}`;
   const args = () => ({

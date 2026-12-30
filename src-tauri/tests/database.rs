@@ -43,7 +43,7 @@ async fn version_two_upgrade_preserves_history_and_assigns_it_to_the_original_ac
             .call(|c| Ok(c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?))
             .await
             .unwrap(),
-        15
+        16
     );
     assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|p| p
         .file_name()

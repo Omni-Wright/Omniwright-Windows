@@ -1,3 +1,4 @@
+import { pauseEditorWrites } from "./design-recovery";
 import { createEffect, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { Plus, Search } from "lucide-solid";
 import type {
@@ -8,7 +9,7 @@ import type {
   Settings,
   ConversationContext,
 } from "../bindings";
-import { call, errorMessage } from "./api";
+import { ownerCall, call, errorMessage } from "./api";
 interface Common {
   beforeRestore?: () => Promise<void>;
   onRestoreState?: (active: boolean) => void;
@@ -29,6 +30,7 @@ const emptyMemory: MemoryInput = {
   expiresAt: null,
 };
 export function Memories(props: Common) {
+  const call = ownerCall();
   const [items, setItems] = createSignal<Memory[]>([]),
     [context, setContext] = createSignal<ConversationContext>(),
     [memoryView, setMemoryView] = createSignal("current"),
@@ -641,22 +643,55 @@ export function Memories(props: Common) {
   );
 }
 export function Data(props: Common) {
-  const [info, setInfo] = createSignal<{ path: string; bytes: number } | null>(
-      null,
-    ),
+  const call = ownerCall();
+  const [ownerEmail, setOwnerEmail] = createSignal("");
+  const [info, setInfo] = createSignal<{
+      path: string;
+      bytes: number;
+      legacyAvailable?: boolean;
+    } | null>(null),
     [preview, setPreview] = createSignal<ImportPreview | null>(null),
     [report, setReport] = createSignal<ImportReport | null>(null),
     [preferences, setPreferences] = createSignal(true),
     [pending, setPending] = createSignal(false),
     [notice, setNotice] = createSignal(""),
     [reset, setReset] = createSignal(false);
-  void call("data_info")
-    .then(setInfo)
+  void Promise.all([call("data_info"), call("auth_status")])
+    .then(([data, user]) => {
+      if (
+        !data?.member ||
+        !data.path ||
+        !user?.email ||
+        !user.generation ||
+        user.generation !== data.ownerGeneration
+      )
+        throw Error(
+          "The destination account could not be confirmed. Reopen Data & backups.",
+        );
+      setInfo({ ...data, path: data.path });
+      setOwnerEmail(user.email);
+    })
     .catch((error) => setNotice(errorMessage(error)));
-  async function choose() {
+  async function cancelReview() {
+    const current = preview();
+    if (!current || pending()) return;
     setPending(true);
     try {
-      setPreview(await call("choose_legacy"));
+      await call("cancel_import", { ticket: current.ticket });
+      setPreview(null);
+      setNotice("Import cancelled. Your current data is unchanged.");
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setPending(false);
+    }
+  }
+  async function choose(previousDevice = false) {
+    if (!ownerEmail() || pending() || preview()) return;
+    setPending(true);
+    setNotice("");
+    try {
+      setPreview(await call("choose_legacy", { previousDevice }));
       setReport(null);
     } catch (error) {
       setNotice(errorMessage(error));
@@ -671,17 +706,24 @@ export function Data(props: Common) {
           <div>
             <h1>Data & backups</h1>
             <p>Back up chats or import your previous workspace.</p>
+            <Show when={ownerEmail()}>
+              <p>
+                Current account <strong>{ownerEmail()}</strong>
+              </p>
+            </Show>
           </div>
         </div>
         <section class="settings-section">
           <h2>Backup chats</h2>
           <p>
-            Save a local copy of chats, memories, and settings. Backups are not
-            encrypted.
+            Save local chats, memories, projects, attachments and settings.
+            Saved connection credentials are removed. External video files need
+            a separate copy. Backups are unencrypted and may contain private
+            messages, file paths and drafts.
           </p>
           <button
             class="button button-outline"
-            disabled={pending()}
+            disabled={pending() || !ownerEmail()}
             onClick={async () => {
               setPending(true);
               try {
@@ -717,11 +759,24 @@ export function Data(props: Common) {
           </p>
           <button
             class="button button-primary"
-            disabled={pending()}
+            disabled={pending() || !ownerEmail() || !!preview()}
             onClick={() => void choose()}
           >
             Choose backup or legacy database
           </button>
+          <Show when={info()?.legacyAvailable}>
+            <p>
+              Earlier device data may contain work from several people. Review
+              the source and restore only if you own all of its contents.
+            </p>
+            <button
+              class="button button-outline"
+              disabled={pending() || !ownerEmail() || !!preview()}
+              onClick={() => void choose(true)}
+            >
+              Review earlier device data
+            </button>
+          </Show>
           <Show when={preview()}>
             <div class="import-preview">
               <h3>
@@ -730,6 +785,13 @@ export function Data(props: Common) {
                   : "Review this import"}
               </h3>
               <p class="data-path">{preview()!.source}</p>
+              <p>
+                Destination account <strong>{ownerEmail()}</strong>
+              </p>
+              <p>
+                Approval applies to this file in the current session. The
+                preview expires after 15 minutes.
+              </p>
               <dl>
                 <div>
                   <dt>Conversations</dt>
@@ -771,26 +833,34 @@ export function Data(props: Common) {
                   disabled={pending()}
                   onClick={async () => {
                     setPending(true);
+                    let resumeWrites: (() => void) | undefined;
                     try {
                       const p = preview()!;
-                      if (p.restore) {
-                        await props.beforeRestore?.();
-                        props.onRestoreState?.(true);
+                      props.onRestoreState?.(true);
+                      await props.beforeRestore?.();
+                      resumeWrites = pauseEditorWrites();
+                      let editorInventorySha256: string | undefined;
+                      if (globalThis.indexedDB) {
+                        const { recordEditorInventory } = await import("./editor-inventory");
+                        const journal = await recordEditorInventory(call, p.ticket, p.fingerprint);
+                        editorInventorySha256 = journal.inventorySha256;
                       }
+                      setPreview(null);
                       setReport(
                         await call("import_legacy", {
                           ticket: p.ticket,
                           fingerprint: p.fingerprint,
                           preferences: preferences(),
                           approved: true,
+                          editorInventorySha256,
                         }),
                       );
-                      setPreview(null);
                       if (p.restore) props.onRestored?.();
                       else props.onImported();
                     } catch (error) {
                       setNotice(errorMessage(error));
                     } finally {
+                      resumeWrites?.();
                       props.onRestoreState?.(false);
                       setPending(false);
                     }
@@ -806,7 +876,7 @@ export function Data(props: Common) {
               <button
                 class="button button-ghost"
                 disabled={pending()}
-                onClick={() => setPreview(null)}
+                onClick={() => void cancelReview()}
               >
                 Cancel import
               </button>
@@ -818,10 +888,16 @@ export function Data(props: Common) {
               <p>
                 {report()!.importedConversations} conversations,{" "}
                 {report()!.importedMessages} messages, {report()!.importedLogs}{" "}
-                logs imported; {report()!.skipped} skipped.
+                logs imported. {report()!.skipped} skipped.
               </p>
               <p class="data-path">{report()!.sourceBackup}</p>
               <p class="data-path">{report()!.destinationBackup}</p>
+              <Show when={report()!.journal}>
+                <p class="data-path">Migration journal: {report()!.journal}</p>
+              </Show>
+              <For each={report()!.warnings}>
+                {(warning) => <p>{warning}</p>}
+              </For>
             </div>
           </Show>
         </section>

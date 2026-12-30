@@ -1,0 +1,164 @@
+.agent-task-page {
+  height: 100%;
+  overflow: auto;
+  padding: clamp(18px, 3vw, 44px);
+  color: var(--pr-text);
+}
+.agent-task-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  margin-bottom: 28px;
+}
+.agent-task-heading h1 {
+  margin: 5px 0 8px;
+  font-size: 28px;
+}
+.agent-task-heading p {
+  margin: 0;
+  color: var(--pr-muted);
+}
+.agent-task-layout {
+  display: grid;
+  grid-template-columns: minmax(210px, 280px) minmax(0, 1fr);
+  gap: 30px;
+  max-width: 1280px;
+  margin: auto;
+}
+.agent-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-self: start;
+}
+.agent-task-list > button {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  border: 1px solid var(--pr-border);
+  border-radius: 12px;
+  padding: 16px;
+  background: var(--pr-surface);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.agent-task-list > button[aria-current="true"] {
+  border-color: var(--pr-accent);
+  background: var(--pr-selected);
+}
+.agent-task-list small,
+.agent-task-saved,
+.agent-task-explanation {
+  color: var(--pr-muted);
+}
+.agent-task-detail {
+  min-width: 0;
+}
+.agent-task-detail h2 {
+  margin-top: 0;
+  overflow-wrap: anywhere;
+  font-size: 22px;
+  line-height: 1.4;
+}
+.agent-task-detail progress {
+  width: 100%;
+  accent-color: var(--pr-accent);
+}
+.agent-task-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0;
+}
+.agent-task-steps {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 18px;
+}
+.agent-task-steps > li {
+  padding: 22px;
+  border: 1px solid var(--pr-border);
+  border-radius: 14px;
+  background: var(--pr-surface);
+}
+.agent-task-step-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+}
+.agent-task-step-title h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.agent-task-step-title span {
+  font-size: 13px;
+  color: var(--pr-muted);
+}
+.agent-task-project label {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+.agent-task-project select {
+  min-height: 40px;
+  max-width: 100%;
+  background: var(--pr-surface);
+  color: inherit;
+  border: 1px solid var(--pr-border);
+  border-radius: 8px;
+  padding: 8px;
+}
+.agent-task-project .button {
+  margin: 4px 8px 4px 0;
+}
+.agent-task-result {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--pr-border);
+}
+.agent-task-warning,
+.agent-task-explanation,
+.agent-task-error {
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-task-page * {
+    animation: none;
+    transition: none;
+    scroll-behavior: auto;
+  }
+}
+.agent-task-error {
+  padding: 14px;
+  border: 1px solid var(--pr-border);
+  border-radius: 10px;
+}
+.agent-task-page button:focus-visible,
+.agent-task-page select:focus-visible {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  .agent-task-layout {
+    grid-template-columns: 1fr;
+  }
+  .agent-task-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .agent-task-list {
+    max-height: 230px;
+    overflow: auto;
+  }
+  .agent-task-steps > li {
+    padding: 16px;
+  }
+  .agent-task-step-title {
+    flex-direction: column;
+    gap: 6px;
+  }
+}

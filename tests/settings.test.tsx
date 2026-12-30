@@ -5,10 +5,15 @@ import Panels, { ThemeSettings } from "../src/ui/panels";
 import type { Settings } from "../src/bindings";
 import { accountFixture } from "./account-fixtures";
 const mocks = vi.hoisted(() => ({ call: vi.fn(), installProviders: vi.fn() }));
-vi.mock("../src/ui/api.ts", () => ({
-  ...mocks,
-  errorMessage: (e: unknown) => String(e),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      ...mocks,
+      errorMessage: (e: unknown) => String(e),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 const settings = (): Settings => ({
   defaultProvider: "openai",
   defaultMode: "auto",

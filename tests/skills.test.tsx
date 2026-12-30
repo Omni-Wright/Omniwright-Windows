@@ -3,11 +3,16 @@ import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { Skills } from "../src/ui/skills";
 import type { SkillSettings } from "../src/ui/api";
 const mocks = vi.hoisted(() => ({ call: vi.fn() }));
-vi.mock("../src/ui/api.ts", () => ({
-  ...mocks,
-  errorMessage: (error: unknown) =>
-    error instanceof Error ? error.message : String(error),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      ...mocks,
+      errorMessage: (error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 let saved: SkillSettings;
 beforeEach(() => {
   saved = {

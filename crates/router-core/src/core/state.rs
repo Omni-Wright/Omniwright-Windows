@@ -20,10 +20,12 @@ pub struct ProviderOperation {
 }
 #[derive(Clone)]
 pub struct AppState {
+    pub actions: super::actions::Registry,
     #[cfg(test)]
     pub test_providers: Arc<Mutex<std::collections::VecDeque<Box<dyn crate::providers::Provider>>>>,
     pub db: Database,
     pub automations: Arc<super::code_automation::AutomationHub>,
+    pub(super) goal_recipient: Option<super::code_automation::GoalRecipient>,
     pub mcp: Arc<super::code_mcp::McpHub>,
     pub checks: Arc<super::code_checks::Checks>,
     pub terminals: Arc<super::code_terminal::TerminalHub>,
@@ -33,15 +35,86 @@ pub struct AppState {
     pub busy: Arc<AtomicBool>,
     chat_reservations: Arc<Mutex<HashSet<String>>>,
     metadata_operations: Arc<AtomicUsize>,
-    pub import_tickets: Arc<Mutex<HashMap<String, PathBuf>>>,
+    pub import_tickets: Arc<Mutex<HashMap<String, ImportTicket>>>,
+    pub(super) fallback_reviews: Arc<Mutex<HashMap<String, super::chat::FallbackReview>>>,
+}
+pub struct ImportTicket {
+    generation: String,
+    path: PathBuf,
+    fingerprint: String,
+    created: std::time::Instant,
 }
 impl AppState {
+    pub fn remember_import(
+        &self,
+        preview: &crate::database::legacy::ImportPreview,
+        path: PathBuf,
+    ) -> Result<()> {
+        let generation = self.db.generation()?;
+        let mut tickets = self
+            .import_tickets
+            .lock()
+            .map_err(|_| AppError::new("STATE", "Import state unavailable."))?;
+        tickets.retain(|_, v| v.generation == generation && v.created.elapsed().as_secs() < 900);
+        tickets.insert(
+            preview.ticket.clone(),
+            ImportTicket {
+                generation,
+                path,
+                fingerprint: preview.fingerprint.clone(),
+                created: std::time::Instant::now(),
+            },
+        );
+        Ok(())
+    }
+    pub fn consume_import(&self, ticket: &str, fingerprint: &str) -> Result<PathBuf> {
+        let generation = self.db.generation()?;
+        self.import_tickets
+            .lock()
+            .map_err(|_| AppError::new("STATE", "Import state unavailable."))?
+            .remove(ticket)
+            .filter(|v| {
+                v.generation == generation
+                    && v.fingerprint == fingerprint
+                    && v.created.elapsed().as_secs() < 900
+            })
+            .map(|v| v.path)
+            .ok_or_else(|| {
+                AppError::new(
+                    "IMPORT_PREVIEW",
+                    "Choose the database and review a fresh preview in this account.",
+                )
+            })
+    }
+    pub fn cancel_import(&self, ticket: &str) -> Result<()> {
+        let generation = self.db.generation()?;
+        let mut tickets = self
+            .import_tickets
+            .lock()
+            .map_err(|_| AppError::new("STATE", "Import state unavailable."))?;
+        if tickets
+            .get(ticket)
+            .is_some_and(|v| v.generation == generation)
+        {
+            tickets.remove(ticket);
+        }
+        Ok(())
+    }
+    pub fn pin(&self) -> Result<Self> {
+        let mut state = self.clone();
+        state.db = self.db.pin()?;
+        state.permissions = Arc::new(self.permissions.scoped(state.db.clone())?);
+        Ok(state)
+    }
+
     pub fn new(db: Database) -> Self {
         Self {
+            actions: Default::default(),
             #[cfg(test)]
             test_providers: Default::default(),
             db,
             automations: Default::default(),
+            goal_recipient: None,
             mcp: Default::default(),
             checks: Default::default(),
             terminals: Default::default(),
@@ -52,8 +125,27 @@ impl AppState {
             chat_reservations: Default::default(),
             metadata_operations: Default::default(),
             import_tickets: Arc::new(Mutex::new(HashMap::new())),
+            fallback_reviews: Default::default(),
         }
     }
+    pub fn clear_fallback_reviews(&self) {
+        if let Ok(mut reviews) = self.fallback_reviews.lock() {
+            reviews.clear();
+        }
+    }
+    pub fn active_chats(&self) -> Result<Vec<super::models::ActiveChatInfo>> {
+        let generation = self.db.generation()?;
+        Ok(self.chats.lock()
+            .map_err(|_| AppError::new("STATE", "Execution state unavailable."))?
+            .iter()
+            .filter(|(_, chat)| chat.generation == generation)
+            .map(|(id, chat)| super::models::ActiveChatInfo {
+                execution_id: id.clone(),
+                conversation_id: chat.conversation_id.clone(),
+            })
+            .collect())
+    }
+
     pub fn session_has_active_request(&self, owner: &str) -> bool {
         self.chat_reservations
             .lock()
@@ -120,6 +212,13 @@ impl AppState {
         Ok(ExecutionGuard(self.busy.clone()))
     }
     pub fn cancel(&self, id: &str) -> Result<bool> {
+        let generation = self.db.generation()?;
+        if self.chats.lock()
+            .map_err(|_| AppError::new("STATE", "Execution state unavailable."))?
+            .get(id).is_some_and(|chat| chat.generation != generation)
+        {
+            return Ok(false);
+        }
         self.automations.cancel_execution(id);
         let active = self
             .active

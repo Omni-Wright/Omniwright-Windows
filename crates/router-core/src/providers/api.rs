@@ -338,6 +338,21 @@ async fn snapshot(db: &Database) -> Result<(Config, Keys)> {
     })
     .await
 }
+// Keep a private, in-memory fingerprint. A connection ID alone survives URL and key edits.
+pub(super) async fn recipient_revision(db: &Database, id: &str) -> Result<String> {
+    let (config, keys) = snapshot(db).await?;
+    let connection = config
+        .connections
+        .iter()
+        .find(|c| c.id == id && c.enabled)
+        .ok_or_else(|| {
+            AppError::new(
+                "API_ACCOUNT",
+                "This API connection was removed or disabled.",
+            )
+        })?;
+    crate::core::actions::fingerprint(&serde_json::json!([connection, keys.get(id)]))
+}
 fn key(connection: &Connection, keys: &Keys) -> Result<String> {
     if let Some(name) = env_name(&connection.api_key) {
         let value = std::env::var(name).map_err(|_| {

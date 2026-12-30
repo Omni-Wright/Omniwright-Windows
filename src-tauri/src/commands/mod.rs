@@ -31,30 +31,48 @@ pub struct ConversationUpdate {
 }
 #[tauri::command]
 async fn message_images(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     message_id: String,
 ) -> Result<Vec<crate::core::attachments::ImageAttachment>> {
+    if !state.db.has_access() {
+        state
+            .db
+            .check_workspace(&conversation_id, Some("chat"), None)
+            .await?;
+    }
     state.db.detail(&conversation_id).await?;
     crate::core::attachments::for_message(&state.db, &conversation_id, &message_id).await
 }
 #[tauri::command]
 async fn list_conversations(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     query: Option<String>,
 ) -> Result<Vec<Conversation>> {
-    state.db.conversations(query.as_deref().unwrap_or("")).await
+    let mut rows = state
+        .db
+        .conversations(query.as_deref().unwrap_or(""))
+        .await?;
+    if !state.db.has_access() {
+        rows.retain(|row| row.workspace == "chat");
+    }
+    Ok(rows)
 }
 #[tauri::command]
 async fn create_conversation(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     title: Option<String>,
     workspace: Option<String>,
     project_root: Option<String>,
 ) -> Result<Conversation> {
     let _guard = state.reserve_metadata()?;
+    if !state.db.has_access()
+        && (workspace.as_deref().unwrap_or("chat") != "chat" || project_root.is_some())
+    {
+        return Err(crate::auth::required());
+    }
     if let Some(root) = &project_root {
-        crate::workspace::check_root(root)?;
+        crate::workspace::check_root(&state.db, root)?;
     }
     state
         .db
@@ -67,82 +85,106 @@ async fn create_conversation(
 }
 #[tauri::command]
 async fn get_conversation_context(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<ConversationContext> {
+    if !state.db.has_access() {
+        state
+            .db
+            .check_workspace(&conversation_id, Some("chat"), None)
+            .await?;
+    }
     state.db.conversation_context(&conversation_id).await
 }
 #[tauri::command]
 async fn save_conversation_context(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     input: ConversationContext,
 ) -> Result<ConversationContext> {
+    if !state.db.has_access() {
+        state
+            .db
+            .check_workspace(&input.conversation_id, Some("chat"), None)
+            .await?;
+    }
     let _guard = state.reserve()?;
     state.db.save_conversation_context(input).await
 }
 #[tauri::command]
 async fn list_design_projects(
-    state: State<'_, AppState>,
-) -> Result<Vec<crate::database::designs::DesignProjectInfo>> {
-    state.db.design_projects().await
+    state: crate::owner_state::OwnerState,
+) -> Result<Vec<crate::database::designs::DesignProjectSummary>> {
+    state.db.design_project_summaries().await
 }
 #[tauri::command]
 async fn create_design_project(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     name: String,
     description: String,
     kind: String,
 ) -> Result<crate::database::designs::DesignProject> {
+    let _guard = state.reserve_metadata()?;
     state.db.create_design(name, description, kind).await
 }
 #[tauri::command]
 async fn get_design_project(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     id: String,
 ) -> Result<crate::database::designs::DesignProject> {
     state.db.design_project(id).await
 }
 #[tauri::command]
 async fn manage_design_project(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     id: String,
     name: String,
     duplicate: bool,
 ) -> Result<String> {
+    let _guard = state.reserve_metadata()?;
     state.db.manage_design(id, name, duplicate).await
 }
 #[tauri::command]
 async fn save_design_project(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     id: String,
     revision: i64,
     document: serde_json::Value,
 ) -> Result<crate::database::designs::DesignProject> {
+    let _guard = state.reserve_metadata()?;
     state.db.save_design(id, revision, document).await
 }
 
 #[tauri::command]
 async fn get_conversation(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     id: String,
     before: Option<i64>,
     limit: Option<usize>,
 ) -> Result<ConversationDetail> {
+    if !state.db.has_access() {
+        state.db.check_workspace(&id, Some("chat"), None).await?;
+    }
     state.db.page(&id, before, limit.unwrap_or(80)).await
 }
 #[tauri::command]
 async fn get_interaction_state(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     id: String,
 ) -> Result<crate::core::interaction::InteractionState> {
+    if !state.db.has_access() {
+        state.db.check_workspace(&id, Some("chat"), None).await?;
+    }
     state.db.interaction_state(&id).await
 }
 #[tauri::command]
 async fn update_conversation(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     id: String,
     data: ConversationUpdate,
 ) -> Result<Conversation> {
+    if !state.db.has_access() {
+        state.db.check_workspace(&id, Some("chat"), None).await?;
+    }
     let _g = state.reserve_metadata()?;
     state
         .db
@@ -152,9 +194,12 @@ async fn update_conversation(
 #[tauri::command]
 async fn delete_conversation(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     id: String,
 ) -> Result<serde_json::Value> {
+    if !state.db.has_access() {
+        state.db.check_workspace(&id, Some("chat"), None).await?;
+    }
     let _g = state.reserve_metadata()?;
     if state.checks.active(&id) {
         return Err(AppError::new(
@@ -186,11 +231,14 @@ async fn delete_conversation(
 }
 #[tauri::command]
 async fn provider_status(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     refresh: Option<bool>,
     local_only: Option<bool>,
 ) -> Result<Vec<ProviderStatus>> {
     if local_only.unwrap_or(false) {
+        if !state.db.has_access() {
+            return Ok(Vec::new());
+        }
         use crate::providers::{acp, Provider};
         if acp::configured()
             && !state
@@ -209,31 +257,35 @@ async fn provider_status(
 }
 #[tauri::command]
 async fn test_provider(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     provider: String,
     account_id: Option<String>,
 ) -> Result<serde_json::Value> {
     let account =
         crate::providers::accounts::resolve(&state.db, &provider, account_id.as_deref()).await?;
-    crate::providers::accounts::within(account, crate::core::chat::test(&state, &provider)).await
+    crate::providers::accounts::within_owner(&state.db, account, crate::core::chat::test(&state, &provider)).await
 }
 #[tauri::command]
-async fn get_settings(state: State<'_, AppState>) -> Result<Settings> {
+async fn get_settings(state: crate::owner_state::OwnerState) -> Result<Settings> {
     state.db.settings().await
 }
 #[tauri::command]
-async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Result<Settings> {
+async fn save_settings(
+    state: crate::owner_state::OwnerState,
+    settings: Settings,
+) -> Result<Settings> {
     let _g = state.reserve()?;
     state.db.save_settings(&settings).await?;
     Ok(settings)
 }
 #[tauri::command]
 async fn routing_preview(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     content: String,
     mode: String,
 ) -> Result<crate::routing::Decision> {
     crate::security::text(&content, 16000)?;
+    state.db.check_provider_access(&mode, None)?;
     crate::routing::decide(
         &content,
         &mode,
@@ -247,8 +299,14 @@ fn execution_channel(
     on_event: Channel<ExecutionEvent>,
 ) -> crate::core::chat::Emit {
     std::sync::Arc::new(move |event| {
+        let Ok(generation) = app.state::<AppState>().db.generation() else {
+            return;
+        };
+        if event.owner_generation.as_deref() != Some(generation.as_str()) {
+            return;
+        }
         if event.kind == "agent" && event.data["kind"] == "permission" {
-            let _ = app.emit("agent_permission", &event.data["request"]);
+            let _ = app.emit("agent_permission", serde_json::json!({"ownerGeneration":event.owner_generation,"request":event.data["request"]}));
             app.state::<crate::lifecycle::Lifecycle>().show(&app);
         }
         if event.kind == "done"
@@ -256,17 +314,32 @@ fn execution_channel(
                 && event.data["kind"] == "tool"
                 && event.data["status"] != "running"
         {
-            let _ = app.emit(
-                "agent_permissions_updated",
-                app.state::<AppState>().permissions.pending(),
-            );
+            let state = app.state::<AppState>();
+            if let Ok(state) = state.pin() {
+                crate::owner_state::emit_permissions(&app, &state.db, &state.permissions);
+            }
         }
         let _ = on_event.send(event);
     })
 }
 #[tauri::command]
+async fn chat_draft_read(
+    state: crate::owner_state::OwnerState,
+    key: String,
+) -> Result<Option<String>> {
+    crate::core::drafts::read(&state.db, &key).await
+}
+#[tauri::command]
+async fn chat_draft_save(
+    state: crate::owner_state::OwnerState,
+    key: String,
+    text: String,
+) -> Result<()> {
+    crate::core::drafts::save(&state.db, &key, text).await
+}
+#[tauri::command]
 async fn start_chat(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     app: tauri::AppHandle,
     input: ChatInput,
     on_event: Channel<ExecutionEvent>,
@@ -278,21 +351,12 @@ async fn start_chat(
     )
 }
 #[tauri::command]
-async fn active_chats(state: State<'_, AppState>) -> Result<Vec<ActiveChatInfo>> {
-    Ok(state
-        .chats
-        .lock()
-        .map_err(|_| AppError::new("STATE", "Execution state unavailable."))?
-        .iter()
-        .map(|(id, chat)| ActiveChatInfo {
-            execution_id: id.clone(),
-            conversation_id: chat.conversation_id.clone(),
-        })
-        .collect())
+async fn active_chats(state: crate::owner_state::OwnerState) -> Result<Vec<ActiveChatInfo>> {
+    state.active_chats()
 }
 #[tauri::command]
 async fn attach_execution(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     app: tauri::AppHandle,
     execution_id: String,
     on_event: Channel<ExecutionEvent>,
@@ -300,16 +364,22 @@ async fn attach_execution(
     crate::core::chat::attach(&state, &execution_id, execution_channel(app, on_event)).await
 }
 #[tauri::command]
-fn cancel_execution(state: State<'_, AppState>, execution_id: String) -> Result<bool> {
+fn cancel_execution(state: crate::owner_state::OwnerState, execution_id: String) -> Result<bool> {
     state.cancel(&execution_id)
 }
 #[tauri::command]
 async fn import_answer(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     message_id: String,
     content: String,
 ) -> Result<serde_json::Value> {
+    if !state.db.has_access() {
+        state
+            .db
+            .check_workspace(&conversation_id, Some("chat"), None)
+            .await?;
+    }
     let _g = state.reserve()?;
     crate::security::text(&content, 100000)?;
     let detail = state.db.detail(&conversation_id).await?;
@@ -344,32 +414,70 @@ async fn import_answer(
     Ok(serde_json::json!({"ok":true}))
 }
 #[tauri::command]
-async fn list_memories(state: State<'_, AppState>, query: Option<String>) -> Result<Vec<Memory>> {
+async fn list_memories(
+    state: crate::owner_state::OwnerState,
+    query: Option<String>,
+) -> Result<Vec<Memory>> {
     crate::memory::list(&state.db, query.as_deref().unwrap_or("")).await
 }
 #[tauri::command]
-async fn save_memory(state: State<'_, AppState>, input: MemoryInput) -> Result<Memory> {
+async fn save_memory(state: crate::owner_state::OwnerState, input: MemoryInput) -> Result<Memory> {
     let _g = state.reserve()?;
     crate::memory::save(&state.db, input).await
 }
 #[tauri::command]
-async fn delete_memory(state: State<'_, AppState>, id: String) -> Result<()> {
+async fn delete_memory(state: crate::owner_state::OwnerState, id: String) -> Result<()> {
     let _g = state.reserve()?;
     crate::memory::delete(&state.db, &id).await
 }
 #[tauri::command]
-async fn get_usage(state: State<'_, AppState>) -> Result<serde_json::Value> {
+async fn get_usage(state: crate::owner_state::OwnerState) -> Result<serde_json::Value> {
     state.db.usage().await
 }
 #[tauri::command]
 async fn data_info(state: State<'_, AppState>) -> Result<serde_json::Value> {
-    let bytes = tokio::fs::metadata(&state.db.path).await?.len();
-    Ok(serde_json::json!({"path":state.db.path,"bytes":bytes,"encrypted":false}))
+    let generation = state.db.transition_generation()?;
+    let Ok(owner) = state.db.pin() else {
+        return Ok(
+            serde_json::json!({"path":null,"bytes":0,"encrypted":false,"locked":true,"ownerGeneration":generation,"member":false}),
+        );
+    };
+    let path = owner.path()?;
+    let bytes = tokio::fs::metadata(&path).await?.len();
+    let restore_id: Option<String> = owner
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT (SELECT value FROM application_settings WHERE id='restore-origin:v1')",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await?;
+    crate::owner_state::check(Some(&generation), &state)?;
+    let info = serde_json::json!({"path":path,"bytes":bytes,"encrypted":false,"restoreId":restore_id,
+        "legacyAvailable":state.db.has_legacy_store(),"ownerGeneration":generation,"member":owner.has_access(),"locked":false});
+    #[cfg(debug_assertions)]
+    if let Some(origin) = option_env!("OMNIWRIGHT_QA_AUTH_URL") {
+        let mut info = info;
+        info["qaAuthUrl"] = origin.into();
+        info["qaAuthProject"] = crate::auth::PROJECT.into();
+        let runtime = crate::execution::runtime::layout()?;
+        info["qaProviderHomesScoped"] = ["openai", "google", "claude"]
+            .iter()
+            .all(|id| {
+                runtime
+                    .profile(id)
+                    .starts_with(path.with_file_name("providers"))
+            })
+            .into();
+        return Ok(info);
+    }
+    Ok(info)
 }
 #[tauri::command]
 async fn clear_history(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<serde_json::Value> {
     let _g = state.reserve()?;
     state.db.clear_history().await?;
@@ -377,7 +485,7 @@ async fn clear_history(
     Ok(serde_json::json!({"ok":true}))
 }
 #[tauri::command]
-async fn reset_settings(state: State<'_, AppState>) -> Result<Settings> {
+async fn reset_settings(state: crate::owner_state::OwnerState) -> Result<Settings> {
     let _g = state.reserve()?;
     let s = Settings::default();
     state.db.save_settings(&s).await?;
@@ -386,38 +494,43 @@ async fn reset_settings(state: State<'_, AppState>) -> Result<Settings> {
 #[tauri::command]
 async fn choose_legacy(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
+    previous_device: Option<bool>,
 ) -> Result<Option<legacy::ImportPreview>> {
     let _g = state.reserve()?;
-    let path = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
-            .blocking_pick_file()
-    })
-    .await
-    .map_err(|_| AppError::new("DIALOG", "The file dialog could not open."))?;
-    let Some(path) = path else { return Ok(None) };
-    let path = path
-        .into_path()
-        .map_err(|_| AppError::new("IMPORT_PATH", "Choose a local SQLite file."))?
-        .canonicalize()?;
+    let path = if previous_device == Some(true) {
+        state.db.legacy_path()?.canonicalize()?
+    } else {
+        let path = tauri::async_runtime::spawn_blocking(move || {
+            app.dialog()
+                .file()
+                .add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
+                .blocking_pick_file()
+        })
+        .await
+        .map_err(|_| AppError::new("DIALOG", "The file dialog could not open."))?;
+        let Some(path) = path else { return Ok(None) };
+        path.into_path()
+            .map_err(|_| AppError::new("IMPORT_PATH", "Choose a local SQLite file."))?
+            .canonicalize()?
+    };
     let preview = legacy::preview(&state.db, &path).await?;
-    state
-        .import_tickets
-        .lock()
-        .map_err(|_| AppError::new("STATE", "Import state unavailable."))?
-        .insert(preview.ticket.clone(), path);
+    state.remember_import(&preview, path)?;
     Ok(Some(preview))
+}
+#[tauri::command]
+async fn cancel_import(state: crate::owner_state::OwnerState, ticket: String) -> Result<()> {
+    state.cancel_import(&ticket)
 }
 #[tauri::command]
 async fn import_legacy(
     app: tauri::AppHandle,
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     ticket: String,
     fingerprint: String,
     preferences: bool,
     approved: bool,
+    editor_inventory_sha256: Option<String>,
 ) -> Result<legacy::ImportReport> {
     if !approved {
         return Err(AppError::new(
@@ -426,19 +539,22 @@ async fn import_legacy(
         ));
     }
     let _g = state.reserve()?;
-    let path = state
-        .import_tickets
-        .lock()
-        .map_err(|_| AppError::new("STATE", "Import state unavailable."))?
-        .remove(&ticket)
-        .ok_or_else(|| {
-            AppError::new(
-                "IMPORT_PREVIEW",
-                "Choose a database and review a fresh preview first.",
-            )
-        })?;
-    let replacing = legacy::preview(&state.db, &path).await?.restore;
-    let report = legacy::import(&state.db, &path, &fingerprint, preferences).await?;
+    let path = state.consume_import(&ticket, &fingerprint)?;
+    let preview = legacy::preview(&state.db, &path).await?;
+    if preview.fingerprint != fingerprint {
+        return Err(AppError::new(
+            "IMPORT_CHANGED",
+            "The file changed. Review a fresh preview.",
+        ));
+    }
+    let replacing = preview.restore;
+    if replacing {
+        state.permissions.cancel_all();
+        state.cancel_all();
+    }
+    let report = legacy::import_with_inventory(
+        &state.db, &path, &fingerprint, preferences, editor_inventory_sha256,
+    ).await?;
     if replacing {
         state.terminals.shutdown();
         state.mcp.shutdown();
@@ -452,22 +568,27 @@ async fn import_legacy(
     Ok(report)
 }
 #[tauri::command]
-async fn export_data(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<Option<String>> {
+async fn export_data(
+    app: tauri::AppHandle,
+    state: crate::owner_state::OwnerState,
+) -> Result<Option<String>> {
     let _g = state.reserve()?;
     let path = tauri::async_runtime::spawn_blocking(move || {
+        // The Windows save dialog can return its default filename after a path
+        // change. Select the directory and let the backup create a new file.
         app.dialog()
             .file()
-            .add_filter("SQLite backup", &["db"])
-            .set_file_name("omniwright-backup.db")
-            .blocking_save_file()
+            .set_title("Choose a folder for the database backup")
+            .blocking_pick_folder()
     })
     .await
     .map_err(|_| AppError::new("DIALOG", "The save dialog could not open."))?;
     let Some(path) = path else { return Ok(None) };
     let path = path
         .into_path()
-        .map_err(|_| AppError::new("EXPORT_PATH", "Choose a local file."))?;
-    state.db.snapshot(&path).await?;
+        .map_err(|_| AppError::new("EXPORT_PATH", "Choose a local folder."))?
+        .join(format!("omniwright-backup-{}.db", uuid::Uuid::new_v4()));
+    crate::database::backup::export(&state.db, &path).await?;
     Ok(Some(path.to_string_lossy().into()))
 }
 #[tauri::command]
@@ -511,7 +632,7 @@ async fn show_window(
 }
 #[tauri::command]
 async fn respond_permission(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     ticket: String,
     option_id: Option<String>,
 ) -> Result<()> {
@@ -519,18 +640,42 @@ async fn respond_permission(
 }
 #[tauri::command]
 async fn pending_permissions(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<Vec<crate::transport::acp::PermissionRequest>> {
     Ok(state.permissions.pending())
 }
 pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
     tauri::generate_handler![
+        chat_draft_read,
+        chat_draft_save,
+        crate::agent_commands::agent_extension_connect,
+        crate::agent_commands::agent_extension_reply,
+        crate::agent_commands::agent_catalog,
+        crate::agent_commands::agent_invoke,
+        crate::agent_commands::agent_tasks,
+        crate::agent_commands::agent_task_create,
+        crate::agent_commands::agent_task_get,
+        crate::agent_commands::agent_task_run,
+        crate::agent_commands::agent_task_bind,
+        crate::agent_commands::agent_task_attach_png,
+        crate::agent_commands::agent_task_skip,
+        crate::agent_commands::agent_task_cancel,
+        crate::auth::auth_status,
+        crate::auth::auth_browser_url,
+        crate::auth::browser_return::auth_browser_begin,
+        crate::auth::browser_return::auth_browser_wait,
+        crate::auth::browser_return::auth_browser_cancel,
+        crate::auth::auth_login,
+        crate::auth::auth_code,
+        crate::auth::auth_email,
+        crate::auth::auth_logout,
         release_window,
         crate::workspace::code_workspace_open,
         crate::workspace::code_workspace_restore,
         crate::workspace::code_workspace_files,
         crate::workspace::code_workspace_read,
         crate::workspace::code_workspace_save,
+        crate::workspace::code_workspace_import_png,
         crate::workspace::code_terminal_open,
         crate::workspace::code_terminal_list,
         crate::workspace::code_terminal_read,
@@ -687,6 +832,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
         clear_history,
         reset_settings,
         choose_legacy,
+        cancel_import,
         import_legacy,
         export_data,
         crate::documents::read_document,
@@ -698,12 +844,18 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Syn
 
 #[tauri::command]
 async fn context_status(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     provider: Option<String>,
     account_id: Option<String>,
     model_id: Option<String>,
 ) -> Result<crate::context::compaction::ContextStatus> {
+    if !state.db.has_access() {
+        state
+            .db
+            .check_workspace(&conversation_id, Some("chat"), None)
+            .await?;
+    }
     crate::security::id(&conversation_id)?;
     let settings = state
         .db
@@ -733,13 +885,30 @@ async fn context_status(
     crate::context::compaction::status(&state.db, &conversation_id, &settings).await
 }
 #[tauri::command]
-async fn clear_compaction(state: State<'_, AppState>, conversation_id: String) -> Result<()> {
+async fn clear_compaction(
+    state: crate::owner_state::OwnerState,
+    conversation_id: String,
+) -> Result<()> {
+    if !state.db.has_access() {
+        state
+            .db
+            .check_workspace(&conversation_id, Some("chat"), None)
+            .await?;
+    }
     crate::security::id(&conversation_id)?;
     let _guard = state.reserve()?;
     state
         .db
         .call(move |c| {
             let tx = c.transaction()?;
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?)",
+                [&conversation_id],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(AppError::new("NOT_FOUND", "Conversation not found."));
+            }
             tx.execute(
                 "DELETE FROM conversation_compactions WHERE conversation_id=?",
                 [&conversation_id],
@@ -755,13 +924,19 @@ async fn clear_compaction(state: State<'_, AppState>, conversation_id: String) -
 }
 #[tauri::command]
 async fn compact_conversation(
-    state: State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     provider: String,
     account_id: String,
     model_id: String,
     reasoning_effort: Option<String>,
 ) -> Result<crate::context::compaction::ContextStatus> {
+    if !state.db.has_access() {
+        state
+            .db
+            .check_workspace(&conversation_id, Some("chat"), None)
+            .await?;
+    }
     use crate::providers::{accounts, agents, codex::Codex, Provider};
     crate::security::id(&conversation_id)?;
     let account = accounts::resolve(&state.db, &provider, Some(&account_id)).await?;
@@ -772,7 +947,7 @@ async fn compact_conversation(
         .lock()
         .map_err(|_| AppError::new("STATE", "Execution state unavailable."))?
         .insert("conversation-compact".into(), cancel.clone());
-    let result = accounts::within(account.clone(), async {
+    let result = accounts::within_owner(&state.db, account.clone(), async {
         let settings = state
             .db
             .scoped_settings(&conversation_id, state.db.settings().await?)

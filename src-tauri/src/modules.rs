@@ -292,6 +292,17 @@ impl Modules {
             })
             .collect()
     }
+    pub fn agent_plugins(&self) -> Vec<crate::core::actions::Plugin> {
+        self.status()
+            .into_iter()
+            .map(|p| crate::core::actions::Plugin {
+                id: p.id,
+                version: p.version,
+                installed: p.installed,
+                available: p.available && !p.pending_restart,
+            })
+            .collect()
+    }
     pub fn asset(&self, path: &str) -> Option<Vec<u8>> {
         if !safe(path) {
             return None;
@@ -437,6 +448,14 @@ impl Drop for Busy<'_> {
 }
 #[tauri::command]
 pub async fn publisher_policy() -> Result<serde_json::Value> {
+    // Only the disposable loopback QA desktop can embed its synthetic example publisher.
+    // QA never falls through to a remote publisher lookup.
+    #[cfg(all(debug_assertions, feature = "developer-tools"))]
+    if option_env!("OMNIWRIGHT_QA_AUTH_URL") == Some("http://127.0.0.1:18794/auth/v1") {
+        let fixture = option_env!("OMNIWRIGHT_QA_SDK_POLICY")
+            .ok_or_else(|| error("No local SDK policy in this QA build."))?;
+        return serde_json::from_str(fixture).map_err(|_| error("Invalid local SDK policy."));
+    }
     let unavailable = || error("Cannot verify publisher status. Check your connection and retry.");
     let mut response = reqwest::Client::builder()
         .user_agent("Omniwright-Desktop-Publisher-Check/1")
@@ -721,6 +740,12 @@ pub fn serve(
     let Some(revision) = modules.revision(path) else {
         return;
     };
+    if !app.state::<crate::core::state::AppState>().db.has_access() {
+        *response.status_mut() = tauri::http::StatusCode::FORBIDDEN;
+        response.headers_mut().remove("content-length");
+        *response.body_mut() = std::borrow::Cow::Borrowed(&[]);
+        return;
+    }
     if request
         .headers()
         .get("if-none-match")

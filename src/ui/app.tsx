@@ -12,7 +12,7 @@ import {
 import { Portal } from "solid-js/web";
 import {
   House,
-  Paintbrush,
+  CircleUserRound,
   Puzzle,
   MessageSquare,
   SquarePen,
@@ -28,11 +28,13 @@ import {
   ListFilter,
   Folder,
   Eye,
+  ListChecks,
 } from "lucide-solid";
 import { listen } from "@tauri-apps/api/event";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow, type Theme } from "@tauri-apps/api/window";
-import { call, errorMessage, type ProviderId } from "./api";
+import { call, errorMessage, ownerCall, type ProviderId } from "./api";
+import { connectExtensions } from "./extensions";
 import type {
   ProviderAccount,
   Conversation,
@@ -40,8 +42,13 @@ import type {
   Settings,
   PermissionRequest,
 } from "../bindings";
+import { Account, readAccount } from "./account";
+import type { Identity } from "./api";
 import { Chat } from "./chat";
 import { Design } from "./design";
+import { TaskConsole } from "./tasks";
+import { CodeImagePicker } from "./code-image-picker";
+import { flushTextDrafts } from "./draft-queue";
 import type { CodeLayout } from "@omniwright/code/src/ui/task-workspace.tsx";
 import {
   DesktopPlugins,
@@ -50,7 +57,7 @@ import {
   PluginLogo,
   inSidebar,
   moduleStatus,
-  hasDesign,
+  editors,
   modulesLoaded,
 } from "./modules";
 const TaskWorkspace = lazy(async () => {
@@ -62,7 +69,6 @@ const TaskWorkspace = lazy(async () => {
 const Panels = lazy(() => import("./panels"));
 type ThemePreference = "system" | "light" | "dark";
 type Persisted = {
-  mode: ProviderId;
   theme: ThemePreference;
   sidebarCollapsed: boolean;
   codeLayout?: CodeLayout;
@@ -77,7 +83,6 @@ function stored(): Persisted {
       codeLayout: state?.codeLayout && {
         filesVisible: state.codeLayout.filesVisible !== false,
       },
-      mode: state?.mode ?? "auto",
       theme: ["system", "light", "dark"].includes(state?.theme)
         ? state.theme
         : typeof state?.dark === "boolean"
@@ -88,7 +93,6 @@ function stored(): Persisted {
     };
   } catch {
     return {
-      mode: "auto",
       theme: "system",
       sidebarCollapsed: false,
     };
@@ -96,6 +100,284 @@ function stored(): Persisted {
 }
 export function App() {
   const initial = stored();
+  const [identity, setIdentity] = createSignal<Identity | null>(null);
+  const [legacyAvailable, setLegacyAvailable] = createSignal(false);
+  const [needsRestart, setNeedsRestart] = createSignal(false);
+  const [checking, setChecking] = createSignal(true);
+  const [expired, setExpired] = createSignal(false);
+  const member = () => !!identity() && !expired();
+  const newSessionLabel = () =>
+    page() === "/code" ? "New session" : "New conversation";
+  const storageKey = () => identity()?.storageKey || identity()?.id || "guest";
+  const [guestGeneration, setGuestGeneration] = createSignal<string>();
+  const [outlineFor, setOutlineFor] = createSignal<string>();
+  const [guestDraft, setGuestDraft] = createSignal("");
+  const draftForSignIn = () =>
+    !identity() && guestGeneration() ? guestDraft() : "";
+  const [copyOffer, setCopyOffer] = createSignal<{
+    generation: string;
+    text: string;
+  }>();
+  const draftForMember = () =>
+    member() && copyOffer()?.generation === identity()?.generation
+      ? copyOffer()?.text
+      : undefined;
+  createEffect(() => {
+    if (!copyOffer()) return;
+    const timeout = window.setTimeout(() => setCopyOffer(undefined), 120000);
+    onCleanup(() => window.clearTimeout(timeout));
+  });
+  const ownerGeneration = () => identity()?.generation || guestGeneration();
+  createEffect(() => {
+    if (isTauri() && member() && ownerGeneration()) connectExtensions(storageKey());
+  });
+  let accountEpoch = 0;
+  const tasksPage = () => page().split("?")[0] === "/tasks";
+  const protectedPage = () =>
+    tasksPage() ||
+    page() === "/code" ||
+    !!workspaceFor(page()) ||
+    page().startsWith("/settings/providers/api/") ||
+    [
+      "/plugins",
+      "/settings/providers/api",
+      "/settings/orchestrators",
+      "/settings/data",
+    ].includes(page());
+  const accountPage = () =>
+    page() === "/settings/account" || (!member() && protectedPage());
+  const reason = () =>
+    tasksPage()
+      ? "Agent tasks"
+      : page() === "/settings/providers/api"
+        ? "API connections"
+        : page() === "/settings/orchestrators"
+          ? "Orchestrators"
+          : page() === "/settings/data"
+            ? "Data and backups"
+            : page() === "/plugins"
+              ? "Desktop plugins"
+              : page() === "/code"
+                ? "Code"
+                : workspaceFor(page())?.name;
+  function resetAccountView() {
+    finishSignOutPrompt(false);
+    setGuestDraft("");
+    setCopyOffer(undefined);
+    setOutlineFor(undefined);
+    ++accountEpoch;
+    ++searchVersion;
+    ++snapshotVersion;
+    ++codeSelection;
+    setSelected(null);
+    setQuery("");
+    setConversations([]);
+    setActiveChats([]);
+    setPermissions([]);
+    setAccounts([]);
+    setProviders([]);
+    setSettings(null);
+    setCodeOptions({});
+    setCodeSelected(null);
+    setCodeProject(undefined);
+    setContextOwner(null);
+    setChatAccount(null);
+    setChatModel(null);
+    setMode("auto");
+    for (const workspace of workspaces) workspace.setSelected(null);
+  }
+  function signedIn(user: Identity, requestedDraft?: string) {
+    const offer = copyOffer();
+    batch(() => {
+      resetAccountView();
+      setIdentity(user);
+      if (user.generation && requestedDraft?.trim())
+        setCopyOffer({ generation: user.generation, text: requestedDraft });
+      else if (offer && offer.generation === user.generation)
+        setCopyOffer(offer);
+      setExpired(false);
+      setNotice("");
+    });
+    void refreshModules().catch((e) => setNotice(errorMessage(e)));
+    void publishProviderSnapshot().catch((e) => setNotice(errorMessage(e)));
+    void refreshChats();
+    if (page() === "/settings/account") navigate("/");
+  }
+  async function finishLogin(user: Identity, requestedDraft?: string) {
+    if (!user.generation) return signedIn(user);
+    // The owner-change notification may arrive before the initiating form resolves.
+    // Only a fresh, matching native session can receive the optional offer.
+    const revision = accountEpoch;
+    const current = await readAccount().catch(() => null);
+    if (accountEpoch !== revision && identity()?.generation !== user.generation)
+      return;
+    if (current?.id !== user.id || current.generation !== user.generation)
+      return;
+    if (identity()?.generation === user.generation && member()) {
+      if (requestedDraft?.trim())
+        setCopyOffer({ generation: user.generation, text: requestedDraft });
+      return;
+    }
+    signedIn(current, requestedDraft);
+  }
+  const [signOutRisks, setSignOutRisks] = createSignal<string[]>([]);
+  let signOutDialog: HTMLDialogElement | undefined;
+  let confirmSignOut: ((accept: boolean) => void) | undefined;
+  function finishSignOutPrompt(accept: boolean) {
+    const resolve = confirmSignOut;
+    confirmSignOut = undefined;
+    if (signOutDialog?.open) signOutDialog.close();
+    resolve?.(accept);
+  }
+  onCleanup(() => finishSignOutPrompt(false));
+  async function signOut() {
+    if (confirmSignOut) return;
+    const scoped = ownerCall();
+    const epoch = accountEpoch;
+    if (
+      codeDirty() ||
+      !(await checkDesignRelease()) ||
+      designDirty() ||
+      codeDirty()
+    )
+      throw Error("Save your editor changes before signing out.");
+    const jobs = await scoped("active_chats");
+    if (epoch !== accountEpoch || !member()) return;
+    const risks = [
+      jobs.length
+        ? "Stop all active chat requests? Incomplete replies may be lost."
+        : "",
+      hasDrafts()
+        ? "Saved text drafts stay with this account. Unsent attachments and unsaved drafts will be discarded."
+        : "",
+    ].filter(Boolean);
+    if (risks.length) {
+      setSignOutRisks(risks);
+      const dialog = signOutDialog;
+      if (!dialog) return;
+      dialog.showModal();
+      const accept = await new Promise<boolean>((resolve) => {
+        confirmSignOut = resolve;
+      });
+      if (!accept || epoch !== accountEpoch || !member()) return;
+    }
+    const revoked = await scoped("auth_logout");
+    await returnToGuest(revoked);
+  }
+  async function returnToGuest(revoked: boolean) {
+    const own = accountEpoch;
+    const info = await call("data_info");
+    if (own !== accountEpoch || info?.member) return;
+    const message = revoked
+      ? ""
+      : "Signed out on this device. The server could not confirm session revocation.";
+    if (
+      !identity() &&
+      !expired() &&
+      info?.ownerGeneration &&
+      guestGeneration() === info.ownerGeneration
+    ) {
+      setNotice(message);
+      return;
+    }
+    setGuestGeneration(info?.ownerGeneration);
+    batch(() => {
+      resetAccountView();
+      setIdentity(null);
+      setExpired(false);
+      setCodeVisited(false);
+      navigate("/");
+      setNotice(message);
+    });
+    await Promise.all([refreshChats(), publishProviderSnapshot()]);
+  }
+  onMount(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    let stopOwner: (() => void) | undefined;
+    let authRevision = 0;
+    const metadata = call("data_info")
+      .then((info) => {
+        if (!disposed && authRevision === 0) {
+          setLegacyAvailable(info?.legacyAvailable === true);
+          setGuestGeneration(info?.ownerGeneration);
+        }
+      })
+      .catch(() => {});
+    void Promise.all([metadata, readAccount()])
+      .then(([, user]) => {
+        if (!disposed && authRevision === 0 && user?.id) setIdentity(user);
+      })
+      .catch((e) => {
+        if (disposed || authRevision !== 0) return;
+        if (
+          import.meta.env.DEV &&
+          /auth_status.*not found/i.test(errorMessage(e))
+        )
+          setNeedsRestart(true);
+        else setNotice(errorMessage(e));
+      })
+      .finally(async () => {
+        await metadata;
+        if (!disposed) setChecking(false);
+      });
+    function staleEvent(previous: unknown) {
+      return (
+        typeof previous === "string" &&
+        !!ownerGeneration() &&
+        previous !== ownerGeneration()
+      );
+    }
+    void listen("omniwright_session_expired", ({ payload }) => {
+      if (disposed || staleEvent(payload)) return;
+      const revision = ++authRevision;
+      if (identity()) {
+        setExpired(true);
+        resetAccountView();
+      }
+      void readAccount()
+        .then((user) => {
+          if (!disposed && revision === authRevision && user) signedIn(user);
+        })
+        .catch((error) => {
+          if (!disposed && revision === authRevision)
+            setNotice(errorMessage(error));
+        });
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else stop = unlisten;
+      })
+      .catch(() => {});
+    void listen("omniwright_owner_changed", async ({ payload }) => {
+      if (disposed || staleEvent(payload)) return;
+      const version = ++authRevision;
+      batch(() => {
+        setExpired(true);
+        resetAccountView();
+        setCodeVisited(false);
+      });
+      try {
+        const user = await readAccount();
+        if (disposed || version !== authRevision) return;
+        if (user) signedIn(user);
+        else await returnToGuest(true);
+      } catch (error) {
+        if (!disposed && version === authRevision)
+          setNotice(errorMessage(error));
+      }
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else stopOwner = unlisten;
+      })
+      .catch(() => {});
+    onCleanup(() => {
+      disposed = true;
+      stop?.();
+      stopOwner?.();
+    });
+  });
   onMount(() => {
     void refreshModules().catch((error) => setNotice(errorMessage(error)));
     let disposed = false;
@@ -103,6 +385,12 @@ export function App() {
     void listen<import("./api").NativeEvent>(
       "code_background_event",
       (event) => {
+        if (
+          disposed ||
+          (event.payload.ownerGeneration &&
+            event.payload.ownerGeneration !== ownerGeneration())
+        )
+          return;
         window.dispatchEvent(
           new CustomEvent("code-background-started", {
             detail: { conversationId: event.payload.conversationId },
@@ -143,38 +431,66 @@ export function App() {
     return false;
   }
   const [codeSelected, setCodeSelected] = createSignal<string | null>(null);
-  const [designSelected, setDesignSelected] = createSignal<string | null>(null);
+  const workspaces = editors.map((editor) => {
+    const [selected, setSelected] = createSignal<string | null>(null);
+    const [dirty, setDirty] = createSignal(false);
+    const [draft, setDraft] = createSignal(false);
+    const [request, setRequest] = createSignal(0);
+    return {
+      ...editor,
+      selected,
+      setSelected,
+      dirty,
+      setDirty,
+      draft,
+      setDraft,
+      request,
+      setRequest,
+      release: undefined as (() => Promise<boolean>) | undefined,
+    };
+  });
+  const workspaceFor = (path: string) =>
+    workspaces.find((editor) => editor.path === path);
+  const designDirty = () => workspaces.some((editor) => editor.dirty());
+  async function checkDesignRelease() {
+    await flushTextDrafts();
+    const clean = await Promise.all(
+      workspaces.map((editor) => editor.release?.() ?? !editor.dirty()),
+    );
+    return clean.every(Boolean);
+  }
   const [contextOwner, setContextOwner] = createSignal<string | null>(null);
   const [codeDirty, setCodeDirty] = createSignal(false);
   const [codeNavigationBlocked, setCodeNavigationBlocked] = createSignal(false);
   const [codeSidebarCollapsed, setCodeSidebarCollapsed] = createSignal(false);
   const [codeProject, setCodeProject] = createSignal<string>();
-  const [designDirty, setDesignDirty] = createSignal(false);
+
   const [homeDraft, setHomeDraft] = createSignal(false);
   const [codeDraft, setCodeDraft] = createSignal(false);
-  const [designDraft, setDesignDraft] = createSignal(false);
-  const hasDrafts = () => homeDraft() || codeDraft() || designDraft();
+
+  const hasDrafts = () =>
+    homeDraft() || codeDraft() || workspaces.some((editor) => editor.draft());
   const [restoring, setRestoring] = createSignal(false);
   async function checkSavedWork(action: string) {
     if (
       codeDirty() ||
       hasDrafts() ||
       activeChats().length ||
-      !((await checkDesignRelease?.()) ?? !designDirty()) ||
+      !(await checkDesignRelease()) ||
+      activeChats().length ||
       codeDirty() ||
       designDirty() ||
       hasDrafts()
     )
       throw Error(
-        `Save your Code and Design edits, send or clear chat drafts, and stop active requests before ${action}.`,
+        `Save your edits, send or clear chat drafts, and stop active requests before ${action}.`,
       );
   }
-  let checkDesignRelease: (() => Promise<boolean>) | undefined;
+
   const [codeVisited, setCodeVisited] = createSignal(
     location.hash.startsWith("#/code"),
   );
   const [selected, setSelected] = createSignal<string | null>(null),
-    [designReset, setDesignReset] = createSignal(0),
     [mode, setMode] = createSignal<ProviderId>("auto"),
     [theme, setTheme] = createSignal<ThemePreference>(initial.theme),
     [sidebarCollapsed, setSidebarCollapsed] = createSignal(
@@ -199,7 +515,10 @@ export function App() {
   createEffect(() => {
     if (page() === "/") setContextOwner(selected());
     else if (page() === "/code") setContextOwner(codeSelected());
-    else if (page() === "/design") setContextOwner(designSelected());
+    else {
+      const editor = workspaceFor(page());
+      if (editor) setContextOwner(editor.selected());
+    }
   });
   const appearance = window.matchMedia("(prefers-color-scheme: dark)");
   const [deviceDark, setDeviceDark] = createSignal(appearance.matches);
@@ -246,11 +565,21 @@ export function App() {
   };
   const [settingsReturn, setSettingsReturn] = createSignal("/");
   const codeName = () => moduleStatus("code")?.listing.name ?? "Code";
-  const unavailable = (path: string) =>
-    (path === "/code" && !inSidebar("code")) ||
-    (path === "/design" && !hasDesign());
-  const isChatPage = () => ["/", "/code", "/design"].includes(page());
+  const unavailable = (path: string) => {
+    const id = path === "/code" ? "code" : workspaceFor(path)?.id;
+    return id ? !inSidebar(id) : false;
+  };
+  const isChatPage = () =>
+    ["/", "/code", "/design"].includes(page()) || !!workspaceFor(page());
   createEffect(() => {
+    if (page() === "/design") {
+      const first = editors.find((editor) => inSidebar(editor.id));
+      if (!first && !modulesLoaded()) return;
+      const path = first?.path ?? "/plugins";
+      history.replaceState(null, "", "#" + path);
+      setPage(path);
+      return;
+    }
     if (modulesLoaded() && unavailable(page())) {
       history.replaceState(null, "", "#/plugins");
       setPage("/plugins");
@@ -263,7 +592,9 @@ export function App() {
     if (page() === "/code") setCodeVisited(true);
   });
   const hasSidebar = () =>
-    ["/", "/code"].includes(page()) || page().startsWith("/settings");
+    page() === "/" ||
+    (page() === "/code" && member()) ||
+    page().startsWith("/settings");
   const [codeOptions, setCodeOptions] = createSignal<
     Record<string, import("../bindings").SessionOptions>
   >({});
@@ -281,7 +612,7 @@ export function App() {
       const [rows, jobs, metadata] = await Promise.all([
         call("list_conversations", { query: query() }),
         call("active_chats"),
-        inSidebar("code") ? call("code_session_index") : {},
+        member() && inSidebar("code") ? call("code_session_index") : {},
       ]);
       if (version === searchVersion)
         batch(() => {
@@ -297,7 +628,13 @@ export function App() {
   let snapshotVersion = 0;
   async function publishProviderSnapshot(runtimeStatuses?: ProviderStatus[]) {
     const version = ++snapshotVersion;
-    const rows = await call("provider_accounts");
+    const result = await call("provider_accounts");
+    const rows = needsRestart()
+      ? result.filter(
+          (a) =>
+            a.id === "default" && !["api", "orchestrator"].includes(a.provider),
+        )
+      : result;
     if (version !== snapshotVersion) return;
     const custom = ["api", "orchestrator"].flatMap((id) => {
       const matches = rows.filter((row) => row.provider === id);
@@ -375,15 +712,14 @@ export function App() {
       );
     void refreshProviders();
   }
-  function newDesign() {
-    batch(() => {
-      setDesignReset((value) => value + 1);
-      setQuery("");
-    });
-  }
   async function newChat() {
-    if (page() === "/design") {
-      newDesign();
+    if (accountPage()) {
+      navigate("/");
+      return;
+    }
+    const editor = workspaceFor(page());
+    if (editor) {
+      editor.setRequest((value) => value + 1);
       return;
     }
     if (page() === "/code") {
@@ -426,7 +762,6 @@ export function App() {
         "prompt-router-desktop-ui",
         JSON.stringify({
           state: {
-            mode: mode(),
             theme: theme(),
             sidebarCollapsed: sidebarCollapsed(),
             codeLayout: codeLayout(),
@@ -461,9 +796,13 @@ export function App() {
     )
       navigate(page());
     const activityPoll = setInterval(() => {
+      const epoch = accountEpoch;
       if (isChatPage() && !document.hidden)
         void call("active_chats")
-          .then((rows) => setActiveChats(rows.map((row) => row.conversationId)))
+          .then((rows) => {
+            if (!disposed && epoch === accountEpoch)
+              setActiveChats(rows.map((row) => row.conversationId));
+          })
           .catch(() => {});
     }, 1500);
     onCleanup(() => clearInterval(activityPoll));
@@ -502,7 +841,7 @@ export function App() {
       if (disposed) return;
       let dirty = true;
       try {
-        const clean = (await checkDesignRelease?.()) ?? !designDirty();
+        const clean = await checkDesignRelease();
         dirty = !clean || designDirty() || codeDirty() || hasDrafts();
         if (dirty)
           setNotice(
@@ -525,7 +864,7 @@ export function App() {
       if (checkingRelease || disposed) return;
       checkingRelease = true;
       try {
-        const designClean = (await checkDesignRelease?.()) ?? !designDirty();
+        const designClean = await checkDesignRelease();
         if (!disposed)
           await call("release_window", {
             generation: event.payload,
@@ -542,29 +881,43 @@ export function App() {
         else unlistenRelease = stop;
       })
       .catch((error) => setNotice(errorMessage(error)));
-    void listen("provider_account_updated", () => {
-      void publishProviderSnapshot().catch((error) =>
-        setNotice(errorMessage(error)),
-      );
-    })
+    void listen<{ ownerGeneration: string }>(
+      "provider_account_updated",
+      ({ payload }) => {
+        if (disposed || payload.ownerGeneration !== ownerGeneration()) return;
+        void publishProviderSnapshot().catch((error) =>
+          setNotice(errorMessage(error)),
+        );
+      },
+    )
       .then((stop) => {
         if (disposed) stop();
         else unlistenAccounts = stop;
       })
       .catch((error) => setNotice(errorMessage(error)));
-    void listen<PermissionRequest[]>("agent_permissions_updated", (event) =>
-      setPermissions(event.payload),
+    void listen<{ ownerGeneration: string; requests: PermissionRequest[] }>(
+      "agent_permissions_updated",
+      (event) => {
+        if (!disposed && event.payload.ownerGeneration === ownerGeneration())
+          setPermissions(event.payload.requests);
+      },
     )
       .then((stop) => {
         if (disposed) stop();
         else unlistenPermissions = stop;
       })
       .catch((error) => setNotice(errorMessage(error)));
-    void listen<PermissionRequest>("agent_permission", (event) =>
-      setPermissions((rows) => [
-        ...rows.filter((row) => row.ticket !== event.payload.ticket),
-        event.payload,
-      ]),
+    void listen<{ ownerGeneration: string; request: PermissionRequest }>(
+      "agent_permission",
+      (event) => {
+        if (!disposed && event.payload.ownerGeneration === ownerGeneration())
+          setPermissions((rows) => [
+            ...rows.filter(
+              (row) => row.ticket !== event.payload.request.ticket,
+            ),
+            event.payload.request,
+          ]);
+      },
     )
       .then((stop) => {
         if (disposed) stop();
@@ -613,7 +966,7 @@ export function App() {
       if (event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (page() === "/code") {
-          window.dispatchEvent(new Event("code-command-palette"));
+          if (member()) window.dispatchEvent(new Event("code-command-palette"));
           return;
         }
         navigate("/");
@@ -713,7 +1066,7 @@ export function App() {
         "agent-shell": page() === "/code",
         "code-sidebar-collapsed": page() === "/code" && codeSidebarCollapsed(),
       }}
-      inert={restoring()}
+      inert={restoring() || expired()}
     >
       <Show when={restoring()}>
         <Portal>
@@ -782,20 +1135,27 @@ export function App() {
             <span class="rail-label">{codeName()}</span>
           </a>
         </Show>
-        <Show when={hasDesign()}>
-          <a
-            class="rail-control"
-            classList={{ active: page() === "/design" }}
-            aria-current={page() === "/design" ? "page" : undefined}
-            href="#/design"
-            aria-label="Design"
-            title="Design"
-            onClick={followLink}
-          >
-            <Paintbrush size={20} />
-            <span class="rail-label">Design</span>
-          </a>
-        </Show>
+        <For each={editors}>
+          {(editor) => (
+            <Show when={inSidebar(editor.id)}>
+              <a
+                class="rail-control"
+                classList={{ active: page() === editor.path }}
+                aria-current={page() === editor.path ? "page" : undefined}
+                href={"#" + editor.path}
+                aria-label={editor.name}
+                title={editor.name}
+                onClick={followLink}
+              >
+                <PluginLogo
+                  listing={moduleStatus(editor.id)?.listing}
+                  size={21}
+                />
+                <span class="rail-label">{editor.name}</span>
+              </a>
+            </Show>
+          )}
+        </For>
         <a
           class="rail-control"
           classList={{ active: page() === "/plugins" }}
@@ -809,9 +1169,40 @@ export function App() {
           <span class="rail-label">Plugins</span>
         </a>
         <a
+          class="rail-control"
+          classList={{ active: tasksPage() }}
+          aria-current={tasksPage() ? "page" : undefined}
+          href="#/tasks"
+          aria-label="Tasks"
+          title="Tasks"
+          onClick={followLink}
+        >
+          <ListChecks size={20} />
+          <span class="rail-label">Tasks</span>
+        </a>
+        <a
+          class="rail-control rail-account"
+          href="#/settings/account"
+          title={identity()?.email ?? "Sign in to Omniwright"}
+          aria-label={
+            identity() ? "Omniwright account" : "Sign in to Omniwright"
+          }
+          aria-current={page() === "/settings/account" ? "page" : undefined}
+          classList={{ active: page() === "/settings/account" }}
+          onClick={followLink}
+        >
+          <CircleUserRound size={20} />
+        </a>
+        <a
           class="rail-control rail-settings"
-          classList={{ active: page().startsWith("/settings") }}
-          aria-current={page().startsWith("/settings") ? "page" : undefined}
+          classList={{
+            active: page().startsWith("/settings") && !accountPage(),
+          }}
+          aria-current={
+            page().startsWith("/settings") && !accountPage()
+              ? "page"
+              : undefined
+          }
           href="#/settings"
           aria-label="Settings"
           title="Settings"
@@ -865,15 +1256,11 @@ export function App() {
                   </button>
                   <button
                     class="agent-new-session"
-                    aria-label={
-                      page() === "/code" ? "New task" : "New conversation"
-                    }
+                    aria-label={newSessionLabel()}
                     onClick={() => void newChat()}
                   >
                     <SquarePen size={17} />
-                    <span>
-                      {page() === "/code" ? "New session" : "New conversation"}
-                    </span>
+                    <span>{newSessionLabel()}</span>
                   </button>
                 </div>
                 <Show when={page() === "/code"}>
@@ -932,11 +1319,19 @@ export function App() {
                       />{" "}
                       Coding tasks
                     </a>
-                    <Show when={hasDesign()}>
-                      <a href="#/design">
-                        <Paintbrush size={12} /> Design studio
-                      </a>
-                    </Show>
+                    <For each={editors}>
+                      {(editor) => (
+                        <Show when={inSidebar(editor.id)}>
+                          <a href={"#" + editor.path}>
+                            <PluginLogo
+                              listing={moduleStatus(editor.id)?.listing}
+                              size={14}
+                            />{" "}
+                            {editor.name}
+                          </a>
+                        </Show>
+                      )}
+                    </For>
                     <a href="#/settings/memory">
                       <Brain size={12} /> Context &amp; memory
                     </a>
@@ -1035,6 +1430,14 @@ export function App() {
                     src="/brand/lockup.png"
                     alt="Omniwright"
                   />
+                  <Show when={!member()}>
+                    <button
+                      class="button button-ghost ow-signin"
+                      onClick={() => navigate("/settings/account")}
+                    >
+                      Sign in
+                    </button>
+                  </Show>
                 </footer>
               </>
             }
@@ -1053,13 +1456,12 @@ export function App() {
                 Return to{" "}
                 {settingsReturn() === "/code"
                   ? "Code"
-                  : settingsReturn() === "/design"
-                    ? "Design"
-                    : "Chat"}
+                  : (workspaceFor(settingsReturn())?.name ?? "Chat")}
               </a>
               <h2>Settings</h2>
               <For
                 each={[
+                  ["/settings/account", "Account"],
                   ["/settings", "Providers"],
                   ["/settings/orchestrators", "Orchestrators"],
                   ["/settings/theme", "Theme"],
@@ -1093,6 +1495,24 @@ export function App() {
         </aside>
       </Show>
       <main class="main-shell">
+        <Show when={needsRestart()}>
+          <div class="notice" role="status">
+            Restart the desktop to enable Omniwright accounts.
+            <button
+              class="button button-outline"
+              onClick={async () => {
+                try {
+                  await checkSavedWork("restarting Omniwright");
+                  await call("module_restart");
+                } catch (error) {
+                  setNotice(errorMessage(error));
+                }
+              }}
+            >
+              Restart desktop
+            </button>
+          </div>
+        </Show>
         <Show when={notice()}>
           <div class="notice" role="alert">
             {notice()}
@@ -1101,181 +1521,414 @@ export function App() {
             </button>
           </div>
         </Show>
+        <Show when={member() && copyOffer() && page() !== "/"}>
+          <div class="notice" role="status">
+            Review your guest draft in Chat within two minutes of signing in.
+            <button onClick={() => navigate("/")}>Review in Chat</button>
+            <button onClick={() => setCopyOffer(undefined)}>
+              Keep separate
+            </button>
+          </div>
+        </Show>
+        <Show when={legacyAvailable() && page() === "/"}>
+          <div class="notice" role="status">
+            Earlier local data is preserved separately. Sign in and review it in
+            Data and backups before importing it into an account.
+            <button onClick={() => navigate("/settings/data")}>
+              Review data
+            </button>
+            <button onClick={() => setLegacyAvailable(false)}>Later</button>
+          </div>
+        </Show>
         <div class={`chat-surface ${page() !== "/" ? "is-hidden" : ""}`}>
-          <Chat
-            onDraftChange={setHomeDraft}
-            workspace="home"
-            selected={selected()}
-            select={setSelected}
-            mode={mode()}
-            setMode={(mode) => {
-              setMode(mode);
-              setChatAccount(null);
-              setChatModel(null);
-            }}
-            modelId={chatModel()}
-            setModelId={setChatModel}
-            settings={settings()}
-            accountId={chatAccount()}
-            setAccountId={setChatAccount}
-            accounts={accounts()}
-            providers={providers()}
-            refreshChats={refreshChats}
-            refreshProviders={refreshProviders}
-          />
-        </div>
-        <Show when={codeVisited() && inSidebar("code")}>
-          <For each={["code"] as const}>
-            {(kind) => (
-              <div
-                class={`task-surface ${page() !== `/${kind}` ? "is-hidden" : ""}`}
-              >
-                <ModuleGate id="code">
-                  <Suspense
-                    fallback={
-                      <div class="panel-loading" role="status">
-                        Loading Code…
-                      </div>
-                    }
-                  >
-                    <TaskWorkspace
-                      initialLayout={initial.codeLayout}
-                      onLayoutChange={setCodeLayout}
-                      onProjectChange={setCodeProject}
-                      onDirty={setCodeDirty}
-                      onNavigationBlocked={setCodeNavigationBlocked}
-                      onToggleNavigation={() => {
-                        if (window.innerWidth < 1000) setMobile(!mobile());
-                        else setCodeSidebarCollapsed(!codeSidebarCollapsed());
-                      }}
-                      chat={{
-                        onDraftChange: setCodeDraft,
-                        get selected() {
-                          return codeSelected();
-                        },
-                        select: (id) => selectTask(kind, id),
-                        get mode() {
-                          return mode();
-                        },
-                        setMode: (value) => {
-                          setMode(value);
-                          setChatAccount(null);
-                          setChatModel(null);
-                        },
-                        get modelId() {
-                          return chatModel();
-                        },
-                        setModelId: setChatModel,
-                        get settings() {
-                          return settings();
-                        },
-                        get accountId() {
-                          return chatAccount();
-                        },
-                        setAccountId: setChatAccount,
-                        get accounts() {
-                          return accounts();
-                        },
-                        get providers() {
-                          return providers();
-                        },
-                        refreshChats,
-                        refreshProviders,
-                      }}
-                    />
-                  </Suspense>
-                </ModuleGate>
-              </div>
-            )}
-          </For>
-        </Show>
-        <div
-          class={`design-surface ${page() !== "/design" ? "is-hidden" : ""}`}
-        >
-          <Design
-            onDraftChange={setDesignDraft}
-            onSelected={setDesignSelected}
-            onDirty={setDesignDirty}
-            onReleaseCheck={(check) => {
-              checkDesignRelease = check;
-            }}
-            createRequest={designReset()}
-            active={page() === "/design"}
-            mode={mode()}
-            setMode={(value) => {
-              setMode(value);
-              setChatAccount(null);
-              setChatModel(null);
-            }}
-            modelId={chatModel()}
-            setModelId={setChatModel}
-            settings={settings()}
-            accountId={chatAccount()}
-            setAccountId={setChatAccount}
-            accounts={accounts()}
-            providers={providers()}
-            refreshChats={refreshChats}
-            refreshProviders={refreshProviders}
-          />
-        </div>
-        <Show when={page() === "/plugins"}>
-          <DesktopPlugins checkSavedWork={checkSavedWork} />
-        </Show>
-        <Show when={!isChatPage() && page() !== "/plugins"}>
-          <Suspense
-            fallback={
-              <div class="panel-loading" role="status">
-                Loading...
-              </div>
+          <Show
+            when={
+              !checking() &&
+              !expired() &&
+              (ownerGeneration() || identity()?.id || "guest")
             }
+            keyed
           >
-            <Panels
-              beforeRestore={() => checkSavedWork("restoring a backup")}
-              onRestoreState={setRestoring}
-              onRestored={() => location.reload()}
-              page={page()}
-              theme={theme()}
-              onTheme={setTheme}
-              settings={settings()}
-              providers={providers()}
-              accounts={accounts()}
-              selected={contextOwner()}
-              onSettings={applySettings}
-              refreshProviders={(force = true) =>
-                refreshProviders(force, false)
+            {(_owner) => (
+              <Chat
+                storageKey={storageKey()}
+                ownerGeneration={ownerGeneration()}
+                guest={!member()}
+                onGuestDraft={setGuestDraft}
+                guestCopy={draftForMember()}
+                copyRecipient={identity()?.email}
+                dismissGuestCopy={() => setCopyOffer(undefined)}
+                outlineFor={outlineFor()}
+                dismissOutline={() => setOutlineFor(undefined)}
+                onDraftChange={setHomeDraft}
+                workspace="home"
+                selected={selected()}
+                select={setSelected}
+                mode={mode()}
+                setMode={(mode) => {
+                  setMode(mode);
+                  setChatAccount(null);
+                  setChatModel(null);
+                }}
+                modelId={chatModel()}
+                setModelId={setChatModel}
+                settings={settings()}
+                accountId={chatAccount()}
+                setAccountId={setChatAccount}
+                accounts={accounts()}
+                providers={providers()}
+                refreshChats={refreshChats}
+                refreshProviders={refreshProviders}
+              />
+            )}
+          </Show>
+        </div>
+        <Show
+          when={
+            member() &&
+            codeVisited() &&
+            inSidebar("code") &&
+            (ownerGeneration() || identity()?.id)
+          }
+          keyed
+        >
+          {(_owner) => (
+            <For each={["code"] as const}>
+              {(kind) => (
+                <div
+                  class={`task-surface ${page() !== `/${kind}` ? "is-hidden" : ""}`}
+                >
+                  <ModuleGate id="code">
+                    <Suspense
+                      fallback={
+                        <div class="panel-loading" role="status">
+                          Loading Code…
+                        </div>
+                      }
+                    >
+                      <TaskWorkspace
+                        initialLayout={initial.codeLayout}
+                        onLayoutChange={setCodeLayout}
+                        onProjectChange={setCodeProject}
+                        imagePicker={(conversationId, root) => (
+                          <Show when={conversationId + "\0" + root} keyed>
+                            <CodeImagePicker owner={storageKey()} conversationId={conversationId} root={root} />
+                          </Show>
+                        )}
+                        onDirty={setCodeDirty}
+                        onNavigationBlocked={setCodeNavigationBlocked}
+                        onToggleNavigation={() => {
+                          if (window.innerWidth < 1000) setMobile(!mobile());
+                          else setCodeSidebarCollapsed(!codeSidebarCollapsed());
+                        }}
+                        chat={{
+                          storageKey: storageKey(),
+                          ownerGeneration: ownerGeneration(),
+                          onDraftChange: setCodeDraft,
+                          get selected() {
+                            return codeSelected();
+                          },
+                          select: (id) => selectTask(kind, id),
+                          get mode() {
+                            return mode();
+                          },
+                          setMode: (value) => {
+                            setMode(value);
+                            setChatAccount(null);
+                            setChatModel(null);
+                          },
+                          get modelId() {
+                            return chatModel();
+                          },
+                          setModelId: setChatModel,
+                          get settings() {
+                            return settings();
+                          },
+                          get accountId() {
+                            return chatAccount();
+                          },
+                          setAccountId: setChatAccount,
+                          get accounts() {
+                            return accounts();
+                          },
+                          get providers() {
+                            return providers();
+                          },
+                          refreshChats,
+                          refreshProviders,
+                        }}
+                      />
+                    </Suspense>
+                  </ModuleGate>
+                </div>
+              )}
+            </For>
+          )}
+        </Show>
+        <Show when={member() ? ownerGeneration() || storageKey() : null} keyed>
+          {(_owner) => (
+            <For each={workspaces}>
+              {(editor) => (
+                <Show when={inSidebar(editor.id)}>
+                  <div
+                    class="design-surface"
+                    classList={{ "is-hidden": page() !== editor.path }}
+                    aria-hidden={page() !== editor.path}
+                    inert={page() !== editor.path}
+                  >
+                    <Design
+                      storageKey={storageKey()}
+                      ownerGeneration={ownerGeneration()}
+                      kind={editor.kind}
+                      onDraftChange={editor.setDraft}
+                      onSelected={editor.setSelected}
+                      onDirty={editor.setDirty}
+                      onReleaseCheck={(check) => {
+                        editor.release = check;
+                      }}
+                      createRequest={editor.request()}
+                      active={page() === editor.path}
+                      mode={mode()}
+                      setMode={(value) => {
+                        setMode(value);
+                        setChatAccount(null);
+                        setChatModel(null);
+                      }}
+                      modelId={chatModel()}
+                      setModelId={setChatModel}
+                      settings={settings()}
+                      accountId={chatAccount()}
+                      setAccountId={setChatAccount}
+                      accounts={accounts()}
+                      providers={providers()}
+                      refreshChats={refreshChats}
+                      refreshProviders={refreshProviders}
+                    />
+                  </div>
+                </Show>
+              )}
+            </For>
+          )}
+        </Show>
+        <Show when={accountPage() && !expired() && !needsRestart()}>
+          <Show
+            when={!checking()}
+            fallback={<div role="status">Checking account…</div>}
+          >
+            <Account
+              user={identity()}
+              guestDraft={draftForSignIn()}
+              reason={reason()}
+              onLogin={finishLogin}
+              onLogout={signOut}
+              onOutline={
+                protectedPage() && reason()
+                  ? () => {
+                      setOutlineFor(reason());
+                      navigate("/");
+                    }
+                  : undefined
               }
-              onApiModelsChanged={() => publishProviderSnapshot()}
-              onUseProvider={(id, accountId, modelId) => {
-                setMode(id);
-                setChatAccount(accountId ?? null);
-                setChatModel(modelId ?? null);
-                const value = settings();
-                if (value && !value.onboardingComplete) {
-                  void call("save_settings", {
-                    settings: {
-                      ...value,
-                      onboardingComplete: true,
-                      ...(!["acp", "api", "orchestrator"].includes(id)
-                        ? { defaultMode: id, defaultProvider: id }
-                        : {}),
-                    },
-                  })
-                    .then(applySettings)
-                    .catch((error) => setNotice(errorMessage(error)));
+              onChat={() => navigate("/")}
+            />
+          </Show>
+        </Show>
+        <Show when={expired()}>
+          <Portal>
+            <div
+              class="modal-backdrop account-expired"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Session expired. Sign in to continue."
+            >
+              <Account
+                user={null}
+                reason="Session expired. Sign in to resume your work."
+                onLogin={finishLogin}
+                onLogout={signOut}
+                onChat={() => {
+                  if (
+                    (designDirty() ||
+                      codeDirty() ||
+                      codeDraft() ||
+                      workspaces.some((e) => e.draft())) &&
+                    !window.confirm(
+                      "Returning to guest chat will discard unsaved plugin edits and drafts. Continue?",
+                    )
+                  )
+                    return;
+                  void returnToGuest(true).catch((error) =>
+                    setNotice(errorMessage(error)),
+                  );
+                }}
+              />
+            </div>
+          </Portal>
+        </Show>
+        <Show when={member() && page() === "/plugins" ? ownerGeneration() || storageKey() : null} keyed>
+          {(_session) => (
+            <DesktopPlugins
+              checkSavedWork={checkSavedWork}
+              owner={storageKey()}
+            />
+          )}
+        </Show>
+        <Show when={member() && tasksPage() ? ownerGeneration() || storageKey() : null} keyed>
+          {(_session) => (
+            <TaskConsole
+              owner={storageKey()}
+              onOpen={async (conversation, action, revision) => {
+                const own = accountEpoch;
+                await checkSavedWork("opening a task result");
+                if (own !== accountEpoch || !member()) return;
+                let plugin = action.split(".")[0];
+                if (revision !== undefined) {
+                  const saved = await call("get_design_project", {
+                    id: conversation,
+                  });
+                  if (own !== accountEpoch || !member()) return;
+                  if (saved.revision !== revision)
+                    throw Error(
+                      "The project changed since this check. Refresh the task and review its current saved revision.",
+                    );
                 }
-                navigate("/");
-              }}
-              onImported={() => {
-                void refreshChats();
-                void call("get_settings").then(applySettings);
-              }}
-              onHistoryDeleted={() => {
-                setSelected(null);
-                void refreshChats();
+                if (plugin === "host") {
+                  const context = await call("get_conversation_context", {
+                    conversationId: conversation,
+                  });
+                  if (own !== accountEpoch || !member()) return;
+                  if (context.workspace === "code") plugin = "code";
+                  else if (context.workspace === "design") {
+                    const project = await call("get_design_project", {
+                      id: conversation,
+                    });
+                    if (own !== accountEpoch || !member()) return;
+                    plugin = ["images", "image", "photo", "vector"].includes(
+                      project.kind,
+                    )
+                      ? "image"
+                      : project.kind === "video"
+                        ? "video"
+                        : "uiux";
+                  }
+                }
+                if (plugin === "code") {
+                  setCodeSelected(conversation);
+                  setCodeVisited(true);
+                  navigate("/code");
+                } else {
+                  const editor = workspaces.find((w) => w.id === plugin);
+                  if (editor) {
+                    editor.setSelected(conversation);
+                    navigate(editor.path);
+                  } else {
+                    setSelected(conversation);
+                    navigate("/");
+                  }
+                }
               }}
             />
-          </Suspense>
+          )}
         </Show>
+        <Show
+          when={
+            !checking() &&
+            !expired() &&
+            !accountPage() &&
+            !isChatPage() &&
+            page() !== "/plugins" &&
+            !tasksPage() &&
+            (ownerGeneration() || identity()?.id || "guest")
+          }
+          keyed
+        >
+          {(_owner) => (
+            <Suspense
+              fallback={
+                <div class="panel-loading" role="status">
+                  Loading...
+                </div>
+              }
+            >
+              <Panels
+                guest={!member()}
+                beforeRestore={() => checkSavedWork("importing local data")}
+                onRestoreState={setRestoring}
+                onRestored={() => location.reload()}
+                page={page()}
+                theme={theme()}
+                onTheme={setTheme}
+                settings={settings()}
+                providers={providers()}
+                accounts={accounts()}
+                selected={contextOwner()}
+                onSettings={applySettings}
+                refreshProviders={(force = true) =>
+                  refreshProviders(force, false)
+                }
+                onApiModelsChanged={() => publishProviderSnapshot()}
+                onUseProvider={(id, accountId, modelId) => {
+                  setMode(id);
+                  setChatAccount(accountId ?? null);
+                  setChatModel(modelId ?? null);
+                  const value = settings();
+                  if (value && !value.onboardingComplete) {
+                    void call("save_settings", {
+                      settings: {
+                        ...value,
+                        onboardingComplete: true,
+                        ...(!["acp", "api", "orchestrator"].includes(id)
+                          ? { defaultMode: id, defaultProvider: id }
+                          : {}),
+                      },
+                    })
+                      .then(applySettings)
+                      .catch((error) => setNotice(errorMessage(error)));
+                  }
+                  navigate("/");
+                }}
+                onImported={() => {
+                  void refreshChats();
+                  void call("get_settings").then(applySettings);
+                }}
+                onHistoryDeleted={() => {
+                  setSelected(null);
+                  void refreshChats();
+                }}
+              />
+            </Suspense>
+          )}
+        </Show>
+        <dialog
+          ref={signOutDialog}
+          class="confirm-dialog sign-out-dialog"
+          aria-labelledby="sign-out-title"
+          aria-describedby="sign-out-risks"
+          onCancel={(event) => {
+            event.preventDefault();
+            finishSignOutPrompt(false);
+          }}
+        >
+          <h2 id="sign-out-title">Sign out now?</h2>
+          <div id="sign-out-risks">
+            <For each={signOutRisks()}>{(risk) => <p>{risk}</p>}</For>
+          </div>
+          <div class="button-row">
+            <button
+              autofocus
+              class="button button-outline"
+              onClick={() => finishSignOutPrompt(false)}
+            >
+              Stay signed in
+            </button>
+            <button
+              class="button button-primary"
+              onClick={() => finishSignOutPrompt(true)}
+            >
+              Sign out now
+            </button>
+          </div>
+        </dialog>
         <Show when={permissions()[0]}>
           {(request) => (
             <div class="modal-backdrop">

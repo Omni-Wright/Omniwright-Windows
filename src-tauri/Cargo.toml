@@ -1,6 +1,6 @@
 [package]
 name = "omniwright-desktop"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 publish = false
 rust-version = "1.90"
@@ -26,7 +26,7 @@ tokio-util = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
-router-core = { path = "../crates/router-core", version = "=0.5.1" }
+router-core = { path = "../crates/router-core", version = "=0.6.0" }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
@@ -75,6 +75,9 @@ required-features = ["developer-tools"]
 name = "provider-check"
 path = "src/bin/provider-check.rs"
 required-features = ["developer-tools"]
+
+[dev-dependencies]
+minisign-verify = "0.3"
 
 [features]
 signed-updater = ["dep:tauri-plugin-updater"]

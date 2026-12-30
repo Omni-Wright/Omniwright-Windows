@@ -1,5 +1,7 @@
+mod agent_commands;
 #[path = "../../../Omniwright-Code/src-tauri/src/android/mod.rs"]
 mod android;
+mod auth;
 #[path = "../../../Omniwright-Code/src-tauri/src/checks.rs"]
 mod checks;
 #[path = "../../../Omniwright-Code/src-tauri/src/code_preview.rs"]
@@ -8,6 +10,7 @@ pub mod commands;
 mod documents;
 mod lifecycle;
 mod modules;
+mod owner_state;
 mod platform;
 mod provider_commands;
 mod updates;
@@ -51,6 +54,16 @@ pub fn run() {
                     .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         });
     let builder = tauri::Builder::default();
+    #[cfg(debug_assertions)]
+    if option_env!("OMNIWRIGHT_QA_AUTH_URL").is_some()
+        && !profile_name.as_deref().is_some_and(|p| {
+            p.strip_prefix("module-qa-")
+                .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        })
+    {
+        eprintln!("This QA build requires an isolated module test profile.");
+        return;
+    }
     // Explicit QA profiles have their own database, WebView, and provider homes.
     // They must not activate or attach to a user's normal running instance.
     let builder = if profile_name.is_none() {
@@ -69,27 +82,38 @@ pub fn run() {
             let base = app.path().app_data_dir()?;
             let profile = profile_name.map(|name| base.join("profiles").join(name));
             let directory = profile.as_ref().unwrap_or(&base);
+            if profile.is_some() {
+                let Some(lock) = lifecycle::lock_profile(directory)? else {
+                    eprintln!("This Omniwright profile is already open.");
+                    app.handle().exit(0);
+                    return Ok(());
+                };
+                app.manage(lock);
+            }
             let mut catalog = app.path().resource_dir()?.join("provider-catalog.json");
             if cfg!(debug_assertions) && !catalog.is_file() {
                 catalog = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("resources/provider-catalog.json");
             }
+            let db = tauri::async_runtime::block_on(database::Database::open_desktop_for_project(
+                &directory,
+                auth::PROJECT,
+            ))?;
             execution::runtime::initialize_catalog(
                 &catalog,
                 directory.join("runtimes"),
-                directory.join("providers"),
+                db.path()?.with_file_name("providers"),
             )?;
-            let db = tauri::async_runtime::block_on(database::Database::open(
-                &directory.join("router.db"),
-            ))?;
             tauri::async_runtime::block_on(provider_commands::restore_runtime(&db))?;
             let state = core::state::AppState::new(db);
+            auth::initialize(app, state.clone());
             let worker_state = state.clone();
             let events = workspace::code_background_events(app.handle().clone(), state.clone());
             tauri::async_runtime::spawn(async move {
                 core::code_automation::start_service(worker_state, events);
             });
             app.manage(state);
+            app.manage(agent_commands::ExtensionReplies::default());
             app.manage(code_preview::PreviewHub::default());
             #[cfg(feature = "signed-updater")]
             updates::initialize(app.handle())?;
@@ -104,9 +128,13 @@ pub fn run() {
                 &android.root,
             );
             app.manage(android);
-            app.manage(std::sync::Arc::new(modules::Modules::open(
-                directory.join("modules"),
-            )?));
+            let action_modules =
+                std::sync::Arc::new(modules::Modules::open(directory.join("modules"))?);
+            let source = action_modules.clone();
+            app.state::<core::state::AppState>()
+                .actions
+                .source(std::sync::Arc::new(move || source.agent_plugins()))?;
+            app.manage(action_modules);
             let lifecycle = lifecycle::Lifecycle::new(profile);
             app.manage(lifecycle.clone());
             let open = MenuItem::with_id(app, "open", "Open Omniwright", true, None::<&str>)?;
@@ -155,6 +183,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed | tauri::WindowEvent::CloseRequested { .. }) {
+                auth::browser_return::cancel();
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if let Some(lifecycle) = window.app_handle().try_state::<lifecycle::Lifecycle>() {
                     if !lifecycle.quitting.load(Ordering::SeqCst) {
@@ -171,6 +202,36 @@ pub fn run() {
                     invoke
                         .resolver
                         .reject("Application commands are available only to the main workspace.");
+                    return true;
+                }
+                let state = invoke
+                    .message
+                    .webview_ref()
+                    .state::<core::state::AppState>();
+                if !matches!(
+                    invoke.message.command(),
+                    "data_info"
+                        | "auth_status"
+                        | "release_window"
+                        | "window_state"
+                        | "hide_window"
+                        | "show_window"
+                ) {
+                    let expected = match invoke.message.payload() {
+                        tauri::ipc::InvokeBody::Json(body) => {
+                            body.get("_ownerGeneration").and_then(|v| v.as_str())
+                        }
+                        _ => None,
+                    };
+                    if let Err(error) = owner_state::check(expected, &state) {
+                        invoke.resolver.reject(error);
+                        return true;
+                    }
+                }
+                if !state.db.has_access() && !auth::guest_command(invoke.message.command()) {
+                    invoke
+                        .resolver
+                        .reject("Sign in to Omniwright to use this feature.");
                     return true;
                 }
                 commands(invoke)

@@ -40,6 +40,7 @@
   --pr-hover: #0000000a;
   --pr-selected: #26252120;
   --pr-accent: #b35017;
+  --pr-on-accent: #fff;
   --pr-danger: #bc3241;
   --pr-focus: 0 0 0 2px var(--pr-accent);
 }
@@ -59,6 +60,7 @@
   --pr-hover: #ffffff0f;
   --pr-selected: #c8c6c52b;
   --pr-accent: #da7c47;
+  --pr-on-accent: #21130d;
   --pr-danger: #f57e84;
 }
 
@@ -146,7 +148,7 @@
 }
 .app-shell.unified-workspace .button-primary {
   background: var(--pr-accent);
-  color: #ffffff;
+  color: var(--pr-on-accent);
 }
 .app-shell.unified-workspace
   :is(button, a, input, textarea, select):focus-visible {

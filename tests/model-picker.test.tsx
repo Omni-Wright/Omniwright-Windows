@@ -181,7 +181,7 @@ describe("chat model picker", () => {
   });
   it("keeps legacy Antigravity variant favorites grouped and preserves the selected variant on row click", () => {
     localStorage.setItem(
-      "prompt-router-model-favorites",
+      "prompt-router-model-favorites:guest",
       JSON.stringify(["google:gemini-4-argon-high"]),
     );
     const pick = vi.fn();
@@ -291,12 +291,67 @@ describe("chat model picker", () => {
     fireEvent.click(screen.getByRole("button", { name: "Favorites" }));
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(
-      JSON.parse(localStorage.getItem("prompt-router-model-favorites")!),
+      JSON.parse(localStorage.getItem("prompt-router-model-favorites:guest")!),
     ).toEqual(["openai:first"]);
     expect(pick).not.toHaveBeenCalled();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("combobox")).toHaveFocus();
+  });
+  it("limits the guest picker to eligible default accounts even with stale member data", () => {
+    render(() => (
+      <ModelPicker
+        guest
+        accounts={[
+          accountFixture(),
+          accountFixture("openai", "second", "Private slot"),
+          accountFixture("api", "api-account", "Private API"),
+          accountFixture("orchestrator", "team", "Private team"),
+        ]}
+        value={null}
+        effort={null}
+        disabled={false}
+        onPick={vi.fn()}
+      />
+    ));
+    fireEvent.click(screen.getByRole("combobox"));
+    fireEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
+    expect(screen.queryByRole("button", { name: "API models" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Orchestrators" })).toBeNull();
+    expect(screen.queryByText(/Private slot/)).toBeNull();
+    expect(screen.getByRole("option", { name: /First model/ })).toBeVisible();
+  });
+  it("keeps favorites private through guest, A, B and a return to A", () => {
+    const pick = vi.fn();
+    const open = (storageKey: string) => {
+      const view = render(() => (
+        <ModelPicker
+          storageKey={storageKey}
+          accounts={[accountFixture()]}
+          value={null}
+          effort={null}
+          disabled={false}
+          onPick={pick}
+        />
+      ));
+      fireEvent.click(screen.getByRole("combobox"));
+      fireEvent.click(screen.getByRole("button", { name: /^Advanced/ }));
+      return view;
+    };
+    const guest = open("guest");
+    fireEvent.click(screen.getByRole("button", { name: "Add First model to favorites" }));
+    guest.unmount();
+    const a = open("A");
+    fireEvent.click(screen.getByRole("button", { name: "Add First model to favorites" }));
+    a.unmount();
+    const b = open("B");
+    fireEvent.click(screen.getByRole("button", { name: "Favorites" }));
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    b.unmount();
+    open("A");
+    expect(screen.getByRole("button", { name: "Remove First model from favorites" })).toBeVisible();
+    expect(localStorage.getItem("prompt-router-model-favorites:B")).toBeNull();
+    expect(pick).not.toHaveBeenCalled();
   });
   it("previews and selects only the supported thinking levels of the highlighted model", () => {
     const pick = vi.fn();

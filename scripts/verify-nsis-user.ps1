@@ -22,9 +22,23 @@ try {
         }
         node -e "require('@playwright/test'); require('node:fs').accessSync('scripts/verify-modules-native.mjs')"
         if ($LASTEXITCODE) { throw 'Cannot use the repository test tools' }
+        node --input-type=module -e "import { preflightProfile } from './scripts/qa-account.mjs'; preflightProfile()"
+        if ($LASTEXITCODE) { throw 'Disposable Windows QA profile preflight failed' }
         Write-Output 'Verified user profile, WebView2 runtime and Playwright access'
         Stop-Transcript | Out-Null
         return
+    }
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $env:USERNAME, 'In')
+    try {
+        $pipe.Connect(30000)
+        $reader = [IO.StreamReader]::new($pipe)
+        try { $qa = ConvertFrom-Json -InputObject ($reader.ReadLine()) }
+        catch { throw 'Invalid QA identity handoff' }
+        if ($qa.Count -ne 4 -or !$qa[0] -or !$qa[1]) { throw 'Missing QA test identity or signing policy' }
+        $env:OMNIWRIGHT_CERT_THUMBPRINT = $qa[2]
+        $env:OMNIWRIGHT_PUBLISHER_SUBJECT = $qa[3]
+    } finally {
+        $pipe.Dispose()
     }
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Prompt Router'
     $target = Join-Path $env:RUNNER_TEMP 'Omniwright-test'
@@ -43,7 +57,9 @@ try {
         if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
     }
     foreach ($mode in '/S', '/S /UPDATE') {
+        & "$PSScriptRoot/verify-publisher.ps1" -Candidate $setup
         Invoke-InstallerCheck $setup "$mode /D=$target"
+        & "$PSScriptRoot/verify-publisher.ps1" -Candidate $binary
         $entry = Get-ItemProperty -LiteralPath $key
         if ($entry.DisplayVersion -ne $version) { throw "NSIS version mismatch for $mode" }
         if ($entry.InstallLocation.Trim('"') -ne $target) { throw "NSIS location mismatch for $mode" }
@@ -52,9 +68,13 @@ try {
         Write-Output "Verified NSIS $mode $version SHA256 $hash"
     }
     try {
+        $env:OMNIWRIGHT_QA_EMAIL = $qa[0]
+        $env:OMNIWRIGHT_QA_PASSWORD = $qa[1]
+        $qa = $null
         node scripts/verify-modules-native.mjs --installed --release --software-gpu --live-download
         if ($LASTEXITCODE) { throw 'Installed desktop verification failed' }
     } finally {
+        Remove-Item Env:OMNIWRIGHT_QA_EMAIL, Env:OMNIWRIGHT_QA_PASSWORD -ErrorAction SilentlyContinue
         Invoke-InstallerCheck $uninstall '/S'
         if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key)) {
             throw 'NSIS left the application or registration installed'
@@ -66,8 +86,10 @@ try {
     $setup = (Resolve-Path -LiteralPath "$arm/bundle/nsis/Omniwright_$($version)_arm64-setup.exe").Path
     $hash = node scripts/nsis-hash.mjs "$arm/omniwright.exe"
     if ($LASTEXITCODE -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Missing ARM64 payload hash' }
+    & "$PSScriptRoot/verify-publisher.ps1" -Candidate $setup
     Invoke-InstallerCheck $setup "/S /D=$target"
     try {
+        & "$PSScriptRoot/verify-publisher.ps1" -Candidate $binary
         if ((Get-FileHash -LiteralPath $binary).Hash -ne $hash) { throw 'ARM64 installer payload mismatch' }
         if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $version) { throw 'ARM64 version mismatch' }
     } finally {

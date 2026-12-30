@@ -14,14 +14,17 @@ import {
 import {
   ArrowLeft,
   Film,
-  Paintbrush,
+  PanelsTopLeft,
+  Image as ImageIcon,
+  FolderOpen,
+  ArrowUpDown,
   Plus,
   PanelLeft,
   Trash2,
   X,
 } from "lucide-solid";
 import type { ChatProps } from "./chat";
-import { call, errorMessage } from "./api";
+import { ownerCall, call, errorMessage } from "./api";
 
 import { inSidebar, moduleForKind } from "./modules";
 const DesignStudio = lazy(() =>
@@ -29,21 +32,24 @@ const DesignStudio = lazy(() =>
     default: module.DesignStudio,
   })),
 );
-const copyVideoMedia = async (source: string, target: string) =>
+const copyVideoMedia = async (source: string, target: string, owner?: string) =>
   (await import("@omniwright/video/src/ui/video-editor.tsx")).copyVideoMedia(
     source,
     target,
+    owner,
   );
 import { DesignReview } from "./design-review";
 import type { StudioBridge } from "@omniwright/uiux/src/ui/design-studio-bridge.ts";
 import { loadGraphicsCore } from "@omniwright/image/src/ui/graphics-runtime.ts";
-import { designEngine } from "@omniwright/image/src/ui/graphics-engines.ts";
+import "../editor-pages.css";
 import {
   clearRecovery,
   projectThumbnail,
   saveThumbnail,
 } from "./design-recovery";
 import { WorkspaceHeader } from "./workspace-header";
+import { WorkspaceBrief, type PreparedBrief } from "./workspace-brief";
+import { sharePng, revokePng, videoPng } from "./shared-png";
 
 import {
   designProjectTypes,
@@ -55,16 +61,84 @@ import {
   type DesignProjectType,
 } from "@omniwright/uiux/src/ui/design-document.ts";
 
-function ProjectThumbnail(props: { id: string }) {
+const canvasSizes = [
+  { name: "Square", width: 1080, height: 1080 },
+  { name: "Portrait", width: 1080, height: 1350 },
+  { name: "Landscape", width: 1920, height: 1080 },
+];
+const customSize = { name: "Custom", width: 1024, height: 768 };
+const pageTitles = {
+  "ui-ux": "UI/UX projects",
+  images: "Image gallery",
+  video: "Video timelines",
+};
+const newTitles = {
+  "ui-ux": "Create project",
+  images: "New canvas",
+  video: "New timeline",
+};
+
+function TimelineArt() {
+  return (
+    <div class="timeline-art" aria-hidden="true">
+      <div class="film-ruler" />
+      <div class="film-track">
+        <i />
+        <i />
+        <i />
+      </div>
+      <div class="film-track">
+        <i />
+        <i />
+      </div>
+      <div class="film-wave">
+        <For each={Array.from({ length: 85 }, (_, i) => i)}>
+          {(i) => (
+            <i
+              style={{
+                height:
+                  15 + 70 * Math.abs(Math.sin(i * 7) * Math.cos(i / 5)) + "%",
+              }}
+            />
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+function InterfaceArt() {
+  return (
+    <div class="interface-art" aria-hidden="true">
+      <div class="wire-window">
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
+      <div class="wire-phone">
+        <i />
+        <i />
+        <i />
+      </div>
+    </div>
+  );
+}
+function ProjectThumbnail(props: {
+  id: string;
+  image: boolean;
+  storageKey?: string;
+}) {
   const [image] = createResource(
     () => props.id,
-    (id) => projectThumbnail(id).catch(() => undefined),
+    (id) => projectThumbnail(id, props.storageKey).catch(() => undefined),
   );
   return (
     <Show
       when={image()}
       fallback={
-        <span class="design-thumbnail thumbnail-empty" aria-hidden="true" />
+        <span class="design-thumbnail thumbnail-empty" aria-hidden="true">
+          {props.image ? <ImageIcon size={28} /> : <PanelsTopLeft size={28} />}
+        </span>
       }
     >
       <img class="design-thumbnail" loading="lazy" alt="" src={image()} />
@@ -73,6 +147,7 @@ function ProjectThumbnail(props: { id: string }) {
 }
 export function Design(
   props: Omit<ChatProps, "selected" | "select"> & {
+    kind: DesignProjectType;
     active: boolean;
     createRequest: number;
     onDirty?: (dirty: boolean) => void;
@@ -80,7 +155,9 @@ export function Design(
     onSelected?: (id: string | null) => void;
   },
 ) {
+  const call = ownerCall();
   const [projects, setProjects] = createSignal<DesignProjectInfo[]>([]);
+  const ownerStorageKey = props.storageKey || "guest";
   const [project, setProject] = createSignal<DesignProject | null>(null);
   createEffect(() => props.onSelected?.(project()?.id ?? null));
   const [document, setDocument] = createSignal<DesignDocument>({
@@ -120,7 +197,7 @@ export function Design(
       });
       if (action.duplicate && action.item.kind === "video") {
         try {
-          await copyVideoMedia(action.item.id, target);
+          await copyVideoMedia(action.item.id, target, ownerStorageKey);
         } catch (error) {
           await call("delete_conversation", { id: target });
           throw error;
@@ -136,24 +213,29 @@ export function Design(
     }
   }
   const [description, setDescription] = createSignal("");
-  const [kind, setKind] = createSignal<DesignProjectType>("ui-ux");
-  const firstEditor = () =>
-    (Object.keys(designProjectTypes) as DesignProjectType[]).find((type) =>
-      inSidebar(moduleForKind(type)),
+  const kind = () => props.kind;
+  const [size, setSize] = createSignal(customSize);
+  const [restore, setRestore] = createSignal(false);
+  const [byName, setByName] = createSignal(false);
+  const filtered = () => {
+    const term = search().trim().toLowerCase();
+    const items = projects().filter((item) =>
+      [item.name, item.description].join(" ").toLowerCase().includes(term),
     );
+    return byName()
+      ? items.sort((a, b) => a.name.localeCompare(b.name))
+      : items;
+  };
   let createButton: HTMLButtonElement | undefined;
   function closeCreate() {
     if (loading()) return;
     setCreating(false);
     createButton?.focus();
   }
-  function startProject() {
-    const available = firstEditor();
-    if (!available) {
-      location.hash = "#/plugins";
-      return;
-    }
-    if (!inSidebar(moduleForKind(kind()))) setKind(available);
+  function startProject(canvas = customSize, backup = false) {
+    if (locked() || creating() || manage() || removing()) return;
+    setSize(canvas);
+    setRestore(backup);
     setCreating(true);
   }
   const [busy, setBusy] = createSignal(false);
@@ -179,6 +261,104 @@ export function Design(
   let serverRevision = 0;
 
   const locked = () => busy() || loading() || deleting();
+  let preparedProject: DesignProject | undefined;
+  let originalPicker!: HTMLInputElement;
+  async function shareImage(revoke = false, original?: File) {
+    const studio = activeStudio();
+    const id = project()?.id;
+    if (!id || !studio || locked()) return;
+    setLoading(true);
+    try {
+      if (revoke) {
+        await revokePng(call, ownerStorageKey, id);
+        setNotice("Sharing stopped. Existing copies in Video and Code are unchanged.");
+        return;
+      }
+      await flushStudio?.();
+      const current = project();
+      if (current?.id !== id || studio !== activeStudio() || failed())
+        throw Error("Reopen the saved image and try again.");
+      const ref = await sharePng(call, ownerStorageKey, current, studio, original);
+      if (!ref) {
+        setNotice("The existing share was kept.");
+        return;
+      }
+      if (original) {
+        setNotice("Shared the original PNG for Video at revision " + ref.revision + ".");
+        return;
+      }
+      setNotice(
+        `Shared a ${ref.width} × ${ref.height} PNG from revision ${ref.revision}. Select it in a new Video plan or a Code project.`,
+      );
+    } catch (error) {
+      setNotice(errorMessage(error));
+    } finally {
+      setLoading(false);
+    }
+  }
+  async function prepareBrief(brief: PreparedBrief) {
+    if (locked()) return;
+    if (!inSidebar(moduleForKind(kind())))
+      throw Error("Install this editor in Plugins.");
+    if (
+      kind() === "images" &&
+      ![brief.width, brief.height].every(
+        (n) => Number.isInteger(n) && n > 0 && n <= 8192,
+      )
+    )
+      throw Error("Choose canvas dimensions between 1 and 8192 pixels.");
+    setLoading(true);
+    try {
+      const asset = kind() === "video" ? brief.image : undefined;
+      if (asset) await videoPng(call, ownerStorageKey, asset);
+      let value =
+        preparedProject ??
+        (await call("create_design_project", {
+          kind: kind(),
+          name: brief.text.split("\n")[0].slice(0, 70),
+          description: "Prepared brief. Review in the editor before sending.",
+        }));
+      preparedProject = value;
+      if (kind() === "video" && brief.videoDelivery &&
+          JSON.stringify(value.document.videoDelivery) !== JSON.stringify(brief.videoDelivery)) {
+        value = await call("save_design_project", {
+          id: value.id,
+          revision: value.revision,
+          document: { ...value.document, videoDelivery: brief.videoDelivery },
+        });
+        preparedProject = value;
+      }
+      await call("chat_draft_save", {
+        key: `conversation/${value.id}`,
+        text: brief.text,
+      });
+      await call("chat_draft_save", { key: `new/design/${kind()}`, text: "" });
+      if (kind() === "images")
+        setInitialImage({
+          id: value.id,
+          settings: {
+            width: brief.width,
+            height: brief.height,
+            units: "Pixels",
+            backgroundContents: "Transparent",
+            colorMode: "RGB",
+          },
+        });
+      if (kind() === "video" && (brief.clips?.length || asset))
+        setInitialImage({
+          id: value.id,
+          settings: {
+            approvedVideoClips: brief.clips?.length ? brief.clips : undefined,
+            approvedImage: asset,
+          },
+        });
+      preparedProject = undefined;
+      setShowAgent(true);
+      useProject(value);
+    } finally {
+      setLoading(false);
+    }
+  }
   createEffect(() =>
     props.onDirty?.(draftActive() || pending() > 0 || failed() || locked()),
   );
@@ -196,17 +376,19 @@ export function Design(
     try {
       const result = await call("list_design_projects");
       if (version === listVersion) {
-        setProjects(result);
-        // Warm only the most recently used editor. Starting both competes for WebAssembly compilation.
-        if (props.active && !studioLoaded() && !project()) {
-          if (
-            result[0] &&
-            designEngine(result[0].kind) === "images" &&
-            inSidebar("image")
-          )
+        const matching = result.filter(
+          (item) => moduleForKind(item.kind) === moduleForKind(kind()),
+        );
+        setProjects(matching);
+        if (
+          props.active &&
+          !studioLoaded() &&
+          !project() &&
+          inSidebar(moduleForKind(kind()))
+        ) {
+          if (kind() === "images" && matching.length)
             void loadGraphicsCore("images").catch(() => {});
-          else if (result[0]?.kind !== "video" && inSidebar("uiux"))
-            setStudioLoaded(true);
+          else if (kind() === "ui-ux") setStudioLoaded(true);
         }
       }
     } catch (error) {
@@ -238,11 +420,15 @@ export function Design(
       event.returnValue = "";
     }
   };
+  let disposed = false;
   window.addEventListener("beforeunload", preventUnsavedClose);
   onCleanup(() => {
+    disposed = true;
     ++listVersion;
     ++openVersion;
     window.removeEventListener("beforeunload", preventUnsavedClose);
+    props.onDirty?.(false);
+    props.onReleaseCheck?.(async () => true);
   });
 
   function useProject(value: DesignProject) {
@@ -269,6 +455,10 @@ export function Design(
     setNotice("");
     try {
       const value = await call("get_design_project", { id });
+      if (moduleForKind(value.kind) !== moduleForKind(kind())) {
+        setNotice("This project belongs to a different editor.");
+        return;
+      }
       if (!inSidebar(moduleForKind(value.kind))) {
         setNotice("Install this editor in Plugins, then restart Omniwright.");
         return;
@@ -346,7 +536,6 @@ export function Design(
       setCreating(false);
       setName("");
       setDescription("");
-      setKind("ui-ux");
     } catch (error) {
       setNotice(errorMessage(error));
     } finally {
@@ -371,15 +560,23 @@ export function Design(
     const studio = activeStudio(),
       item = project();
     if (studio && item)
-      await saveThumbnail(item.id, studio).catch(() => {
+      await saveThumbnail(
+        item.id,
+        studio,
+        ownerStorageKey,
+        () =>
+          !disposed && activeStudio() === studio && project()?.id === item.id,
+      ).catch(() => {
         /* A gallery preview is optional. */
       });
+    if (disposed) return;
     if (draftActive() || pending() || failed()) {
       setNotice("The artwork changed. Save before leaving.");
       setLoading(false);
       return;
     }
     if (item?.kind === "video") setStudioLoaded(false);
+    setInitialImage(undefined);
     setProject(null);
     setNotice("");
     void list();
@@ -395,7 +592,7 @@ export function Design(
       setLoading(false);
       setProjects((items) => items.filter((project) => project.id !== item.id));
       try {
-        await clearRecovery(item.id);
+        await clearRecovery(item.id, Infinity, ownerStorageKey);
       } catch (error) {
         setNotice(
           "Project removed. Local recovery cleanup failed. " +
@@ -410,126 +607,209 @@ export function Design(
     }
   }
   return (
-    <section class="design-workspace" aria-label="Design workspace">
+    <section
+      class="design-workspace"
+      data-editor={kind()}
+      aria-label={designProjectTypes[kind()] + " workspace"}
+    >
       <Show
         when={project()}
         fallback={
           <div class="design-projects">
-            <header>
-              <div>
-                <h1>Design projects</h1>
-                <p>Open a saved project or start a new one.</p>
-              </div>
-              <button
-                class="button button-primary"
-                disabled={loading()}
-                ref={createButton}
-                onClick={startProject}
-              >
-                <Plus size={16} />
-                {firstEditor() ? "Create project" : "Install a design plugin"}
-              </button>
-            </header>
-            <Show when={projects().length}>
-              <input
-                type="search"
-                class="design-search"
-                aria-label="Search design projects"
-                placeholder="Search projects"
-                value={search()}
-                onInput={(e) => setSearch(e.currentTarget.value)}
-              />
-            </Show>
-            <Show when={loading()}>
-              <p role="status">Loading projects...</p>
-            </Show>
-            <Show when={!loading() && !projects().length}>
-              <div class="design-projects-empty">
-                <Paintbrush size={28} />
-                <h2>Create your first design</h2>
-                <p>
-                  {firstEditor()
-                    ? "Give your project a name to get started."
-                    : "Choose UI/UX, Images or Video in Plugins to get started."}
-                </p>
-              </div>
-            </Show>
-            <div class="design-project-grid">
-              <For
-                each={projects().filter((item) =>
-                  [item.name, item.description, item.kind]
-                    .join(" ")
-                    .toLowerCase()
-                    .includes(search().trim().toLowerCase()),
-                )}
-                fallback={search() ? <p>No matching projects</p> : undefined}
-              >
-                {(item) => (
-                  <article class="design-project-card">
+            <div class="editor-library">
+              <header class="editor-start">
+                <div>
+                  <h1>{pageTitles[kind()]}</h1>
+                  <p>
+                    {kind() === "ui-ux"
+                      ? "Design screens, components and interactive prototypes."
+                      : kind() === "images"
+                        ? "Choose a canvas size or restore an editable image."
+                        : "Edit clips and mix audio on a 1080p timeline at 30 fps."}
+                  </p>
+                  <button
+                    class="button button-primary"
+                    disabled={locked()}
+                    ref={createButton}
+                    onClick={() => startProject()}
+                  >
+                    <Plus size={16} /> {newTitles[kind()]}
+                  </button>
+                  <Show when={kind() === "images"}>
                     <button
-                      class="design-project-open"
-                      onPointerEnter={() => {
-                        if (
-                          designEngine(item.kind) === "images" &&
-                          inSidebar("image")
-                        )
-                          void loadGraphicsCore("images").catch(() => {});
-                      }}
-                      aria-label={`Open ${item.name}`}
+                      class="button button-ghost"
                       disabled={locked()}
-                      onClick={() => void open(item.id)}
+                      onClick={() => startProject(customSize, true)}
                     >
-                      <span class="design-project-type">
-                        {item.kind === "video" ? (
-                          <Film size={21} />
-                        ) : (
-                          <Paintbrush size={21} />
-                        )}
-                        {designProjectTypes[item.kind as DesignProjectType] ??
-                          (["pixel-graphics", "vector-graphics"].includes(
-                            item.kind,
-                          )
-                            ? "Images"
-                            : "UI/UX")}
-                      </span>
-                      <ProjectThumbnail id={item.id} />
-                      <h2>{item.name}</h2>
-                      <p>{item.description || "No description"}</p>
-                      <small>
-                        Updated {new Date(item.updatedAt).toLocaleDateString()}
-                      </small>
+                      <FolderOpen size={16} /> Restore backup
                     </button>
-                    <div class="design-card-actions">
+                  </Show>
+                </div>
+                <Show when={kind() === "ui-ux"}>
+                  <InterfaceArt />
+                </Show>
+                <Show when={kind() === "video"}>
+                  <TimelineArt />
+                </Show>
+              </header>
+              <Show when={kind() === "images"}>
+                <div class="canvas-formats">
+                  <For each={canvasSizes}>
+                    {(preset) => (
                       <button
-                        class="button button-ghost"
                         disabled={locked()}
-                        onClick={() => setManage({ item, duplicate: false })}
+                        onClick={() => startProject(preset)}
                       >
-                        Rename
+                        <span aria-hidden="true">
+                          <i
+                            style={{
+                              "aspect-ratio":
+                                preset.width + "/" + preset.height,
+                            }}
+                          />
+                        </span>
+                        <strong>{preset.name}</strong>
+                        <small>
+                          {preset.width} × {preset.height} px
+                        </small>
                       </button>
-                      <button
-                        class="button button-ghost"
-                        disabled={locked()}
-                        onClick={() => setManage({ item, duplicate: true })}
-                      >
-                        Duplicate
-                      </button>
-                    </div>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              <div class="library-content">
+                <WorkspaceBrief
+                  kind={kind()}
+                  storageKey={props.storageKey}
+                  disabled={locked()}
+                  persistent={!!props.storageKey}
+                  prepare={prepareBrief}
+                />
+                <div class="library-controls">
+                  <h2>
+                    {kind() === "ui-ux"
+                      ? "Your projects"
+                      : kind() === "images"
+                        ? "Your images"
+                        : "Saved timelines"}
+                  </h2>
+                  <Show when={projects().length}>
+                    <input
+                      type="search"
+                      class="design-search"
+                      aria-label={"Search " + pageTitles[kind()]}
+                      placeholder="Search"
+                      value={search()}
+                      onInput={(e) => setSearch(e.currentTarget.value)}
+                    />
                     <button
-                      class="button button-ghost icon-button design-project-delete"
-                      aria-label={`Delete project ${item.name}`}
-                      title="Delete project"
-                      disabled={locked()}
-                      onClick={() => {
-                        setDeleteError("");
-                        setRemoving(item);
-                      }}
+                      class="button button-ghost"
+                      aria-label="Sort by name"
+                      title={byName() ? "Show recent first" : "Sort by name"}
+                      aria-pressed={byName()}
+                      onClick={() => setByName(!byName())}
                     >
-                      <Trash2 size={16} />
+                      <ArrowUpDown size={15} />
+                      {byName() ? "Name" : "Recent"}
                     </button>
-                  </article>
-                )}
-              </For>
+                  </Show>
+                </div>
+                <Show when={loading()}>
+                  <p role="status">Loading projects...</p>
+                </Show>
+                <Show when={!loading() && !projects().length}>
+                  <div class="library-empty">
+                    {kind() === "ui-ux" ? (
+                      <PanelsTopLeft />
+                    ) : kind() === "images" ? (
+                      <ImageIcon />
+                    ) : (
+                      <Film />
+                    )}
+                    <p>
+                      {kind() === "ui-ux"
+                        ? "Your first interface will appear here."
+                        : kind() === "images"
+                          ? "Your saved canvases will appear here."
+                          : "Create a timeline, then import clips from the File menu."}
+                    </p>
+                  </div>
+                </Show>
+                <div class="design-project-grid">
+                  <For
+                    each={filtered()}
+                    fallback={
+                      search().trim() ? <p>No matching projects</p> : undefined
+                    }
+                  >
+                    {(item) => (
+                      <article class="design-project-card">
+                        <button
+                          class="design-project-open"
+                          aria-label={`Open ${item.name}`}
+                          disabled={locked()}
+                          onClick={() => void open(item.id)}
+                        >
+                          <Show
+                            when={kind() !== "video"}
+                            fallback={
+                              <span class="film-icon">
+                                <Film size={22} />
+                              </span>
+                            }
+                          >
+                            <ProjectThumbnail
+                              storageKey={ownerStorageKey}
+                              id={item.id}
+                              image={kind() === "images"}
+                            />
+                          </Show>
+                          <span class="library-title">{item.name}</span>
+                          <Show when={item.description}>
+                            <span class="library-description">
+                              {item.description}
+                            </span>
+                          </Show>
+                          <small>
+                            Updated{" "}
+                            {new Date(item.updatedAt).toLocaleDateString()}
+                          </small>
+                        </button>
+                        <div class="design-card-actions">
+                          <button
+                            class="button button-ghost"
+                            disabled={locked()}
+                            onClick={() =>
+                              setManage({ item, duplicate: false })
+                            }
+                          >
+                            Rename
+                          </button>
+                          <button
+                            class="button button-ghost"
+                            disabled={locked()}
+                            onClick={() => setManage({ item, duplicate: true })}
+                          >
+                            Duplicate
+                          </button>
+                        </div>
+                        <button
+                          class="button button-ghost icon-button design-project-delete"
+                          aria-label={`Delete project ${item.name}`}
+                          title="Delete project"
+                          disabled={locked()}
+                          onClick={() => {
+                            setDeleteError("");
+                            setRemoving(item);
+                          }}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </article>
+                    )}
+                  </For>
+                </div>
+              </div>
             </div>
           </div>
         }
@@ -540,27 +820,56 @@ export function Design(
               <>
                 <button
                   class="button button-ghost icon-button"
-                  aria-label="Back to design projects"
+                  aria-label={"Back to " + pageTitles[kind()]}
                   disabled={locked()}
                   onClick={() => void back()}
                 >
                   <ArrowLeft size={18} />
                 </button>
                 <h1>{project()?.name}</h1>
-                <span class="design-kind">
-                  {designProjectTypes[project()?.kind as DesignProjectType] ??
-                    (["pixel-graphics", "vector-graphics"].includes(
-                      project()?.kind ?? "",
-                    )
-                      ? "Images"
-                      : "UI/UX")}
-                </span>
+                <span class="design-kind">{designProjectTypes[kind()]}</span>
               </>
             }
             actions={
               <>
+                <Show when={project()?.kind === "images" && props.storageKey}>
+                  <button
+                    class="button button-ghost"
+                    disabled={locked() || failed() || !activeStudio()}
+                    onClick={() => void shareImage()}
+                  >
+                    Share PNG with Video and Code
+                  </button>
+                  <button
+                    class="button button-ghost"
+                    disabled={locked() || failed() || !activeStudio()}
+                    onClick={() => originalPicker.click()}
+                  >
+                    Share original PNG with Video
+                  </button>
+                  <input
+                    type="file"
+                    ref={originalPicker}
+                    hidden
+                    accept="image/png"
+                    aria-label="Choose or replace original PNG for Video"
+                    onChange={(event) => {
+                      const original = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      if (original) void shareImage(false, original);
+                    }}
+                  />
+                  <button
+                    class="button button-ghost"
+                    disabled={locked() || !activeStudio()}
+                    onClick={() => void shareImage(true)}
+                  >
+                    Stop sharing
+                  </button>
+                </Show>
                 <Show when={project()?.kind !== "video"}>
                   <DesignReview
+                    storageKey={ownerStorageKey}
                     projectId={project()!.id}
                     current={activeStudio}
                     disabled={locked() || failed() || !activeStudio()}
@@ -767,7 +1076,7 @@ export function Design(
             class="design-create-dialog"
             role="dialog"
             aria-modal="true"
-            aria-labelledby="design-create-title"
+            aria-label={restore() ? "Restore image backup" : newTitles[kind()]}
             onKeyDown={(event) => {
               if (event.key !== "Escape" || event.isComposing) return;
               event.preventDefault();
@@ -776,7 +1085,13 @@ export function Design(
             }}
             onSubmit={(event) => void create(event)}
           >
-            <h2 id="design-create-title">Create design project</h2>
+            <h2>
+              {restore()
+                ? "Restore image backup"
+                : kind() === "ui-ux"
+                  ? "New UI/UX project"
+                  : newTitles[kind()]}
+            </h2>
             <label>
               Name
               <input
@@ -789,26 +1104,11 @@ export function Design(
               />
             </label>
             <label>
-              Type
-              <select
-                aria-label="Project type"
-                value={kind()}
-                disabled={loading()}
-                onChange={(event) =>
-                  setKind(event.currentTarget.value as DesignProjectType)
-                }
-              >
-                <For
-                  each={Object.entries(designProjectTypes).filter(([value]) =>
-                    inSidebar(moduleForKind(value)),
-                  )}
-                >
-                  {([value, label]) => <option value={value}>{label}</option>}
-                </For>
-              </select>
-            </label>
-            <label>
-              Description
+              {kind() === "ui-ux"
+                ? "Project brief"
+                : kind() === "video"
+                  ? "Production notes"
+                  : "Description"}
               <textarea
                 aria-label="Project description"
                 maxLength={4000}
@@ -824,53 +1124,58 @@ export function Design(
               </p>
             </Show>
             <Show when={kind() === "images"}>
-              <details class="image-setup">
-                <summary>Canvas settings or restore a backup</summary>
-                <div>
+              <div class="image-setup">
+                <Show when={!restore()}>
+                  <div>
+                    <label>
+                      Width (px)
+                      <input
+                        name="width"
+                        type="number"
+                        min="1"
+                        max="16384"
+                        value={size().width}
+                      />
+                    </label>
+                    <label>
+                      Height (px)
+                      <input
+                        name="height"
+                        type="number"
+                        min="1"
+                        max="16384"
+                        value={size().height}
+                      />
+                    </label>
+                    <label>
+                      Background
+                      <select name="background">
+                        <option value="transparent">Transparent</option>
+                        <option value="white">White</option>
+                      </select>
+                    </label>
+                    <label>
+                      Color mode
+                      <select name="colorMode">
+                        <option value="rgb">RGB</option>
+                        <option value="cmyk">CMYK</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p>Paint layers support up to 32 million pixels.</p>
+                </Show>
+                <Show when={restore()}>
                   <label>
-                    Width (px)
+                    Restore editable backup
                     <input
-                      name="width"
-                      type="number"
-                      min="1"
-                      max="16384"
-                      value="1024"
+                      name="backup"
+                      required
+                      type="file"
+                      accept=".owimage"
                     />
                   </label>
-                  <label>
-                    Height (px)
-                    <input
-                      name="height"
-                      type="number"
-                      min="1"
-                      max="16384"
-                      value="768"
-                    />
-                  </label>
-                  <label>
-                    Background
-                    <select name="background">
-                      <option value="transparent">Transparent</option>
-                      <option value="white">White</option>
-                    </select>
-                  </label>
-                  <label>
-                    Color mode
-                    <select name="colorMode">
-                      <option value="rgb">RGB</option>
-                      <option value="cmyk">CMYK</option>
-                    </select>
-                  </label>
-                </div>
-                <p>
-                  Paint layers support up to 32 million pixels. A backup uses
-                  its own canvas settings.
-                </p>
-                <label>
-                  Restore editable backup
-                  <input name="backup" type="file" accept=".owimage" />
-                </label>
-              </details>
+                </Show>
+              </div>
             </Show>
             <div class="button-row">
               <button
@@ -886,7 +1191,11 @@ export function Design(
                 type="submit"
                 disabled={loading() || !name().trim()}
               >
-                {loading() ? "Creating..." : "Create project"}
+                {loading()
+                  ? "Creating..."
+                  : restore()
+                    ? "Restore backup"
+                    : "Create project"}
               </button>
             </div>
           </form>
@@ -911,8 +1220,8 @@ export function Design(
           >
             <h2 id="delete-design-title">Delete “{item.name}”?</h2>
             <p id="delete-design-description">
-              This permanently removes the saved design, its agent conversation,
-              and project-scoped memories. This cannot be undone.
+              This permanently removes the saved project, its agent
+              conversation, and project-scoped memories. This cannot be undone.
             </p>
             <Show when={deleteError()}>
               <p role="alert">{deleteError()}</p>

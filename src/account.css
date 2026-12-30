@@ -1,0 +1,146 @@
+.account-page {
+  display: flex;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: clamp(12px, 2vh, 32px);
+  background: var(--bg);
+}
+.ow-account {
+  margin: auto;
+  width: min(100%, 410px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: clamp(20px, 3vw, 32px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.ow-account .brand-lockup {
+  width: 124px;
+  height: auto;
+  margin: 0 0 6px;
+}
+.ow-account h1 {
+  margin: 0;
+  font-size: 23px;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+}
+.ow-account p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.ow-account label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.ow-account input {
+  min-width: 0;
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--sidebar);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+}
+.ow-account .guest-copy {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  line-height: 1.5;
+}
+.ow-account .guest-copy input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 4px 0 0;
+  padding: 0;
+}
+.ow-account .button {
+  justify-content: center;
+  min-height: 36px;
+  gap: 8px;
+}
+.ow-account [role="alert"] {
+  color: var(--pr-danger);
+}
+.ow-account .button-primary {
+  margin-top: 6px;
+}
+.account-lock,
+.account-guest {
+  font-size: 12px;
+  color: var(--muted);
+}
+.account-lock {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.account-guest {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  text-align: center;
+}
+.agent-sidebar-footer .ow-signin {
+  margin-left: auto;
+  color: var(--text);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.app-shell.unified-workspace > .workspace-rail .rail-account {
+  margin-top: auto;
+}
+.app-shell.unified-workspace > .workspace-rail .rail-account + .rail-settings {
+  margin-top: 0;
+}
+.app-shell.unified-workspace > .workspace-rail {
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+@media (max-width: 760px) {
+  .app-shell.unified-workspace > .workspace-rail .rail-account {
+    margin-bottom: 38px;
+  }
+}
+
+.account-expired .account-page {
+  height: 100%;
+  width: 100%;
+}
+
+.account-alternatives {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ow-account .account-alternatives button {
+  flex: auto;
+  padding-inline: 10px;
+  width: auto;
+}
+.account-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.account-divider::before,
+.account-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: var(--border);
+}
+.ow-account [role="status"] {
+  color: var(--text);
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--bg);
+}

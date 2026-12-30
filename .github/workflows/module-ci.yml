@@ -62,6 +62,18 @@ jobs:
           if ($env:MODULE -ne 'all') { throw 'Invalid module' }
           if ($env:HOST_REF -ne 'main' -and $env:HOST_REF -notmatch '^[0-9a-f]{40}$') { throw 'Host source must be main or an immutable commit' }
       # BEGIN host preflight
+      - name: Check protected native test identity before compilation
+        working-directory: ${{ github.workspace }}
+        env:
+          OMNIWRIGHT_QA_EMAIL: ${{ secrets.OMNIWRIGHT_QA_EMAIL }}
+          OMNIWRIGHT_QA_PASSWORD: ${{ secrets.OMNIWRIGHT_QA_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:OMNIWRIGHT_QA_EMAIL) -or [string]::IsNullOrWhiteSpace($env:OMNIWRIGHT_QA_PASSWORD)) {
+            throw 'Missing protected native QA credentials'
+          }
+          if ($env:OMNIWRIGHT_QA_EMAIL -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
+            throw 'Invalid native QA identity configuration'
+          }
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -195,6 +207,25 @@ jobs:
         with:
           path: Omniwright/node_modules
           key: ${{ steps.js-tree.outputs.cache-primary-key }}
+      - name: Require Windows publisher and updater configuration before compilation
+        env:
+          OMNIWRIGHT_CERT_THUMBPRINT: ${{ vars.OMNIWRIGHT_CERT_THUMBPRINT }}
+          OMNIWRIGHT_PUBLISHER_SUBJECT: ${{ vars.OMNIWRIGHT_PUBLISHER_SUBJECT }}
+          OMNIWRIGHT_UPDATER_PUBLIC_KEY_FILE: ${{ vars.OMNIWRIGHT_UPDATER_PUBLIC_KEY_FILE }}
+          OMNIWRIGHT_UPDATER_ENDPOINT: ${{ vars.OMNIWRIGHT_UPDATER_ENDPOINT }}
+          OMNIWRIGHT_TIMESTAMP_URL: ${{ vars.OMNIWRIGHT_TIMESTAMP_URL }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.OMNIWRIGHT_UPDATER_KEY_FILE }}
+        run: |
+          node scripts/build-signed.mjs --preflight
+          if ($LASTEXITCODE) { throw 'Signing configuration is incomplete' }
+          if (!(Test-Path -LiteralPath $env:TAURI_SIGNING_PRIVATE_KEY -PathType Leaf)) { throw 'Missing protected updater key file' }
+          $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$env:OMNIWRIGHT_CERT_THUMBPRINT"
+          if (!$cert.HasPrivateKey -or $cert.Subject -cne $env:OMNIWRIGHT_PUBLISHER_SUBJECT -or $cert.NotAfter -lt (Get-Date)) { throw 'Publisher certificate unavailable' }
+          foreach ($name in 'OMNIWRIGHT_CERT_THUMBPRINT','OMNIWRIGHT_PUBLISHER_SUBJECT','OMNIWRIGHT_UPDATER_PUBLIC_KEY_FILE','OMNIWRIGHT_UPDATER_ENDPOINT','OMNIWRIGHT_TIMESTAMP_URL') {
+            $value = [Environment]::GetEnvironmentVariable($name)
+            if ($value -match '[\r\n]') { throw 'Invalid signing configuration' }
+            "$name=$value" >> $env:GITHUB_ENV
+          }
       - name: Verify disposable Windows user and WebView2 before compilation
         if: runner.os == 'Windows'
         shell: powershell
@@ -239,7 +270,7 @@ jobs:
             azure-desktop-${{ runner.os }}-v2-
       - name: Clear previous installer outputs from the restored cache
         run: |
-          node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/bundle/{deb/*.deb,rpm/*.rpm,nsis/*.exe}')) fs.unlinkSync(file)"
+          node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/bundle/{deb/*.deb,rpm/*.rpm,nsis/*.exe,nsis/*.exe.sig}')) fs.unlinkSync(file)"
       - name: Fetch four portable plugins pinned by repositories.lock.json
         env:
           OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
@@ -274,12 +305,26 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot start ARM64 clang-cl' }
           "CC_aarch64_pc_windows_msvc=$clang" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           rustup target add aarch64-pc-windows-msvc
-      - name: Build the desktop installer with verified R2 packs
-        run: npm run desktop:build -- --config src-tauri/tauri.r2.conf.json
-      - name: Build ARM64 NSIS with the same verified plugins
-        run: npm run desktop:build:arm64
+      - name: Check independent updater verification with a disposable fixture
+        run: |
+          cargo build --locked --example verify-update
+          if ($LASTEXITCODE) { throw 'Updater verifier build failed' }
+          node --test scripts/verify-update.test.mjs
+      - name: Sign x64 and ARM64 NSIS with verified R2 packs
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.OMNIWRIGHT_UPDATER_KEY_FILE }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm run desktop:build:signed -- --prepared
+          if ($LASTEXITCODE) { throw 'x64 signing failed' }
+          npm run desktop:build:signed -- --prepared --arm64
+      - name: Verify both installers before launching them
+        run: node scripts/publish-modules.mjs --verify-windows
       - name: Verify Windows installation, update, native modules and removal
         if: runner.os == 'Windows'
+        env:
+          OMNIWRIGHT_QA_EMAIL: ${{ secrets.OMNIWRIGHT_QA_EMAIL }}
+          OMNIWRIGHT_QA_PASSWORD: ${{ secrets.OMNIWRIGHT_QA_PASSWORD }}
         shell: powershell
         run: ./scripts/verify-nsis-ci.ps1
       - name: Install native WebKit test driver
@@ -287,6 +332,9 @@ jobs:
         run: if (!(Get-Command tauri-driver -ErrorAction SilentlyContinue)) { cargo install tauri-driver --locked }
       - name: Verify optional modules in the release desktop
         if: runner.os == 'Linux'
+        env:
+          OMNIWRIGHT_QA_EMAIL: ${{ secrets.OMNIWRIGHT_QA_EMAIL }}
+          OMNIWRIGHT_QA_PASSWORD: ${{ secrets.OMNIWRIGHT_QA_PASSWORD }}
         run: dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download
       - name: Check package architectures and record exact installer hashes
         run: node scripts/verify-installers.mjs

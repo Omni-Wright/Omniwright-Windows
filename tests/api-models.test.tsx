@@ -2,11 +2,16 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { ApiModels, type ApiModelsConfig } from "../src/ui/api-models";
 const mocks = vi.hoisted(() => ({ call: vi.fn() }));
-vi.mock("../src/ui/api.ts", () => ({
-  ...mocks,
-  errorMessage: (error: unknown) =>
-    error instanceof Error ? error.message : String(error),
-}));
+vi.mock("../src/ui/api.ts", () =>
+  (() => {
+    const api = {
+      ...mocks,
+      errorMessage: (error: unknown) =>
+        error instanceof Error ? error.message : String(error),
+    };
+    return { ...api, ownerCall: () => api.call };
+  })(),
+);
 let saved: ApiModelsConfig;
 const initial = () => ({
   id: crypto.randomUUID(),

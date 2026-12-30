@@ -36,7 +36,20 @@ function ProviderLogo(props: { provider: string }) {
     />
   );
 }
+const providerFilters = [
+  ["openai", "OpenAI Codex"],
+  ["claude", "Claude Code"],
+  ["google", "Antigravity"],
+] as const;
+const memberFilters = [
+  ...providerFilters,
+  ["api", "API models"],
+  ["orchestrator", "Orchestrators"],
+] as const;
+
 export function ModelPicker(props: {
+  guest?: boolean;
+  storageKey?: string;
   accounts: ProviderAccount[];
   value: ModelChoice | null;
   effort: string | null;
@@ -56,7 +69,11 @@ export function ModelPicker(props: {
     width: 620,
     maxHeight: 420,
   });
-  const [favorites, setFavorites] = createSignal<string[]>(loadFavorites());
+  const favoritesKey =
+    "prompt-router-model-favorites:" + (props.storageKey ?? "guest");
+  const [favorites, setFavorites] = createSignal<string[]>(
+    loadFavorites(favoritesKey),
+  );
   let trigger: HTMLButtonElement | undefined,
     popup: HTMLDivElement | undefined,
     search: HTMLInputElement | undefined;
@@ -89,7 +106,16 @@ export function ModelPicker(props: {
       : null;
   const entries = createMemo(() =>
     props.accounts
-      .filter((account) => account.signedIn)
+      .filter(
+        (account) =>
+          account.signedIn &&
+          (!props.guest ||
+            (account.id === "default" &&
+              account.status.eligible &&
+              providerFilters.some(
+                ([provider]) => provider === account.provider,
+              ))),
+      )
       .flatMap((account) =>
         modelOptions(account.provider, account.connection.models).map(
           (option) => ({
@@ -109,7 +135,7 @@ export function ModelPicker(props: {
   const activeFilter = createMemo(
     () =>
       filter() ||
-      ["openai", "claude", "google", "api", "orchestrator"].find((provider) =>
+      memberFilters.map(([provider]) => provider).find((provider) =>
         entries().some((entry) => entry.provider === provider),
       ) ||
       "openai",
@@ -178,10 +204,7 @@ export function ModelPicker(props: {
         : [...favorites(), key].slice(-200);
     setFavorites(next);
     try {
-      localStorage.setItem(
-        "prompt-router-model-favorites",
-        JSON.stringify(next),
-      );
+      localStorage.setItem(favoritesKey, JSON.stringify(next));
     } catch {}
   }
   createEffect(() => {
@@ -329,11 +352,7 @@ export function ModelPicker(props: {
                 <For
                   each={[
                     ["favorites", "Favorites"],
-                    ["openai", "OpenAI Codex"],
-                    ["claude", "Claude Code"],
-                    ["google", "Antigravity"],
-                    ["api", "API models"],
-                    ["orchestrator", "Orchestrators"],
+                    ...(props.guest ? providerFilters : memberFilters),
                   ]}
                 >
                   {([value, label]) => (
@@ -548,11 +567,9 @@ export function ModelPicker(props: {
     </>
   );
 }
-function loadFavorites(): string[] {
+function loadFavorites(key: string): string[] {
   try {
-    const values = JSON.parse(
-      localStorage.getItem("prompt-router-model-favorites") || "[]",
-    );
+    const values = JSON.parse(localStorage.getItem(key) || "[]");
     return Array.isArray(values)
       ? values
           .filter((value) => typeof value === "string" && value.length < 300)

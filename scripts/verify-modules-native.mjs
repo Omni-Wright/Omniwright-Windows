@@ -1,8 +1,14 @@
-// Production asset protocol, one isolated QA profile. No remote credentials or provider requests.
+import {
+  signInForNativeCheck,
+  signOutForNativeCheck,
+  superviseNative,
+  nativeDataHome,
+} from "./qa-account.mjs";
+// Production asset protocol, one isolated QA profile. Disposable Omniwright login, no provider requests.
 import { chromium, expect } from "@playwright/test";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { verifyPluginFixture } from "./verify-plugin-fixture.mjs";
-import { randomUUID } from "node:crypto";
 import {
   readFileSync,
   writeFileSync,
@@ -20,9 +26,38 @@ assert.equal(
   false,
   "Build the host and its optional plugin archives first",
 );
-const artifact = resolve("artifacts/module-native");
+const qualifyEditors = process.argv.includes("--qualify-editors");
+if (qualifyEditors) {
+  assert(
+    process.argv.includes("--installed") &&
+      process.argv.includes("--live-download"),
+    "Editor qualification requires an installed desktop and pinned downloads",
+  );
+  assert.equal(
+    catalog.host,
+    JSON.parse(readFileSync("package.json", "utf8")).version,
+  );
+  assert.equal(
+    catalog.target,
+    (process.platform === "linux" ? "linux-" : "windows-") + process.arch,
+  );
+}
+const expectedSessions = qualifyEditors ? 4 : 3;
+const artifact = resolve(
+  qualifyEditors ? "artifacts/editor-qualification" : "artifacts/module-native",
+);
 mkdirSync(artifact, { recursive: true });
 rmSync(join(artifact, "result.json"), { force: true });
+if (!process.send) {
+  const profile = await superviseNative(process.argv[1], process.argv.slice(2));
+  const result = join(artifact, "result.json");
+  const report = JSON.parse(readFileSync(result, "utf8"));
+  assert.equal(report.profile, profile);
+  assert.equal(report.cleanup.revokedSessions, expectedSessions);
+  report.cleanup.profileRemoved = true;
+  writeFileSync(result, JSON.stringify(report, null, 2));
+  process.exit(0);
+}
 const linux = process.platform === "linux";
 const binary = resolve(
   linux
@@ -33,11 +68,38 @@ const binary = resolve(
         ? "src-tauri/target/x86_64-pc-windows-msvc/release/omniwright.exe"
         : "src-tauri/target/debug/omniwright.exe",
 );
-const profile = "module-qa-" + randomUUID(),
+const binaryDigest = () =>
+  createHash("sha256").update(readFileSync(binary)).digest("hex");
+const beforeLaunch = qualifyEditors ? binaryDigest() : undefined;
+const profile = process.env.OMNIWRIGHT_QA_PROFILE,
   port = 9397,
   errors = [];
-let child, browser, page;
+const qaIdentity = {
+  email: process.env.OMNIWRIGHT_QA_EMAIL,
+  password: process.env.OMNIWRIGHT_QA_PASSWORD,
+};
+delete process.env.OMNIWRIGHT_QA_EMAIL;
+delete process.env.OMNIWRIGHT_QA_PASSWORD;
+delete process.env.OMNIWRIGHT_QA_PROFILE;
+let child,
+  browser,
+  page,
+  pendingLogin,
+  signedIn = false;
+let revokedSessions = 0;
+const base = nativeDataHome();
+assert(
+  qaIdentity.email && qaIdentity.password,
+  "Missing protected native QA credentials",
+);
+let failureStage = "profile creation";
+let cancelled = false,
+  stopping;
+assert.match(profile, /^module-qa-[a-f0-9-]{36}$/);
 async function start() {
+  if (cancelled) throw Error("QA cancelled");
+  stopping = undefined;
+  failureStage = "desktop launch";
   if (linux) {
     const { openWebKit } = await import("./webkit-native.mjs");
     page = await openWebKit(binary, profile, errors);
@@ -45,7 +107,7 @@ async function start() {
   } else {
     const installed = process.argv.includes("--installed");
     const userData = installed
-      ? join(process.env.RUNNER_TEMP, profile + "-webview")
+      ? join(base, "com.promptrouter.desktop", "profiles", profile, "webview")
       : undefined;
     if (installed) mkdirSync(userData, { recursive: true });
     child = spawn(binary, [], {
@@ -109,13 +171,76 @@ async function start() {
   await page
     .getByRole("button", { name: /Hide sidebar|Show sidebar/ })
     .waitFor();
-  return page.evaluate(async () => ({
-    path: (await window.__TAURI_INTERNALS__.invoke("data_info")).path,
-    modules: await window.__TAURI_INTERNALS__.invoke("desktop_modules"),
-  }));
+  failureStage = "wrong profile or existing session";
+  const info = await page.evaluate(() =>
+    window.__TAURI_INTERNALS__.invoke("data_info"),
+  );
+  assert(
+    resolve(info.path, "../../..") ===
+      resolve(base, "com.promptrouter.desktop", "profiles", profile),
+    "Unexpected native QA profile",
+  );
+  assert(
+    (await page.evaluate(() =>
+      window.__TAURI_INTERNALS__.invoke("auth_status"),
+    )) === null,
+    "Expected a fresh guest profile before QA login",
+  );
+  if (cancelled) throw Error("QA cancelled");
+  failureStage = "verified sign-in";
+  pendingLogin = signInForNativeCheck(page, profile, qaIdentity);
+  await pendingLogin;
+  signedIn = true;
+  failureStage = "module checks";
+  return page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return {
+      path: (await qaInvoke("data_info")).path,
+      modules: await qaInvoke("desktop_modules"),
+    };
+  });
 }
-async function stop() {
-  await browser?.close();
+function stop() {
+  return (stopping ??= stopOnce());
+}
+async function stopOnce() {
+  try {
+    if (pendingLogin) {
+      failureStage = "session revocation";
+      const revoked = await signOutForNativeCheck(
+        page,
+        profile,
+        qaIdentity.email,
+        pendingLogin,
+      );
+      assert(!signedIn || revoked, "Missing QA session at logout");
+      if (revoked) revokedSessions++;
+    }
+  } finally {
+    signedIn = false;
+    pendingLogin = undefined;
+    try {
+      await browser?.close();
+    } finally {
+      page = browser = undefined;
+      await stopProcess();
+    }
+  }
+}
+async function stopProcess() {
   browser = undefined;
   if (linux) return;
   if (child && child.exitCode === null) {
@@ -138,6 +263,23 @@ async function stop() {
     )
     .toBe(true);
 }
+async function cancel() {
+  if (cancelled) return;
+  cancelled = true;
+  process.exitCode = 1;
+  try {
+    await stop();
+  } catch {
+    console.error("QA cancellation could not confirm all revocations.");
+  } finally {
+    console.error("Native test cancelled", {
+      revokedSessions,
+    });
+    process.exit(1);
+  }
+}
+process.once("SIGINT", cancel);
+process.once("SIGTERM", cancel);
 try {
   const first = await start();
   console.log("Opened production base desktop");
@@ -146,7 +288,7 @@ try {
   const code = catalog.modules.find((m) => m.id === "code").listing;
   const codeLink = () =>
     page.getByRole("link", { name: code.name, exact: true });
-  for (const name of [code.name, "Design"])
+  for (const name of [code.name, "UI/UX", "Images", "Video"])
     assert.equal(
       await page.getByRole("link", { name, exact: true }).count(),
       0,
@@ -178,9 +320,23 @@ try {
     );
   }
   await page.locator("details.plugin-local > summary").click();
-  const hardware = await page.evaluate(() =>
-    window.__TAURI_INTERNALS__.invoke("plugin_hardware"),
-  );
+  const hardware = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("plugin_hardware");
+  });
   assert.equal(hardware.os, linux ? "linux" : "windows");
   assert(hardware.workers > 0 && hardware.totalMiB > 0);
   await page.evaluate(
@@ -230,7 +386,7 @@ try {
   console.log("Verified native hardware API and local extension lifecycle");
   await page.screenshot({ path: join(artifact, "base-desktop.png") });
   const liveDownload = process.argv.includes("--live-download");
-  if (liveDownload) {
+  async function installModules() {
     for (const module of catalog.modules) {
       const heading = module.listing.name;
       // The native install may finish before the UI unlocks the next action.
@@ -258,10 +414,24 @@ try {
         .poll(
           async () =>
             page.evaluate(async (id) => {
+              const qaInvoke = async (command, args) => {
+                const runtime = window.__TAURI_INTERNALS__;
+                if (
+                  command === "data_info" ||
+                  command === "auth_status" ||
+                  command.startsWith("plugin:")
+                )
+                  return runtime.invoke(command, args);
+                const info = await runtime.invoke("data_info");
+                return runtime.invoke(command, {
+                  ...args,
+                  _ownerGeneration: info.ownerGeneration,
+                });
+              };
+
               const error = document.querySelector('[role="alert"]');
               if (error) throw Error(error.textContent);
-              const rows =
-                await window.__TAURI_INTERNALS__.invoke("desktop_modules");
+              const rows = await qaInvoke("desktop_modules");
               return rows.find((r) => r.id === id)?.installed;
             }, module.id),
           { timeout: 180000 },
@@ -270,17 +440,31 @@ try {
       console.log("Verified native download", module.id, module.sha256);
     }
   }
+  if (liveDownload) await installModules();
   await stop();
-  const root = join(dirname(first.path), "modules", catalog.build);
+  const root = join(dirname(first.path), "..", "..", "modules", catalog.build);
   verifyPluginFixture(root, catalog, liveDownload);
   const second = await start();
   console.log("Opened desktop with verified packs");
   if (liveDownload) {
     for (const m of catalog.modules) {
-      const offered = await page.evaluate(
-        (id) => window.__TAURI_INTERNALS__.invoke("module_check", { id }),
-        m.id,
-      );
+      const offered = await page.evaluate(async (id) => {
+        const qaInvoke = async (command, args) => {
+          const runtime = window.__TAURI_INTERNALS__;
+          if (
+            command === "data_info" ||
+            command === "auth_status" ||
+            command.startsWith("plugin:")
+          )
+            return runtime.invoke(command, args);
+          const info = await runtime.invoke("data_info");
+          return runtime.invoke(command, {
+            ...args,
+            _ownerGeneration: info.ownerGeneration,
+          });
+        };
+        return qaInvoke("module_check", { id });
+      }, m.id);
       if (offered) {
         assert.equal(offered.id, m.id);
         assert.match(offered.sha256, /^[a-f0-9]{64}$/);
@@ -336,10 +520,25 @@ try {
   await page.screenshot({ path: join(artifact, "installed-code.png") });
   const projects = await page.evaluate(
     async (kinds) => {
+      const qaInvoke = async (command, args) => {
+        const runtime = window.__TAURI_INTERNALS__;
+        if (
+          command === "data_info" ||
+          command === "auth_status" ||
+          command.startsWith("plugin:")
+        )
+          return runtime.invoke(command, args);
+        const info = await runtime.invoke("data_info");
+        return runtime.invoke(command, {
+          ...args,
+          _ownerGeneration: info.ownerGeneration,
+        });
+      };
+
       const items = [];
       for (const kind of kinds)
         items.push(
-          await window.__TAURI_INTERNALS__.invoke("create_design_project", {
+          await qaInvoke("create_design_project", {
             name: "Plugin " + kind,
             description: "Isolated module QA",
             kind,
@@ -349,103 +548,204 @@ try {
     },
     ["ui-ux", "images", "video"],
   );
-  await page
-    .getByRole("navigation", { name: "Workspace" })
-    .getByRole("link", { name: "Design", exact: true })
-    .click();
-  for (const project of projects) {
-    console.log("Opening native editor", project.kind);
-    await page
-      .getByRole("button", { name: "Open " + project.name, exact: true })
-      .click();
-    await expect
-      .poll(
-        () =>
-          page
-            .locator(
-              '.design-studio-surface[data-project-ready="' + project.id + '"]',
-            )
-            .count(),
-        { timeout: 90000 },
-      )
-      .toBe(1);
-    if (linux) {
-      assert(
-        await page.evaluate(() => {
-          function bounded(doc) {
-            return (
-              [...doc.querySelectorAll("canvas")].every(
-                (el) => el.width < 6000 && el.height < 6000,
-              ) &&
-              [...doc.querySelectorAll("iframe")].every(
-                (frame) =>
-                  frame.contentDocument && bounded(frame.contentDocument),
+  async function reopenEditors() {
+    for (const project of projects) {
+      const [name, title] = {
+        "ui-ux": ["UI/UX", "UI/UX projects"],
+        images: ["Images", "Image gallery"],
+        video: ["Video", "Video timelines"],
+      }[project.kind];
+      await page
+        .getByRole("navigation", { name: "Workspace" })
+        .getByRole("link", { name, exact: true })
+        .click();
+      for (const other of projects.filter(
+        (item) => item.kind !== project.kind,
+      )) {
+        await expect(
+          page.getByRole("button", { name: "Open " + other.name, exact: true }),
+        ).toHaveCount(0);
+      }
+      console.log("Opening native editor", project.kind);
+      await page
+        .getByRole("button", { name: "Open " + project.name, exact: true })
+        .click();
+      await expect
+        .poll(
+          () =>
+            page
+              .locator(
+                '.design-studio-surface[data-project-ready="' +
+                  project.id +
+                  '"]',
               )
+              .count(),
+          { timeout: 90000 },
+        )
+        .toBe(1);
+      if (linux) {
+        assert(
+          await page.evaluate(() => {
+            function bounded(doc) {
+              return (
+                [...doc.querySelectorAll("canvas")].every(
+                  (el) => el.width < 6000 && el.height < 6000,
+                ) &&
+                [...doc.querySelectorAll("iframe")].every(
+                  (frame) =>
+                    frame.contentDocument && bounded(frame.contentDocument),
+                )
+              );
+            }
+            return bounded(document);
+          }),
+          "Editor canvas must remain bounded to the viewport",
+        );
+      } else
+        for (const frame of page.frames())
+          for (const canvas of await frame.locator("canvas").all())
+            assert(
+              await canvas.evaluate(
+                (element) => element.width < 6000 && element.height < 6000,
+              ),
+              "Editor canvas must remain bounded to the viewport",
             );
-          }
-          return bounded(document);
-        }),
-        "Editor canvas must remain bounded to the viewport",
-      );
-    } else
-      for (const frame of page.frames())
-        for (const canvas of await frame.locator("canvas").all())
-          assert(
-            await canvas.evaluate(
-              (element) => element.width < 6000 && element.height < 6000,
-            ),
-            "Editor canvas must remain bounded to the viewport",
-          );
-    await page.screenshot({
-      path: join(artifact, "installed-" + project.kind + ".png"),
-    });
-    console.log("Opened native editor", project.kind);
-    await page
-      .getByRole("button", { name: "Back to design projects", exact: true })
-      .click();
+      await page.screenshot({
+        path: join(artifact, "installed-" + project.kind + ".png"),
+      });
+      console.log("Opened native editor", project.kind);
+      await page
+        .getByRole("button", { name: "Back to " + title, exact: true })
+        .click();
+    }
   }
+  await reopenEditors();
   // Only module assets are scheduled for deletion; the session and its storage remain native.
-  const kept = await page.evaluate(async () => {
-    const invoke = window.__TAURI_INTERNALS__.invoke;
+  const removed = qualifyEditors ? catalog.modules.map((m) => m.id) : ["code"];
+  const kept = await page.evaluate(async (ids) => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+
+    const invoke = qaInvoke;
     const conversation = await invoke("create_conversation", {
       title: "Plugin removal keeps this chat",
       workspace: "chat",
       projectRoot: null,
     });
-    await invoke("module_remove", { id: "code" });
+    for (const id of ids) await invoke("module_remove", { id });
     return conversation.id;
+  }, removed);
+  const pending = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("desktop_modules");
   });
-  const pending = await page.evaluate(() =>
-    window.__TAURI_INTERNALS__.invoke("desktop_modules"),
-  );
-  assert(pending.find((row) => row.id === "code").available);
-  assert(pending.find((row) => row.id === "code").pendingRestart);
+  for (const id of removed) {
+    const row = pending.find((item) => item.id === id);
+    assert(row.available && row.pendingRestart && !row.installed);
+  }
   await stop();
   const third = await start();
-  assert(!third.modules.find((row) => row.id === "code").available);
+  for (const row of third.modules) {
+    assert.equal(row.available, !removed.includes(row.id));
+    assert.equal(row.installed, row.available);
+    assert(!row.pendingRestart);
+  }
   assert.equal(await codeLink().count(), 0);
-  assert(
-    third.modules
-      .filter((row) => row.id !== "code")
-      .every((row) => row.available),
-  );
-  const stored = await page.evaluate(
-    (id) => window.__TAURI_INTERNALS__.invoke("get_conversation", { id }),
-    kept,
-  );
+  const stored = await page.evaluate(async (id) => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("get_conversation", { id });
+  }, kept);
   assert.equal(stored.title, "Plugin removal keeps this chat");
-  assert(!existsSync(join(root, "code")));
+  for (const id of removed) assert(!existsSync(join(root, id)));
+  if (qualifyEditors) {
+    await page.getByRole("link", { name: "Plugins", exact: true }).click();
+    await installModules();
+    await stop();
+    verifyPluginFixture(root, catalog, true);
+    const fourth = await start();
+    assert(
+      fourth.modules.every(
+        (row) => row.available && row.installed && !row.pendingRestart,
+      ),
+    );
+    await codeLink().click();
+    await page
+      .getByRole("button", { name: "Open folder", exact: true })
+      .waitFor();
+    await reopenEditors();
+  }
   await stop();
-  assert.deepEqual(errors, []);
+  assert(
+    !cancelled && errors.length === 0,
+    "Native view interrupted or reported an error",
+  );
+  assert.equal(
+    revokedSessions,
+    expectedSessions,
+    "Expected logout after every native phase",
+  );
+  if (qualifyEditors)
+    assert.equal(binaryDigest(), beforeLaunch, "Test executable changed");
   writeFileSync(
     join(artifact, "result.json"),
     JSON.stringify(
       {
         profile,
+        cleanup: { revokedSessions, profileRemoved: false },
         graphics: process.argv.includes("--software-gpu")
           ? "software"
           : "default",
         editorOrder: projects.map((project) => project.kind),
+        removed,
+        reinstalled: qualifyEditors,
+        ...(qualifyEditors
+          ? {
+              host: catalog.host,
+              target: catalog.target,
+              installedBinary: beforeLaunch,
+            }
+          : {}),
+        reopenedAfterReinstall: qualifyEditors
+          ? projects.map((project) => project.kind)
+          : [],
         build: catalog.build,
         passed: true,
         assetChecks: status,
@@ -468,39 +768,22 @@ try {
   console.log(
     "PASS optional base desktop, installed asset protocol, native Code workspace and safe removal",
   );
-} catch (error) {
-  if (page) {
-    console.log(
-      await page
-        .evaluate(() => ({
-          secure: isSecureContext,
-          visibility: document.visibilityState,
-          gpu: !!navigator.gpu,
-          canvases: Array.from(document.querySelectorAll("canvas")).map(
-            (canvas) => ({
-              connected: canvas.isConnected,
-              width: canvas.width,
-              height: canvas.height,
-              rect: canvas.getBoundingClientRect().toJSON(),
-            }),
-          ),
-        }))
-        .catch(() => ({})),
-    );
-    console.log(
-      (
-        await page
-          .locator("body")
-          .innerText()
-          .catch(() => "")
-      ).slice(0, 2500),
-    );
-    await page
-      .screenshot({ path: join(artifact, "failure.png") })
-      .catch(() => {});
-  }
-  console.log(errors);
-  throw error;
+} catch {
+  console.error("Native module verification failed", {
+    failureStage,
+    errors: errors.length,
+    revokedSessions,
+  });
+  throw Error(
+    "Native module verification failed. No page contents were retained.",
+  );
 } finally {
-  await stop();
+  try {
+    await stop();
+  } finally {
+    qaIdentity.email = qaIdentity.password = undefined;
+    console.log("Native QA cleanup", {
+      revokedSessions,
+    });
+  }
 }

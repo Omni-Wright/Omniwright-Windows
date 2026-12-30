@@ -7,7 +7,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{OnceLock, RwLock},
 };
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,11 +42,32 @@ struct Manifest {
 }
 pub struct RuntimeLayout {
     root: PathBuf,
-    data: PathBuf,
+    data: RwLock<PathBuf>,
     providers: Vec<RuntimePackage>,
 }
 static MANAGED: OnceLock<RuntimeLayout> = OnceLock::new();
+
+pub(crate) fn activate_owner(directory: &Path) -> Result<()> {
+    if let Some(layout) = MANAGED.get() {
+        layout.set_home(directory.join("providers"))?;
+    }
+    Ok(())
+}
+
 impl RuntimeLayout {
+    pub(crate) fn home(&self) -> PathBuf {
+        crate::providers::accounts::provider_home()
+            .unwrap_or_else(|| self.data.read().unwrap_or_else(|e| e.into_inner()).clone())
+    }
+
+    fn set_home(&self, data: PathBuf) -> Result<()> {
+        fs::create_dir_all(&data)?;
+        *self
+            .data
+            .write()
+            .map_err(|_| AppError::new("RUNTIME_STATE", "Provider storage unavailable."))? = data;
+        Ok(())
+    }
     pub fn load(root: PathBuf, data: PathBuf) -> Result<Self> {
         if !root.is_absolute() || !data.is_absolute() {
             return Err(AppError::new(
@@ -97,7 +118,7 @@ impl RuntimeLayout {
         }
         Ok(Self {
             root,
-            data,
+            data: RwLock::new(data),
             providers: manifest.providers,
         })
     }
@@ -119,7 +140,7 @@ impl RuntimeLayout {
         self.root.join(&provider.id).join(&provider.version)
     }
     pub fn profile(&self, id: &str) -> PathBuf {
-        let base = self.data.join(match id {
+        let base = self.home().join(match id {
             "openai" => "codex",
             "google" => "antigravity",
             "claude" => "claude",
@@ -132,7 +153,7 @@ impl RuntimeLayout {
     }
     fn prepare(&self) -> Result<()> {
         fs::create_dir_all(&self.root)?;
-        fs::create_dir_all(&self.data)?;
+        fs::create_dir_all(self.home())?;
         for id in ["openai", "google", "claude"] {
             if self.binary(id).is_some() {
                 self.prepare_provider(id)?;
@@ -695,6 +716,6 @@ mod tests {
             r#"{"schemaVersion":1,"platform":"windows-x64","providers":[]}"#,
         )
         .unwrap();
-        assert!(RuntimeLayout::load(layout.root, layout.data).is_err());
+        assert!(RuntimeLayout::load(layout.root, layout.data.into_inner().unwrap()).is_err());
     }
 }

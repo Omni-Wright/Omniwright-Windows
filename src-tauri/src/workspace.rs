@@ -8,17 +8,21 @@ use std::{
 };
 use tauri_plugin_dialog::DialogExt;
 
-static ROOT: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+struct SelectedRoot {
+    path: PathBuf,
+    generation: String,
+}
+static ROOT: OnceLock<Mutex<Option<SelectedRoot>>> = OnceLock::new();
 #[tauri::command]
 pub async fn code_agent_state(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<router_core::core::code_agent::CodeState> {
     router_core::core::code_agent::state(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_agent_share(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     path: String,
 ) -> Result<router_core::core::code_agent::CodeState> {
@@ -27,7 +31,7 @@ pub async fn code_agent_share(
 }
 #[tauri::command]
 pub async fn code_agent_apply(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     path: String,
 ) -> Result<router_core::core::code_agent::CodeState> {
@@ -36,7 +40,7 @@ pub async fn code_agent_apply(
 }
 #[tauri::command]
 pub async fn code_agent_discard(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<router_core::core::code_agent::CodeState> {
     let _guard = state.reserve_metadata()?;
@@ -50,27 +54,35 @@ pub(crate) fn reset_root() {
         *root = None;
     }
 }
-fn root() -> Result<PathBuf> {
-    ROOT.get_or_init(Default::default)
+fn select_root(db: &crate::database::Database, path: PathBuf) -> Result<()> {
+    let mut selected = ROOT.get_or_init(Default::default)
         .lock()
-        .map_err(|_| fail("Workspace is unavailable."))?
-        .clone()
-        .ok_or_else(|| fail("Open a project folder first."))
+        .map_err(|_| fail("Workspace is unavailable."))?;
+    *selected = Some(SelectedRoot { path, generation: db.generation()? });
+    Ok(())
 }
-fn bound_root(expected: &str) -> Result<PathBuf> {
-    let base = root()?;
-    if base.to_string_lossy() != expected {
+fn with_root<T>(
+    db: &crate::database::Database,
+    expected: &str,
+    work: impl FnOnce(&PathBuf) -> Result<T>,
+) -> Result<T> {
+    let selected = ROOT.get_or_init(Default::default)
+        .lock()
+        .map_err(|_| fail("Workspace is unavailable."))?;
+    let generation = db.generation()?;
+    let root = selected.as_ref().ok_or_else(|| fail("Open a project folder first."))?;
+    if root.generation != generation || root.path.to_string_lossy() != expected {
         return Err(fail("The selected project changed. Reopen the intended folder before reading or saving files."));
     }
-    Ok(base)
+    work(&root.path)
 }
-pub(crate) fn check_root(expected: &str) -> Result<()> {
-    bound_root(expected).map(|_| ())
+pub(crate) fn check_root(db: &crate::database::Database, expected: &str) -> Result<()> {
+    with_root(db, expected, |_| Ok(()))
 }
 #[tauri::command]
 pub async fn code_workspace_open(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<Option<CodeProject>> {
     let chosen =
         tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
@@ -91,18 +103,36 @@ pub async fn code_workspace_open(
         .create_scoped_conversation(None, "code", Some(base.to_string_lossy().into_owned()))
         .await?;
     result.conversation_id = Some(conversation.id);
-    *ROOT
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(|_| fail("Workspace is unavailable."))? = Some(base);
+    select_root(&state.db, base)?;
     Ok(Some(result))
 }
 #[tauri::command]
 pub async fn code_workspace_restore(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    app: tauri::AppHandle,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Option<CodeProject>> {
     let _guard = state.reserve_metadata()?;
+    if crate::database::backup::pending_code_root(&state.db, &conversation_id)
+        .await?
+        .is_some()
+    {
+        let chosen = tauri::async_runtime::spawn_blocking(move || {
+            app.dialog()
+                .file()
+                .set_title("Restored project: choose its original folder to approve local access")
+                .blocking_pick_folder()
+        })
+        .await
+        .map_err(|_| fail("Folder picker could not open."))?;
+        let Some(chosen) = chosen else {
+            return Ok(None);
+        };
+        let chosen = chosen
+            .into_path()
+            .map_err(|_| fail("Choose a local project folder."))?;
+        crate::database::backup::confirm_code_root(&state.db, &conversation_id, &chosen).await?;
+    }
     let scope = state.db.conversation_context(&conversation_id).await?;
     if scope.workspace != "code" {
         return Err(fail("This conversation does not belong to Code."));
@@ -118,15 +148,12 @@ pub async fn code_workspace_restore(
     }
     let mut result = list(&base)?;
     result.conversation_id = Some(conversation_id);
-    *ROOT
-        .get_or_init(Default::default)
-        .lock()
-        .map_err(|_| fail("Workspace is unavailable."))? = Some(base);
+    select_root(&state.db, base)?;
     Ok(Some(result))
 }
 #[tauri::command]
 pub async fn code_workspace_files(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     expected_root: String,
 ) -> Result<CodeProject> {
@@ -134,11 +161,11 @@ pub async fn code_workspace_files(
         .db
         .check_workspace(&conversation_id, Some("code"), Some(&expected_root))
         .await?;
-    list(&bound_root(&expected_root)?)
+    with_root(&state.db, &expected_root, |base| list(base))
 }
 #[tauri::command]
 pub async fn code_workspace_read(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     path: String,
     expected_root: String,
@@ -147,12 +174,105 @@ pub async fn code_workspace_read(
         .db
         .check_workspace(&conversation_id, Some("code"), Some(&expected_root))
         .await?;
-    router_core::core::code_files::read(&bound_root(&expected_root)?, &path)
+    with_root(&state.db, &expected_root, |base| router_core::core::code_files::read(base, &path))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ImageCopy {
+    project: String,
+    revision: i64,
+    source_digest: String,
+    digest: String,
+    data: String,
+}
+
+fn checked_png(image: &ImageCopy) -> Result<Vec<u8>> {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    const LIMIT: usize = 16 * 1024 * 1024;
+    if image.data.len() > LIMIT.div_ceil(3) * 4 {
+        return Err(fail("Choose a PNG up to 16 MB."));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&image.data)
+        .map_err(|_| fail("The shared image is unreadable."))?;
+    if bytes.len() < 33 || bytes.len() > LIMIT
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+        || format!("{:x}", Sha256::digest(&bytes)) != image.digest
+    {
+        return Err(fail("The shared PNG no longer matches the selected file."));
+    }
+    Ok(bytes)
+}
+
+fn checked_source(project: &crate::database::designs::DesignProject, image: &ImageCopy) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let studio = &project.document["studio"];
+    if project.info.kind != "images" || project.revision != image.revision
+        || studio["engine"] != "images"
+        || !studio["data"].as_str().is_some_and(|data| {
+            !data.is_empty() && format!("{:x}", Sha256::digest(data.as_bytes())) == image.source_digest
+        })
+    {
+        return Err(fail("The saved image changed. Share its current revision again."));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn code_workspace_import_png(
+    app: tauri::AppHandle,
+    state: crate::owner_state::OwnerState,
+    conversation_id: String,
+    expected_root: String,
+    image: ImageCopy,
+) -> Result<Option<String>> {
+    if !state.db.has_access() {
+        return Err(fail("Sign in to Omniwright to use this feature."));
+    }
+    state.db.check_workspace(&conversation_id, Some("code"), Some(&expected_root)).await?;
+    let base = with_root(&state.db, &expected_root, |base| Ok(base.clone()))?;
+    let bytes = checked_png(&image)?;
+    let project = state.db.design_project(image.project.clone()).await?;
+    checked_source(&project, &image)?;
+    let name = format!("image-{}.png", &image.digest[..16]);
+    let target = base.join(&name);
+    if target.try_exists().map_err(|_| fail("Check access to the project folder."))? {
+        return Err(fail("The file already exists. No files were replaced."));
+    }
+    let started = std::time::Instant::now();
+    let (send, answer) = tokio::sync::oneshot::channel();
+    app.dialog().message(format!(
+        "Copy the PNG from {} (revision {}) to {}? This creates one file and never replaces an existing file.",
+        project.info.name, project.revision, target.display()
+    )).title("Copy image to Code")
+        .buttons(tauri_plugin_dialog::MessageDialogButtons::OkCancel)
+        .show(move |approved| { let _ = send.send(approved); });
+    if !answer.await.unwrap_or(false) {
+        return Ok(None);
+    }
+    if started.elapsed() >= std::time::Duration::from_secs(300) {
+        return Err(fail("Approval expired. Review the image again."));
+    }
+    let _guard = state.reserve()?;
+    state.db.check_workspace(&conversation_id, Some("code"), Some(&expected_root)).await?;
+    let db = state.db.clone();
+    state.db.with_design_project(image.project.clone(), move |saved| {
+        checked_source(&saved, &image)?;
+        with_root(&db, &expected_root, |selected| {
+            if selected != &base || base.canonicalize().ok().as_ref() != Some(&base) {
+                return Err(fail("The selected Code project changed."));
+            }
+            crate::documents::save_bytes(&target, "png", &bytes).map_err(fail)?;
+            Ok(Some(name))
+        })
+    }).await
 }
 
 #[tauri::command]
 pub async fn code_workspace_save(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     path: String,
     content: String,
     expected_hash: Option<String>,
@@ -187,8 +307,9 @@ pub async fn code_workspace_save(
             return Err(fail("The file proposal is not part of this conversation."));
         }
     }
-    let base = bound_root(&expected_root)?;
-    let file = save(&base, path, content, expected_hash)?;
+    let (file, base) = with_root(&state.db, &expected_root, |base| {
+        Ok((save(base, path, content, expected_hash)?, base.clone()))
+    })?;
     if let (Some(conversation), Some(message)) = (conversation_id, message_id) {
         state.db.record_file_saved(&conversation,&message,base.join(&file.path).to_string_lossy().into_owned(),file.hash.clone().unwrap_or_default()).await
             .map_err(|_| fail("The file was saved, but its task record could not be written. Reopen the file before retrying."))?;
@@ -198,6 +319,34 @@ pub async fn code_workspace_save(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn code_png_requires_matching_bytes_and_saved_revision() {
+        use base64::Engine;
+        use sha2::{Digest, Sha256};
+        let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+        let mut image = super::ImageCopy {
+            project: "image".into(),
+            revision: 3,
+            source_digest: format!("{:x}", Sha256::digest(b"saved")),
+            digest: format!("{:x}", Sha256::digest(&bytes)),
+            data: data.into(),
+        };
+        let project = serde_json::from_value(serde_json::json!({
+            "id":"image","name":"test","description":"","kind":"images","updatedAt":"",
+            "revision":3,"document":{"studio":{"engine":"images","data":"saved"}}
+        })).unwrap();
+        super::checked_source(&project, &image).unwrap();
+        assert_eq!(super::checked_png(&image).unwrap(), bytes);
+        image.revision += 1;
+        assert!(super::checked_source(&project, &image).is_err());
+        image.revision -= 1;
+        image.source_digest.clear();
+        assert!(super::checked_source(&project, &image).is_err());
+        image.digest.clear();
+        assert!(super::checked_png(&image).is_err());
+    }
+
     #[test]
     fn windows_path_aliases_cannot_bypass_project_file_restrictions() {
         for path in [
@@ -228,8 +377,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_stale_project_root_is_rejected_even_if_file_contents_match() {
+    #[tokio::test]
+    async fn a_stale_project_root_is_rejected_even_if_file_contents_match() {
         let directory = tempfile::tempdir().unwrap();
         let first = directory.path().join("first");
         let second = directory.path().join("second");
@@ -239,14 +388,30 @@ mod tests {
         std::fs::write(second.join("same.txt"), "same").unwrap();
         let first = first.canonicalize().unwrap();
         let second = second.canonicalize().unwrap();
-        let previous = ROOT
-            .get_or_init(Default::default)
-            .lock()
-            .unwrap()
-            .replace(first.clone());
-        assert!(bound_root(&second.to_string_lossy()).is_err());
-        assert_eq!(bound_root(&first.to_string_lossy()).unwrap(), first);
-        *ROOT.get().unwrap().lock().unwrap() = previous;
+        let desktop = crate::database::Database::open_desktop(directory.path()).await.unwrap();
+        desktop.switch_owner(Some("root-review-a"), u64::MAX).await.unwrap();
+        let a = desktop.pin().unwrap();
+        select_root(&a, first.clone()).unwrap();
+        assert!(check_root(&a, &second.to_string_lossy()).is_err());
+        assert!(check_root(&a, &first.to_string_lossy()).is_ok());
+
+        desktop.switch_owner(Some("root-review-b"), u64::MAX).await.unwrap();
+        let b = desktop.pin().unwrap();
+        assert!(check_root(&b, &first.to_string_lossy()).is_err());
+        select_root(&b, second.clone()).unwrap();
+        assert!(select_root(&a, first.clone()).is_err());
+        assert!(check_root(&b, &second.to_string_lossy()).is_ok());
+        assert!(with_root(&a, &second.to_string_lossy(), |_| -> Result<()> {
+            panic!("a revoked folder operation reached the filesystem");
+        }).is_err());
+
+        desktop.switch_owner(Some("root-review-a"), u64::MAX).await.unwrap();
+        let returned = desktop.pin().unwrap();
+        assert!(check_root(&returned, &first.to_string_lossy()).is_err());
+        select_root(&returned, first.clone()).unwrap();
+        assert!(check_root(&returned, &first.to_string_lossy()).is_ok());
+        reset_root();
+        desktop.close().await;
     }
     use super::*;
     #[test]
@@ -268,14 +433,14 @@ mod tests {
 
 #[tauri::command]
 pub async fn code_workbench_state(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<router_core::core::code_workbench::WorkbenchState> {
     router_core::core::code_workbench::state(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_session_options(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     options: router_core::core::code_workbench::SessionOptions,
 ) -> Result<router_core::core::code_workbench::SessionOptions> {
@@ -283,7 +448,7 @@ pub async fn code_session_options(
 }
 #[tauri::command]
 pub async fn code_project_item_save(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     item: router_core::core::code_workbench::ProjectItem,
 ) -> Result<router_core::core::code_workbench::ProjectItem> {
@@ -291,7 +456,7 @@ pub async fn code_project_item_save(
 }
 #[tauri::command]
 pub async fn code_session_fork(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     through_message: Option<String>,
 ) -> Result<crate::core::models::Conversation> {
@@ -300,14 +465,14 @@ pub async fn code_session_fork(
 }
 #[tauri::command]
 pub async fn code_session_export(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<String> {
     router_core::core::code_workbench::export(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_project_new_session(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     project_id: String,
 ) -> Result<crate::core::models::Conversation> {
     router_core::security::id(&project_id)?;
@@ -328,14 +493,14 @@ pub async fn code_project_new_session(
 }
 #[tauri::command]
 pub async fn code_git_state(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<router_core::core::code_git::GitState> {
     router_core::core::code_git::status(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_git_diff(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     path: Option<String>,
     staged: bool,
@@ -345,7 +510,7 @@ pub async fn code_git_diff(
 }
 #[tauri::command]
 pub async fn code_git_operate(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     operation: router_core::core::code_git::GitOperation,
 ) -> Result<router_core::core::code_git::GitState> {
@@ -355,21 +520,21 @@ pub async fn code_git_operate(
 
 #[tauri::command]
 pub async fn code_session_index(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<std::collections::BTreeMap<String, router_core::core::code_workbench::SessionOptions>> {
     router_core::core::code_workbench::session_index(&state.db).await
 }
 
 #[tauri::command]
 pub async fn code_projects(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
 ) -> Result<Vec<router_core::core::code_workbench::CodeProjectInfo>> {
     router_core::core::code_workbench::catalog(&state.db).await
 }
 
 #[tauri::command]
 pub async fn code_terminal_open(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     command: Option<router_core::core::code_terminal::TerminalCommand>,
     rows: u16,
@@ -388,7 +553,7 @@ pub async fn code_terminal_open(
 }
 #[tauri::command]
 pub async fn code_terminal_list(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_terminal::TerminalSession>> {
     router_core::core::code_git::root(&state.db, &conversation_id).await?;
@@ -396,7 +561,7 @@ pub async fn code_terminal_list(
 }
 #[tauri::command]
 pub async fn code_terminal_read(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     terminal_id: String,
     cursor: u64,
@@ -406,7 +571,7 @@ pub async fn code_terminal_read(
 }
 #[tauri::command]
 pub async fn code_terminal_write(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     terminal_id: String,
     input: String,
@@ -419,7 +584,7 @@ pub async fn code_terminal_write(
 }
 #[tauri::command]
 pub async fn code_terminal_resize(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     terminal_id: String,
     rows: u16,
@@ -432,7 +597,7 @@ pub async fn code_terminal_resize(
 }
 #[tauri::command]
 pub async fn code_terminal_close(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     terminal_id: String,
 ) -> Result<()> {
@@ -445,14 +610,14 @@ pub async fn code_terminal_close(
 
 #[tauri::command]
 pub async fn code_mcp_servers(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_mcp::McpServer>> {
     router_core::core::code_mcp::servers(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_mcp_save(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     server: router_core::core::code_mcp::McpServer,
 ) -> Result<router_core::core::code_mcp::McpServer> {
@@ -463,7 +628,7 @@ pub async fn code_mcp_save(
 }
 #[tauri::command]
 pub async fn code_mcp_remove(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     server_id: String,
 ) -> Result<()> {
@@ -474,7 +639,7 @@ pub async fn code_mcp_remove(
 }
 #[tauri::command]
 pub async fn code_mcp_tools(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     server_id: String,
 ) -> Result<Vec<router_core::core::code_mcp::McpTool>> {
@@ -491,7 +656,7 @@ pub async fn code_mcp_tools(
 }
 #[tauri::command]
 pub async fn code_mcp_disconnect(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     server_id: String,
 ) -> Result<()> {
@@ -511,9 +676,17 @@ pub(crate) fn code_background_events(
     state: crate::core::state::AppState,
 ) -> router_core::core::chat::Emit {
     use tauri::Emitter;
-    std::sync::Arc::new(move |event| {
+    let generation = state.db.generation().ok();
+    std::sync::Arc::new(move |mut event| {
+        let current = state.db.generation().ok();
+        if event.owner_generation.is_none() {
+            event.owner_generation = generation.clone();
+        }
+        if current.is_none() || event.owner_generation != current {
+            return;
+        }
         if event.kind == "agent" && event.data["kind"] == "permission" {
-            let _ = app.emit("agent_permissions_updated", state.permissions.pending());
+            crate::owner_state::emit_permissions(&app, &state.db, &state.permissions);
             use tauri::Manager;
             app.state::<crate::lifecycle::Lifecycle>().show(&app);
         }
@@ -522,14 +695,14 @@ pub(crate) fn code_background_events(
 }
 #[tauri::command]
 pub async fn code_worktrees(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_runs::Worktree>> {
     router_core::core::code_runs::worktrees(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_worktree_create(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     branch: String,
     base: String,
@@ -539,7 +712,7 @@ pub async fn code_worktree_create(
 }
 #[tauri::command]
 pub async fn code_worktree_archive(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     worktree_id: String,
     archived: bool,
@@ -551,10 +724,8 @@ pub async fn code_worktree_archive(
         .find(|t| t.id == worktree_id)
         .ok_or_else(|| fail("This worktree does not belong to the project."))?;
     if state
-        .chats
-        .lock()
-        .map_err(|_| fail("Execution state unavailable."))?
-        .values()
+        .active_chats()?
+        .iter()
         .any(|job| tree.sessions.contains(&job.conversation_id))
     {
         return Err(fail(
@@ -583,7 +754,7 @@ pub async fn code_worktree_archive(
 }
 #[tauri::command]
 pub async fn code_multi_runs(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_runs::MultiRun>> {
     router_core::core::code_runs::groups(&state.db, &conversation_id).await
@@ -591,7 +762,7 @@ pub async fn code_multi_runs(
 #[tauri::command]
 pub async fn code_multi_run(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     name: String,
     prompt: String,
@@ -613,7 +784,7 @@ pub async fn code_multi_run(
 #[tauri::command]
 pub async fn code_fusion(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     group_id: String,
     selection: router_core::core::code_runs::RunModel,
@@ -624,7 +795,7 @@ pub async fn code_fusion(
 
 #[tauri::command]
 pub async fn code_session_new(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<crate::core::models::Conversation> {
     let _maintenance = state.reserve_metadata()?;
@@ -633,14 +804,14 @@ pub async fn code_session_new(
 
 #[tauri::command]
 pub async fn code_goals(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_automation::Goal>> {
     router_core::core::code_automation::goals(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_goal_save(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     goal: router_core::core::code_automation::Goal,
 ) -> Result<router_core::core::code_automation::Goal> {
@@ -649,7 +820,7 @@ pub async fn code_goal_save(
 }
 #[tauri::command]
 pub async fn code_goal_control(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     goal_id: String,
     action: String,
@@ -660,14 +831,14 @@ pub async fn code_goal_control(
 }
 #[tauri::command]
 pub async fn code_schedules(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_automation::Schedule>> {
     router_core::core::code_automation::schedules(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_schedule_save(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     schedule: router_core::core::code_automation::Schedule,
 ) -> Result<router_core::core::code_automation::Schedule> {
@@ -676,7 +847,7 @@ pub async fn code_schedule_save(
 }
 #[tauri::command]
 pub async fn code_automation_remove(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     item_id: String,
 ) -> Result<()> {
@@ -687,18 +858,18 @@ pub async fn code_automation_remove(
 #[tauri::command]
 pub async fn code_project_action(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     item_id: String,
     revision: i64,
 ) -> Result<router_core::core::code_terminal::TerminalSession> {
-    use tauri::Emitter;
     let events_app = app.clone();
     let permissions = state.permissions.clone();
+    let permission_db = state.db.clone();
     let emit: std::sync::Arc<dyn Fn(crate::transport::acp::AgentEvent) + Send + Sync> =
         std::sync::Arc::new(move |event| {
             if let crate::transport::acp::AgentEvent::Permission { .. } = event {
-                let _ = events_app.emit("agent_permissions_updated", permissions.pending());
+                crate::owner_state::emit_permissions(&events_app, &permission_db, &permissions);
             }
         });
     let result = router_core::core::code_actions::run(
@@ -710,13 +881,13 @@ pub async fn code_project_action(
         emit,
     )
     .await;
-    let _ = app.emit("agent_permissions_updated", state.permissions.pending());
+    crate::owner_state::emit_permissions(&app, &state.db, &state.permissions);
     result
 }
 
 #[tauri::command]
 pub async fn code_skills(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<Vec<router_core::core::code_skills::SkillInfo>> {
     router_core::core::skills::code_catalog(&state.db, &conversation_id).await
@@ -724,14 +895,14 @@ pub async fn code_skills(
 
 #[tauri::command]
 pub async fn code_git_host_state(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<router_core::core::git_hosts::GitHostState> {
     router_core::core::git_hosts::state(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_git_account_save(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     account: router_core::core::git_hosts::GitAccount,
     secret: Option<String>,
@@ -741,7 +912,7 @@ pub async fn code_git_account_save(
 }
 #[tauri::command]
 pub async fn code_git_account_remove(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     account_id: String,
 ) -> Result<()> {
@@ -750,7 +921,7 @@ pub async fn code_git_account_remove(
 }
 #[tauri::command]
 pub async fn code_git_account_verify(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     account_id: String,
 ) -> Result<router_core::core::git_hosts::GitAccount> {
@@ -759,7 +930,7 @@ pub async fn code_git_account_verify(
 }
 #[tauri::command]
 pub async fn code_git_host_bind(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     binding: router_core::core::git_hosts::GitBinding,
 ) -> Result<router_core::core::git_hosts::GitBinding> {
@@ -768,7 +939,7 @@ pub async fn code_git_host_bind(
 }
 #[tauri::command]
 pub async fn code_git_host_list(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     reviews: bool,
     page: u32,
@@ -779,7 +950,7 @@ pub async fn code_git_host_list(
 }
 #[tauri::command]
 pub async fn code_git_host_diff(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     number: u64,
 ) -> Result<String> {
@@ -789,17 +960,17 @@ pub async fn code_git_host_diff(
 #[tauri::command]
 pub async fn code_git_host_publish(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     mutation: router_core::core::git_hosts::GitMutation,
 ) -> Result<serde_json::Value> {
-    use tauri::Emitter;
     let events = app.clone();
     let permissions = state.permissions.clone();
+    let permission_db = state.db.clone();
     let emit: std::sync::Arc<dyn Fn(crate::transport::acp::AgentEvent) + Send + Sync> =
         std::sync::Arc::new(move |event| {
             if let crate::transport::acp::AgentEvent::Permission { .. } = event {
-                let _ = events.emit("agent_permissions_updated", permissions.pending());
+                crate::owner_state::emit_permissions(&events, &permission_db, &permissions);
             }
         });
     let result = router_core::core::git_hosts::publish(
@@ -810,14 +981,14 @@ pub async fn code_git_host_publish(
         emit,
     )
     .await;
-    let _ = app.emit("agent_permissions_updated", state.permissions.pending());
+    crate::owner_state::emit_permissions(&app, &state.db, &state.permissions);
     result
 }
 
 #[tauri::command]
 pub async fn code_schedule_run_now(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     schedule_id: String,
 ) -> Result<router_core::core::code_automation::Schedule> {
@@ -827,14 +998,14 @@ pub async fn code_schedule_run_now(
 
 #[tauri::command]
 pub async fn code_git_identity_state(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<router_core::core::git_identities::GitIdentityState> {
     router_core::core::git_identities::state(&state.db, &conversation_id).await
 }
 #[tauri::command]
 pub async fn code_git_identity_save(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     identity: router_core::core::git_identities::GitIdentity,
 ) -> Result<router_core::core::git_identities::GitIdentity> {
@@ -843,7 +1014,7 @@ pub async fn code_git_identity_save(
 }
 #[tauri::command]
 pub async fn code_git_identity_apply(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     identity_id: Option<String>,
 ) -> Result<router_core::core::git_identities::GitIdentityState> {
@@ -852,7 +1023,7 @@ pub async fn code_git_identity_apply(
 }
 #[tauri::command]
 pub async fn code_git_identity_remove(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     identity_id: String,
 ) -> Result<()> {
@@ -862,7 +1033,7 @@ pub async fn code_git_identity_remove(
 
 #[tauri::command]
 pub async fn code_git_identity_detach(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
 ) -> Result<router_core::core::git_identities::GitIdentityState> {
     let _guard = state.reserve_metadata()?;
@@ -871,7 +1042,7 @@ pub async fn code_git_identity_detach(
 
 #[tauri::command]
 pub async fn code_worktree_review(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     worktree_id: String,
 ) -> Result<router_core::core::code_runs::integration::IntegrationReview> {
@@ -881,18 +1052,18 @@ pub async fn code_worktree_review(
 #[tauri::command]
 pub async fn code_worktree_integrate(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     review: router_core::core::code_runs::integration::IntegrationReview,
     squash: bool,
 ) -> Result<router_core::core::code_git::GitState> {
-    use tauri::Emitter;
     let events = app.clone();
     let permissions = state.permissions.clone();
+    let permission_db = state.db.clone();
     let emit: std::sync::Arc<dyn Fn(crate::transport::acp::AgentEvent) + Send + Sync> =
         std::sync::Arc::new(move |event| {
             if let crate::transport::acp::AgentEvent::Permission { .. } = event {
-                let _ = events.emit("agent_permissions_updated", permissions.pending());
+                crate::owner_state::emit_permissions(&events, &permission_db, &permissions);
             }
         });
     let result = router_core::core::code_runs::integration::apply(
@@ -904,13 +1075,13 @@ pub async fn code_worktree_integrate(
         emit,
     )
     .await;
-    let _ = app.emit("agent_permissions_updated", state.permissions.pending());
+    crate::owner_state::emit_permissions(&app, &state.db, &state.permissions);
     result
 }
 
 #[tauri::command]
 pub async fn code_schedule_cancel_run(
-    state: tauri::State<'_, crate::core::state::AppState>,
+    state: crate::owner_state::OwnerState,
     conversation_id: String,
     schedule_id: String,
     run_id: String,

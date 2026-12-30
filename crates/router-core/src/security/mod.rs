@@ -24,8 +24,12 @@ pub fn id(value: &str) -> Result<()> {
         Ok(())
     }
 }
+pub const ACCOUNT_PROVIDERS: [&str; 3] = ["openai", "google", "claude"];
+pub fn guest_provider(value: &str) -> bool {
+    value == "auto" || ACCOUNT_PROVIDERS.contains(&value)
+}
 pub fn provider(value: &str) -> Result<()> {
-    if ["openai", "claude", "google", "acp", "api", "orchestrator"].contains(&value) {
+    if ACCOUNT_PROVIDERS.contains(&value) || ["acp", "api", "orchestrator"].contains(&value) {
         Ok(())
     } else {
         Err(AppError::new(
@@ -52,16 +56,16 @@ pub fn settings(s: &Settings) -> Result<()> {
             "Settings are outside the supported limits.",
         ));
     }
-    if s.providers.len() != 3
-        || s.providers.iter().any(|provider| {
-            !["openai", "google", "claude"].contains(&provider.provider_id.as_str())
-        })
+    if s.providers.len() != ACCOUNT_PROVIDERS.len()
+        || s.providers
+            .iter()
+            .any(|provider| !ACCOUNT_PROVIDERS.contains(&provider.provider_id.as_str()))
         || s.providers
             .iter()
             .map(|p| &p.provider_id)
             .collect::<std::collections::HashSet<_>>()
             .len()
-            != 3
+            != ACCOUNT_PROVIDERS.len()
     {
         return Err(AppError::new(
             "VALIDATION",
@@ -113,5 +117,31 @@ mod tests {
         let mut settings = Settings::default();
         settings.providers[2].provider_id = "acp".into();
         assert!(super::settings(&settings).is_err());
+    }
+    #[test]
+    fn canonical_guest_providers_do_not_create_alias_slots() {
+        assert!(guest_provider("auto"));
+        for provider in ACCOUNT_PROVIDERS {
+            assert!(guest_provider(provider));
+            assert!(super::provider(provider).is_ok());
+        }
+        for provider in ["acp", "api", "orchestrator"] {
+            assert!(!guest_provider(provider));
+            assert!(super::provider(provider).is_ok());
+        }
+        for alias in [
+            "gpt",
+            "codex",
+            "chatgpt",
+            "OpenAI",
+            "gemini",
+            "antigravity",
+            "anthropic",
+            "claude-code",
+            "openai:default",
+        ] {
+            assert!(!guest_provider(alias));
+            assert!(super::provider(alias).is_err());
+        }
     }
 }

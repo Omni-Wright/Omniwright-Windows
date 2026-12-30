@@ -30,10 +30,16 @@ win.__TAURI_INTERNALS__ = {
   transformCallback: () => 1,
   unregisterCallback: () => {},
   invoke: async (command: string, args: any = {}) => {
+    if (command === "data_info")
+      return { ownerGeneration: "synthetic-editor-session", member: true };
     if (command === "desktop_modules")
       return ["code", "uiux", "image", "video"].map((id) => ({
         id,
-        listing:{name:id,description:"Editor fixture",logo:{color:"#4473D9",path:"M1 1L5 5"}},
+        listing: {
+          name: id,
+          description: "Editor fixture",
+          logo: { color: "#4473D9", path: "M1 1L5 5" },
+        },
         version: "0.1.0",
         available: true,
         installed: true,
@@ -41,14 +47,27 @@ win.__TAURI_INTERNALS__ = {
         pendingRestart: false,
       }));
     if (command === "export_artwork") {
+      if (args.source) {
+        win.lastArtworkSource = { id: args.source.id, revision: args.source.revision };
+        const saved = projects.find((p: any) => p.id === args.source.id);
+        if (saved?.revision !== args.source.revision)
+          throw Error("The saved artwork changed. Export again from its current revision.");
+      }
       if (win.cancelExport) return null;
+      if (win.failExport) throw Error("Fixture artwork save failed");
       const link = document.createElement("a");
       link.download = args.name;
       link.href = "data:application/octet-stream;base64," + args.data;
       link.click();
-      return args.name;
+      return args.source ? { path: args.name, source: win.lastArtworkSource } : args.name;
     }
     if (command === "list_design_projects") return structuredClone(projects);
+    if (command === "chat_draft_save") {
+      localStorage.setItem("fixture-draft:" + args.key, args.text);
+      return;
+    }
+    if (command === "chat_draft_read")
+      return localStorage.getItem("fixture-draft:" + args.key) ?? "";
     if (command === "delete_conversation") {
       const index = projects.findIndex(
         (project: any) => project.id === args.id,
@@ -60,7 +79,7 @@ win.__TAURI_INTERNALS__ = {
     if (command === "create_design_project") {
       const project = {
         ...args,
-        id: "studio-smoke",
+        id: projects.length ? crypto.randomUUID() : "studio-smoke",
         updatedAt: new Date().toISOString(),
         revision: 0,
         document: { version: 1, screens: [], elements: [] },
@@ -263,7 +282,17 @@ render(
       style="height:100%;display:flex;min-height:0;width:100%"
     >
       <Design
+        kind={
+          location.pathname === "/image-check"
+            ? "images"
+            : location.pathname === "/video-check"
+              ? "video"
+              : "ui-ux"
+        }
         active={true}
+        storageKey={
+          location.pathname === "/video-check" ? "video-test" : undefined
+        }
         createRequest={0}
         mode="google"
         setMode={() => {}}

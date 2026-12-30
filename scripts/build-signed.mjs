@@ -9,6 +9,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+const args = process.argv.slice(2);
+if (args.some((arg) => !["--arm64", "--prepared", "--preflight"].includes(arg)))
+  throw Error("Unsupported signed build option");
+const target = args.includes("--arm64")
+  ? "aarch64-pc-windows-msvc"
+  : "x86_64-pc-windows-msvc";
 const thumbprint =
   process.env.OMNIWRIGHT_CERT_THUMBPRINT ??
   process.env.PROMPT_ROUTER_CERT_THUMBPRINT;
@@ -47,11 +53,24 @@ if (
   throw new Error("Release URLs must use HTTPS without embedded credentials.");
 const pubkey = readFileSync(pubkeyPath, "utf8").trim();
 if (!pubkey) throw new Error("The public-key file is empty.");
+if (args.includes("--preflight")) {
+  if (!process.env.OMNIWRIGHT_PUBLISHER_SUBJECT?.trim())
+    throw Error("Missing approved publisher subject");
+  console.log(
+    "Signed build configuration present. Artifact trust must still be verified.",
+  );
+  process.exit(0);
+}
 const catalog = spawnSync(
   process.execPath,
   ["scripts/prepare-provider-catalog.mjs"],
   {
     cwd: join(import.meta.dirname, ".."),
+    env: Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => !name.startsWith("TAURI_SIGNING_"),
+      ),
+    ),
     stdio: "inherit",
     windowsHide: true,
   },
@@ -64,6 +83,9 @@ try {
   writeFileSync(
     config,
     JSON.stringify({
+      ...(args.includes("--prepared")
+        ? { build: { beforeBuildCommand: null } }
+        : {}),
       bundle: {
         createUpdaterArtifacts: true,
         windows: {
@@ -88,7 +110,7 @@ try {
       "scripts/native.mjs",
       "build",
       "--target",
-      "x86_64-pc-windows-msvc",
+      target,
       "--bundles",
       "nsis",
       "--features",

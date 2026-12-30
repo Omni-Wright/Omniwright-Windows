@@ -5,9 +5,10 @@ import { Memories, Data } from "./memory-data";
 import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import { ArrowRight } from "lucide-solid";
 import type { ProviderAccount, ProviderStatus, Settings } from "../bindings";
-import { call, errorMessage } from "./api";
+import { ownerCall, call, errorMessage } from "./api";
 export type ThemePreference = "system" | "light" | "dark";
 interface Props {
+  guest?: boolean;
   beforeRestore?: () => Promise<void>;
   onRestoreState?: (active: boolean) => void;
   onRestored?: () => void;
@@ -157,11 +158,13 @@ function SettingsHome(props: Props) {
                 <strong>{title}</strong>
                 <span>{detail}</span>
                 <small>
-                  {id === "api"
-                    ? `${(props.accounts ?? []).filter((a) => a.provider === "api").length} connections`
-                    : props.providers.find((p) => p.id === id)?.installed
-                      ? `${(props.accounts ?? []).filter((a) => a.provider === id && a.signedIn).length} connected`
-                      : "Install to connect"}
+                  {id === "api" && props.guest
+                    ? "Sign in to connect"
+                    : id === "api"
+                      ? `${(props.accounts ?? []).filter((a) => a.provider === "api").length} connections`
+                      : props.providers.find((p) => p.id === id)?.installed
+                        ? `${(props.accounts ?? []).filter((a) => a.provider === id && a.signedIn).length} connected`
+                        : "Install to connect"}
                 </small>
                 <ArrowRight size={15} />
               </a>
@@ -234,6 +237,7 @@ export function ThemeSettings(props: {
 }
 
 function WorkspaceControls(props: Props) {
+  const call = ownerCall();
   const [busy, setBusy] = createSignal(false),
     [notice, setNotice] = createSignal("");
   async function save(patch: Partial<Settings>) {
@@ -295,6 +299,7 @@ function WorkspaceControls(props: Props) {
 }
 
 function UpdateControls() {
+  const call = ownerCall();
   const [configured, setConfigured] = createSignal(false),
     [version, setVersion] = createSignal<string | null>(null),
     [notice, setNotice] = createSignal(""),

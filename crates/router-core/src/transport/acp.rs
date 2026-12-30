@@ -65,19 +65,49 @@ pub enum AgentEvent {
         message: String,
     },
 }
-type Pending = (PermissionRequest, oneshot::Sender<Option<String>>);
+struct Pending {
+    request: PermissionRequest,
+    reply: oneshot::Sender<Option<String>>,
+    generation: Option<String>,
+}
 #[derive(Default)]
 pub struct PermissionBroker {
-    pending: Mutex<HashMap<String, Pending>>,
+    pending: Arc<Mutex<HashMap<String, Pending>>>,
+    owner: Option<crate::database::Database>,
 }
 impl PermissionBroker {
+    pub fn scoped(&self, db: crate::database::Database) -> Result<Self> {
+        Ok(Self {
+            pending: self.pending.clone(),
+            owner: Some(db.pin()?),
+        })
+    }
+    fn generation(&self) -> Result<Option<String>> {
+        self.owner.as_ref().map(|db| db.generation()).transpose()
+    }
+    pub fn cancel_all(&self) {
+        if let Ok(mut pending) = self.pending.lock() {
+            for (_, entry) in pending.drain() {
+                let _ = entry.reply.send(None);
+            }
+        }
+    }
     pub fn pending(&self) -> Vec<PermissionRequest> {
+        let Ok(generation) = self.generation() else {
+            return vec![];
+        };
         self.pending
             .lock()
-            .map(|rows| rows.values().map(|(request, _)| request.clone()).collect())
+            .map(|rows| {
+                rows.values()
+                    .filter(|entry| entry.generation == generation)
+                    .map(|entry| entry.request.clone())
+                    .collect()
+            })
             .unwrap_or_default()
     }
     pub fn respond(&self, ticket: &str, option: Option<&str>) -> Result<()> {
+        let generation = self.generation()?;
         let mut pending = self
             .pending
             .lock()
@@ -85,14 +115,20 @@ impl PermissionBroker {
         let choices = pending
             .get(ticket)
             .ok_or_else(|| AppError::new("PERMISSION_EXPIRED", "This request has expired."))?;
-        if option.is_some_and(|value| !choices.0.options.iter().any(|v| v.id == value)) {
+        if choices.generation != generation {
+            return Err(AppError::new(
+                "PERMISSION_EXPIRED",
+                "This request belongs to a different account session.",
+            ));
+        }
+        if option.is_some_and(|value| !choices.request.options.iter().any(|v| v.id == value)) {
             return Err(AppError::new(
                 "PERMISSION_OPTION",
                 "Choose one of the offered options.",
             ));
         }
-        if let Some((_, reply)) = pending.remove(ticket) {
-            let _ = reply.send(option.map(str::to_owned));
+        if let Some(entry) = pending.remove(ticket) {
+            let _ = entry.reply.send(option.map(str::to_owned));
         }
         Ok(())
     }
@@ -103,6 +139,10 @@ impl PermissionBroker {
         emit: &Arc<dyn Fn(AgentEvent) + Send + Sync>,
         cancel: &CancellationToken,
     ) -> Option<String> {
+        let generation = self.generation().ok()?;
+        if cancel.is_cancelled() {
+            return None;
+        }
         let options = options
             .into_iter()
             .filter(|v| {
@@ -116,19 +156,23 @@ impl PermissionBroker {
         let ticket = crate::core::models::id();
         let (tx, rx) = oneshot::channel();
         if let Ok(mut pending) = self.pending.lock() {
+            if self.generation().ok() != Some(generation.clone()) || cancel.is_cancelled() {
+                return None;
+            }
             if pending.len() >= 8 {
                 return None;
             }
             pending.insert(
                 ticket.clone(),
-                (
-                    PermissionRequest {
+                Pending {
+                    request: PermissionRequest {
                         ticket: ticket.clone(),
                         title: title.chars().take(12000).collect(),
                         options: options.clone(),
                     },
-                    tx,
-                ),
+                    reply: tx,
+                    generation: generation.clone(),
+                },
             );
         } else {
             return None;
@@ -144,7 +188,11 @@ impl PermissionBroker {
         if let Ok(mut pending) = self.pending.lock() {
             pending.remove(&ticket);
         }
-        choice
+        if self.generation().ok() == Some(generation) {
+            choice
+        } else {
+            None
+        }
     }
 }
 pub struct AcpClient {
@@ -535,6 +583,73 @@ impl Drop for AcpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn permission_tickets_are_bound_to_the_original_owner_and_relogin_generation() {
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::database::Database::open_desktop(root.path())
+            .await
+            .unwrap();
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+        let global = PermissionBroker::default();
+        let a = Arc::new(global.scoped(db.clone()).unwrap());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let emit: Arc<dyn Fn(AgentEvent) + Send + Sync> = Arc::new(move |event| {
+            let _ = tx.try_send(event);
+        });
+        let option = || {
+            vec![PermissionOption {
+                id: "once".into(),
+                label: "Allow once".into(),
+                kind: "allow_once".into(),
+            }]
+        };
+        let caller = a.clone();
+        let events = emit.clone();
+        let choices = option();
+        let work = tokio::spawn(async move {
+            caller
+                .ask(
+                    "A private approval",
+                    choices,
+                    &events,
+                    &CancellationToken::new(),
+                )
+                .await
+        });
+        let Some(AgentEvent::Permission { request }) = rx.recv().await else {
+            panic!("Missing A request");
+        };
+        assert!(global.respond(&request.ticket, Some("once")).is_err());
+        db.switch_owner(Some("B"), u64::MAX).await.unwrap();
+        let b = global.scoped(db.clone()).unwrap();
+        assert!(b.pending().is_empty());
+        assert!(b.respond(&request.ticket, Some("once")).is_err());
+        global.cancel_all();
+        assert_eq!(work.await.unwrap(), None);
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+        let next = global.scoped(db.clone()).unwrap();
+        assert!(next.respond(&request.ticket, Some("once")).is_err());
+        assert_eq!(
+            a.ask(
+                "A stale late approval",
+                option(),
+                &emit,
+                &CancellationToken::new()
+            )
+            .await,
+            None
+        );
+        assert!(rx.try_recv().is_err());
+        let cancelled = CancellationToken::new();
+        cancelled.cancel();
+        assert_eq!(
+            next.ask("Already cancelled", option(), &emit, &cancelled)
+                .await,
+            None
+        );
+        assert!(next.pending().is_empty());
+        db.close().await;
+    }
     #[tokio::test]
     async fn permissions_require_an_offered_one_shot_choice() {
         let broker = Arc::new(PermissionBroker::default());

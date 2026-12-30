@@ -18,7 +18,7 @@ import {
   type JSX,
 } from "solid-js";
 import { Channel, isTauri } from "@tauri-apps/api/core";
-import { call, errorMessage } from "./api";
+import { ownerCall, call, errorMessage } from "./api";
 export type ModuleId = "code" | "uiux" | "image" | "video";
 type Listing = {
   name: string;
@@ -69,8 +69,12 @@ export const moduleStatus = (id: ModuleId) =>
   statuses()?.find((row) => row.id === id);
 export const inSidebar = (id: ModuleId) =>
   moduleAvailable(id) && (moduleStatus(id)?.installed ?? true);
-export const hasDesign = () =>
-  inSidebar("uiux") || inSidebar("image") || inSidebar("video");
+export const editors = [
+  { id: "uiux", kind: "ui-ux", path: "/uiux", name: "UI/UX" },
+  { id: "image", kind: "images", path: "/images", name: "Images" },
+  { id: "video", kind: "video", path: "/video", name: "Video" },
+] as const;
+export const hasDesign = () => editors.some(({ id }) => inSidebar(id));
 export const moduleAvailable = (id: ModuleId) =>
   moduleStatus(id)?.available ??
   (!isTauri() && import.meta.env.MODE === "test");
@@ -121,8 +125,10 @@ export function ModuleGate(props: { id: ModuleId; children: JSX.Element }) {
   );
 }
 export function DesktopPlugins(props: {
+  owner: string;
   checkSavedWork?: (action: string) => Promise<void>;
 }) {
+  const call = ownerCall();
   const [query, search] = createSignal("");
   const [filter, choose] = createSignal("all");
   const [rows, setRows] = createSignal<ModuleStatus[]>([]),
@@ -358,10 +364,13 @@ export function DesktopPlugins(props: {
                           <Show when={row.installed && row.available}>
                             <a
                               class="button button-primary"
-                              href={row.id === "code" ? "#/code" : "#/design"}
+                              href={
+                                "#" +
+                                (editors.find((editor) => editor.id === row.id)
+                                  ?.path ?? "/code")
+                              }
                             >
-                              Open{" "}
-                              {row.id === "code" ? row.listing.name : "Design"}
+                              Open {row.listing.name}
                             </a>
                             <button
                               class="button button-ghost"
@@ -474,7 +483,7 @@ export function DesktopPlugins(props: {
             Local extensions
             <ChevronDown size={16} />
           </summary>
-          <Extensions />
+          <Extensions owner={props.owner} />
         </details>
       </section>
     </div>

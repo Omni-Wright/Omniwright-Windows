@@ -67,11 +67,11 @@ try {
   await page
     .getByRole("textbox", { name: "Message", exact: true })
     .fill(
-      "Build the agreed product with a shared palette and parallel screen designers.",
+      "Design a detailed UX mobile app to log food. Create three linked screens with an empty and error state, a blue brand and parallel screen designers.",
     );
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.waitForFunction(() => window.lastChatInput);
-  let plan, proposals, foundation;
+  let plan, proposals, foundation, verifiedFlowRevision;
   if (process.argv[2]) {
     const report = JSON.parse(readFileSync(process.argv[2], "utf8"));
     const turn = report.results[0].turns.at(-1);
@@ -95,9 +95,16 @@ try {
   } else {
     plan = await page.evaluate(() => ({
       ...window.designPlanFixture,
-      depth: { ...window.designPlanFixture.depth, value: "overview" },
-      states: [],
-      flows: [],
+      scope: { value: "Three screens and two recovery states", source: { quote: "three linked screens" } },
+      states: [
+        { name: "Log food empty", screen: "Log food", trigger: "No food found", behavior: "Return to search" },
+        { name: "Log food error", screen: "Log food", trigger: "Search failed", behavior: "Retry search" },
+      ],
+      flows: [
+        { name: "Log a meal", steps: ["Today", "Log food", "Trends"] },
+        { name: "No results", steps: ["Log food", "Log food empty", "Log food"] },
+        { name: "Retry search", steps: ["Log food", "Log food error", "Log food"] },
+      ],
       screens: ["Today", "Log food", "Trends"].map((name) => ({
         name,
         purpose: "Controlled parallel frame",
@@ -111,7 +118,7 @@ try {
         continueDesign: true,
       }),
     };
-    proposals = plan.screens.map((screen, i) => ({
+    proposals = [...plan.screens, ...plan.states].map((screen, i) => ({
       id: `parallel-${i}`,
       role: "assistant",
       status: "complete",
@@ -225,9 +232,14 @@ try {
       props: { fontSize: 24 },
     },
   });
-  // Deliberately complete out of launch order, then deliver a duplicate terminal event.
+  const buttonMaster = foundationBoard.children.find(
+    (node) => node.type === "COMPONENT",
+  );
+  assert(buttonMaster);
+  const manualMasterDetail = "Reviewed focus marker";
+  // Deliver worker saves out of launch order while editing the shared master.
   const order = [proposals.at(-1), ...proposals.slice(0, -1)];
-  for (const message of order)
+  for (const [index, message] of order.entries()) {
     await page.evaluate(
       (message) =>
         window.designWorkerEvent({
@@ -238,6 +250,20 @@ try {
         }),
       message,
     );
+    if (index === 0 && !process.argv[2]) {
+      await page.waitForFunction(() =>
+        document.querySelector('.design-worker-row[data-status="saved"]'),
+      );
+      // Keep the catalog name used by the other workers while editing the shared master.
+      await engine("engine.execute", {
+        command: "node.create",
+        params: {
+          type: "rectangle", name: manualMasterDetail, parent: buttonMaster.id,
+          x: 4, y: 4, width: 10, height: 10,
+        },
+      });
+    }
+  }
   await page.evaluate(
     (message) =>
       window.designWorkerEvent({
@@ -258,14 +284,27 @@ try {
   const savedBeforeDone = await page.evaluate(
     () => window.savedProject.revision,
   );
-  const receipts = await page.evaluate(
-    async () =>
-      (
-        await window.__TAURI_INTERNALS__.invoke("get_conversation", {
-          id: "studio-smoke",
-        })
-      ).interactionState.receipts,
-  );
+  const receipts = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return (
+      await qaInvoke("get_conversation", {
+        id: "studio-smoke",
+      })
+    ).interactionState.receipts;
+  });
   for (const message of proposals)
     assert.equal(
       receipts.filter((receipt) => receipt.messageId === message.id).length,
@@ -285,6 +324,20 @@ try {
     window.finishStudioExecution();
   });
   await page.getByText("Design progress", { exact: true }).waitFor();
+  if (!process.argv[2]) {
+    await page.getByText(/Flow incomplete/).waitFor({ timeout: 10000 });
+    const link = page.getByRole("button", { name: "Show Today → Log food" });
+    await link.click({ timeout: 10000 });
+    await page.waitForFunction(() =>
+      document
+        .querySelector(".design-flow-issues")
+        ?.textContent.includes("Showing Today → Log food"),
+    );
+    assert.equal(
+      await page.evaluate(() => window.savedProject.revision),
+      savedBeforeDone,
+    );
+  }
   doc = await engine("document.inspect", { depth: 64, allPages: true });
   const roots = doc.pages.flatMap((p) => p.children ?? []);
   assert(
@@ -312,6 +365,42 @@ try {
           .find((n) => n.name === name)
           .children.some((n) => n.type === "INSTANCE"),
       );
+  }
+  if (!process.argv[2]) {
+    const named = new Map(roots.map((node) => [node.name, node]));
+    for (const flow of plan.flows) {
+      for (let index = 1; index < flow.steps.length; index++) {
+        const from = named.get(flow.steps[index - 1]);
+        const to = named.get(flow.steps[index]);
+        const button = await engine("engine.execute", {
+          command: "node.create",
+          params: {
+            type: "rectangle", name: "Continue to " + to.name,
+            parent: from.id, x: 24, y: 245 + index * 55, width: 240, height: 48,
+          },
+        });
+        await engine("engine.execute", {
+          command: "proto.interaction.add", params: { id: button.id, dest: to.id },
+        });
+      }
+    }
+    await page.waitForFunction((revision) => window.savedProject.revision > revision, savedBeforeDone);
+    await page.waitForFunction(async () =>
+      !(await document.querySelector("iframe").contentWindow.studio.request("studio.status")).dirty,
+    );
+    await page.getByRole("button", { name: "Back to UI/UX projects" }).click();
+    const revision = await page.evaluate(() => window.savedProject.revision);
+    await page.getByRole("button", { name: "Open Parallel design verification", exact: true }).click();
+    await page.locator('iframe[title="Design Studio editor"][data-project-ready]').waitFor({ timeout: 60000 });
+    await page.getByRole("button", { name: "Check saved flow" }).click();
+    await page.getByText(new RegExp("Saved revision " + revision + " .* Flow checks passed"))
+      .waitFor({ timeout: 15000 });
+    const after = await engine("document.inspect", { depth: 64, allPages: true });
+    const master = after.pages.flatMap((page) => page.children ?? [])
+      .find((node) => node.id === foundationBoard.id)
+      ?.children.find((node) => node.id === buttonMaster.id);
+    assert(master?.children.some((node) => node.name === manualMasterDetail));
+    verifiedFlowRevision = revision;
   }
   await engine("engine.execute", { command: "view.zoomFit" });
   const productRoots = roots.filter((node) =>
@@ -384,8 +473,11 @@ try {
         duplicateCompletionIgnored: true,
         manualEditPreserved: true,
         workerCount: proposals.length,
+        ...(verifiedFlowRevision === undefined ? {} : {
+          linkedScreens: 3, linkedStates: 2, manualMasterEdit: true, verifiedFlowRevision,
+        }),
         foundationRevision,
-        finalRevision: savedBeforeDone,
+        workerSaveRevision: savedBeforeDone,
         errors,
       },
       null,

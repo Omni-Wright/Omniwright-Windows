@@ -9,7 +9,7 @@ import {
 } from "solid-js";
 import { Copy, Check } from "lucide-solid";
 import type { Block, Node } from "../bindings";
-import { call } from "./api";
+import { ownerCall, call } from "./api";
 const names: Record<string, string> = {
   openai: "OpenAI Codex",
   google: "Antigravity",
@@ -202,6 +202,7 @@ function Heading(props: { node: Node }) {
   );
 }
 function CodeBlock(props: { node: Node }) {
+  const call = ownerCall();
   const [copied, setCopied] = createSignal(false),
     [diagram, setDiagram] = createSignal(false),
     [diagramError, setDiagramError] = createSignal("");

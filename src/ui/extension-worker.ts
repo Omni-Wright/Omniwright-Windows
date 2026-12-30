@@ -7,6 +7,7 @@ self.onmessage = async ({ data }) => {
       data.text,
       data.hardware,
       data.state,
+      data.approved,
     );
     self.postMessage({ result });
   } catch (error) {

@@ -28,7 +28,7 @@ fn yes() -> bool {
     true
 }
 const CHAT_REVISION_LIMIT: u8 = 2;
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Target {
     pub provider: String,
@@ -160,6 +160,20 @@ fn destination<'a>(
     {
         return Err(error("A selected account is disabled, signed out or unavailable. Reconnect it or edit this orchestrator."));
     }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let model_id = target.model_id.to_ascii_lowercase();
+    if row.usage.windows.iter().any(|window| {
+        window.remaining_percent <= 0.0
+            && window.resets_at.is_some_and(|reset| reset > now)
+            && window.group_name.as_deref().is_none_or(|group| {
+                model_id.contains(&group.to_ascii_lowercase())
+            })
+    }) {
+        return Err(AppError::new(
+            "ORCHESTRATOR_QUOTA",
+            "A selected model has exhausted its reported allowance. Wait for the reset or review both selections in Settings.",
+        ));
+    }
     let model=row.connection.models.iter().find(|model|model.id==target.model_id).ok_or_else(||error("A selected model is no longer available. Edit this orchestrator; no replacement model was selected."))?;
     if target
         .reasoning_effort
@@ -242,8 +256,10 @@ pub async fn adapter(
     let settings = state.db.settings().await?;
     destination(&rows, &profile.orchestrator, &settings)?;
     destination(&rows, &profile.executor, &settings)?;
+    let recipients = recipients(&state.db, &profile, &rows).await?;
     let make = |target: Target| async move {
-        accounts::within(
+        accounts::within_owner(
+            &state.db,
             AccountRef {
                 provider: target.provider.clone(),
                 id: target.account_id.clone(),
@@ -264,6 +280,7 @@ pub async fn adapter(
         // Plugin workspaces validate and stage their own output.
         review_in_chat: matches!(workspace, None | Some("home" | "chat")),
         profile,
+        recipients,
         planner,
         executor,
         db: state.db.clone(),
@@ -273,6 +290,7 @@ pub async fn adapter(
 struct Orchestrated {
     review_in_chat: bool,
     profile: Profile,
+    recipients: [RecipientRevision; 2],
     planner: Box<dyn Provider>,
     executor: Box<dyn Provider>,
     db: Database,
@@ -304,7 +322,51 @@ struct Review {
     approved: bool,
     feedback: String,
 }
+#[derive(PartialEq, Eq)]
+enum RecipientRevision {
+    Api(String),
+    Native { epoch: i64, email: Option<String> },
+}
+async fn recipients(
+    db: &Database,
+    profile: &Profile,
+    rows: &[ProviderAccount],
+) -> Result<[RecipientRevision; 2]> {
+    async fn revision(db: &Database, target: &Target, rows: &[ProviderAccount]) -> Result<RecipientRevision> {
+        if target.provider == "api" {
+            return Ok(RecipientRevision::Api(super::api::recipient_revision(db, &target.account_id).await?));
+        }
+        let row = rows.iter().find(|row| row.provider == target.provider && row.id == target.account_id)
+            .ok_or_else(|| error("A selected account was removed. Edit this orchestrator in Settings."))?;
+        let epoch = accounts::epoch(db, &AccountRef { provider: row.provider.clone(), id: row.id.clone() }).await?;
+        Ok(RecipientRevision::Native { epoch, email: row.email.clone() })
+    }
+    Ok([
+        revision(db, &profile.orchestrator, rows).await?,
+        revision(db, &profile.executor, rows).await?,
+    ])
+}
+
 impl Orchestrated {
+    async fn preflight(&self) -> Result<crate::core::models::Settings> {
+        let settings = self.db.settings().await?;
+        let accounts = accounts::list_direct(&self.db).await?;
+        destination(&accounts, &self.profile.orchestrator, &settings)?;
+        destination(&accounts, &self.profile.executor, &settings)?;
+        let current = list(&self.db)
+            .await?
+            .into_iter()
+            .find(|row| row.id == self.profile.id && row.enabled);
+        if !current.is_some_and(|row| {
+            row.orchestrator == self.profile.orchestrator && row.executor == self.profile.executor
+        }) || recipients(&self.db, &self.profile, &accounts).await? != self.recipients
+        {
+            return Err(AppError::new("ORCHESTRATOR_RECIPIENT_CHANGED",
+                "The selected destination changed. Review both recipients in Settings and start a new request."));
+        }
+        Ok(settings)
+    }
+
     async fn call(
         &self,
         target: &Target,
@@ -315,12 +377,10 @@ impl Orchestrated {
         cancel: CancellationToken,
         emit: Arc<dyn Fn(AgentEvent) + Send + Sync>,
     ) -> Result<ProviderReply> {
-        let current_settings = self.db.settings().await?;
-        destination(
-            &accounts::list_direct(&self.db).await?,
-            target,
-            &current_settings,
-        )?;
+        if cancel.is_cancelled() {
+            return Err(AppError::new("CANCELLED", "Generation stopped."));
+        }
+        let current_settings = self.preflight().await?;
         let settings = crate::context::policy::settings_for(
             &self.db,
             &current_settings,
@@ -344,10 +404,10 @@ impl Orchestrated {
                     "The orchestration request exceeded its total time limit.",
                 )
             })?;
-        accounts::within(AccountRef{provider:target.provider.clone(),id:target.account_id.clone()},async {
+        accounts::within_owner(&self.db, AccountRef{provider:target.provider.clone(),id:target.account_id.clone()},async {
             let log=self.db.start_log(&target.provider,None).await?; let start=Instant::now();
             let mut guard=StageLog {db:self.db.clone(),id:log.clone(),started:start,finished:false};
-            let result=tokio::select!{_ = cancel.cancelled()=>Err(AppError::new("CANCELLED","Generation stopped.")),result=tokio::time::timeout(remaining,adapter.stream(prompt,None,cwd,remaining,cancel.clone(),emit))=>result.unwrap_or_else(|_|Err(AppError::new("TIMEOUT","The orchestration request exceeded its total time limit.")))};
+            let result=tokio::select!{biased; _ = cancel.cancelled()=>Err(AppError::new("CANCELLED","Generation stopped.")),result=tokio::time::timeout(remaining,adapter.stream(prompt,None,cwd,remaining,cancel.clone(),emit))=>result.unwrap_or_else(|_|Err(AppError::new("TIMEOUT","The orchestration request exceeded its total time limit.")))};
             self.db.end_log(&log,if result.is_ok(){"complete"}else{"error"},start.elapsed().as_millis()as i64,result.as_ref().err().map(|e|e.code.as_str()),result.as_ref().ok().and_then(|reply|reply.usage.as_ref())).await?;
             guard.finished=true;
             result
@@ -528,7 +588,9 @@ impl Provider for Orchestrated {
         on_text: Box<dyn Fn(String) + Send + Sync>,
     ) -> Result<ProviderReply> {
         // Context compaction uses execute; only user-facing stream requests run the workflow.
-        accounts::within(
+        self.preflight().await?;
+        accounts::within_owner(
+            &self.db,
             AccountRef {
                 provider: self.profile.executor.provider.clone(),
                 id: self.profile.executor.account_id.clone(),
@@ -550,7 +612,9 @@ impl Provider for Orchestrated {
         emit: Arc<dyn Fn(AgentEvent) + Send + Sync>,
     ) -> Result<ProviderReply> {
         if !crate::core::skills::native_tools_allowed() {
-            return accounts::within(
+            self.preflight().await?;
+            return accounts::within_owner(
+                &self.db,
                 AccountRef {
                     provider: self.profile.executor.provider.clone(),
                     id: self.profile.executor.account_id.clone(),

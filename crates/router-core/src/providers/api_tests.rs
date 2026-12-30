@@ -81,7 +81,21 @@ async fn endpoint(
         socket.write_all(head.as_bytes()).await.unwrap();
         // Deliberately split UTF-8 characters and SSE delimiters across network writes.
         for chunk in body.as_bytes().chunks(3) {
-            socket.write_all(chunk).await.unwrap();
+            if let Err(error) = socket.write_all(chunk).await {
+                // The client rejects error responses from the status line and
+                // can close before the mock finishes streaming the body.
+                if status >= 400
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::BrokenPipe
+                            | std::io::ErrorKind::ConnectionReset
+                            | std::io::ErrorKind::ConnectionAborted
+                    )
+                {
+                    return;
+                }
+                panic!("Mock response write failed: {error}");
+            }
             tokio::task::yield_now().await;
         }
     });

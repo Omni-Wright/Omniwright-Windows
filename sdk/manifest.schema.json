@@ -39,6 +39,30 @@
         "required": ["id", "title"],
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schemaVersion",
+              "input",
+              "output",
+              "permissions",
+              "effect"
+            ],
+            "properties": {
+              "schemaVersion": { "const": 1 },
+              "input": { "const": "text" },
+              "output": { "const": "text" },
+              "permissions": { "$ref": "#/properties/permissions" },
+              "effect": { "enum": ["read", "write"] }
+            },
+            "if": { "properties": { "effect": { "const": "write" } } },
+            "then": {
+              "properties": {
+                "permissions": { "contains": { "const": "storage.local" } }
+              }
+            }
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9-]{1,47}$"

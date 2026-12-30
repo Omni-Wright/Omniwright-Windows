@@ -100,9 +100,9 @@ try {
   );
   await page.screenshot({ path: "artifacts/home-narrow-dark.png" });
   await page.setViewportSize({ width: 1440, height: 920 });
-  await rail.getByRole("link", { name: "Design", exact: true }).click();
+  await rail.getByRole("link", { name: "UI/UX", exact: true }).click();
   await page
-    .getByRole("heading", { name: "Design projects", exact: true })
+    .getByRole("heading", { name: "UI/UX projects", exact: true })
     .waitFor();
   assert.equal(await page.locator(".sidebar").count(), 0);
   await rail.getByRole("button", { name: "Home", exact: true }).click();

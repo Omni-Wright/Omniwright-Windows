@@ -31,7 +31,7 @@ fn inspection_lock(
         .unwrap_or_else(|e| e.into_inner());
     locks.retain(|_, lock| lock.strong_count() > 0);
     let key = (
-        db.path.clone(),
+        db.path().unwrap_or_default(),
         account.provider.clone(),
         account.id.clone(),
         purpose,
@@ -49,13 +49,34 @@ pub struct AccountRef {
     pub provider: String,
     pub id: String,
 }
-tokio::task_local! { static ACCOUNT: AccountRef; }
+tokio::task_local! { static ACCOUNT: (AccountRef, Option<std::path::PathBuf>); }
 pub async fn within<T>(account: AccountRef, work: impl Future<Output = T>) -> T {
-    ACCOUNT.scope(account, work).await
+    let home = runtime::layout().ok().map(|layout| layout.home());
+    ACCOUNT.scope((account, home), work).await
+}
+// Provider work can wait behind an earlier refresh or outlive the login UI.
+// Select the CLI directory from the original store, never the global active window.
+pub async fn within_owner<T>(
+    db: &Database,
+    account: AccountRef,
+    work: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let original = db.pin()?;
+    let home = original.provider_directory()?;
+    let result = match home {
+        Some(home) => ACCOUNT.scope((account, Some(home)), work).await,
+        None => within(account, work).await,
+    };
+    original.generation()?;
+    result
+}
+
+pub(crate) fn provider_home() -> Option<std::path::PathBuf> {
+    ACCOUNT.try_with(|(_, home)| home.clone()).ok().flatten()
 }
 pub fn current(provider: &str) -> Option<AccountRef> {
     ACCOUNT
-        .try_with(|a| (a.provider == provider).then(|| a.clone()))
+        .try_with(|(a, _)| (a.provider == provider).then(|| a.clone()))
         .ok()
         .flatten()
 }
@@ -143,6 +164,8 @@ fn empty(provider: &str, id: &str, label: &str, selected: bool) -> ProviderAccou
     }
 }
 pub async fn resolve(db: &Database, provider: &str, id: Option<&str>) -> Result<AccountRef> {
+    db.check_provider_access(provider, id)?;
+    let id = if db.has_access() { id } else { Some("default") };
     if provider == "orchestrator" {
         return super::orchestrators::resolve(db, id).await;
     }
@@ -182,9 +205,23 @@ pub async fn resolve(db: &Database, provider: &str, id: Option<&str>) -> Result<
     })
     .await
 }
+pub async fn epoch(db: &Database, account: &AccountRef) -> Result<i64> {
+    let account = account.clone();
+    db.call(move |c| {
+        Ok(c.query_row(
+            "SELECT epoch FROM provider_accounts WHERE provider=? AND id=?",
+            params![account.provider, account.id],
+            |r| r.get(0),
+        )?)
+    })
+    .await
+}
+
 pub async fn list(db: &Database) -> Result<Vec<ProviderAccount>> {
     let mut rows = list_direct(db).await?;
-    rows.extend(super::orchestrators::accounts(db).await?);
+    if db.has_access() {
+        rows.extend(super::orchestrators::accounts(db).await?);
+    }
     Ok(rows)
 }
 pub(super) async fn list_direct(db: &Database) -> Result<Vec<ProviderAccount>> {
@@ -222,7 +259,14 @@ pub(super) async fn list_direct(db: &Database) -> Result<Vec<ProviderAccount>> {
         }
         Ok(out)
     }).await?;
-    rows.extend(super::api::accounts(db).await?);
+    if db.has_access() {
+        rows.extend(super::api::accounts(db).await?);
+    } else {
+        rows.retain(|account| account.id == "default");
+        for account in &mut rows {
+            account.selected = true;
+        }
+    }
     Ok(rows)
 }
 fn label(value: &str) -> Result<String> {
@@ -236,6 +280,12 @@ fn label(value: &str) -> Result<String> {
     Ok(value.into())
 }
 pub async fn add(db: &Database, provider: &str) -> Result<String> {
+    if !db.has_access() {
+        return Err(AppError::new(
+            "LOGIN_REQUIRED",
+            "Sign in to add another account.",
+        ));
+    }
     agents::validate_provider(provider)?;
     let provider = provider.to_owned();
     db.call(move |c| {
@@ -296,6 +346,7 @@ async fn store(db: &Database, account: &ProviderAccount) -> Result<()> {
     store_at_epoch(db, account, None).await.map(|_| ())
 }
 pub async fn inspect(db: &Database, account: AccountRef, refresh: bool) -> Result<ProviderAccount> {
+    let db = &db.pin()?;
     if account.provider == "orchestrator" {
         return super::orchestrators::accounts(db)
             .await?
@@ -348,7 +399,7 @@ pub async fn inspect(db: &Database, account: AccountRef, refresh: bool) -> Resul
             )?)
         })
         .await?;
-    within(account.clone(), async {
+    within_owner(db, account.clone(), async {
         if runtime::binary(&account.provider).is_some() {
             runtime::layout()?.prepare_provider(&account.provider)?;
         }
@@ -486,6 +537,7 @@ pub async fn refresh_google_usage_at_epoch(
     refresh: bool,
     expected_epoch: Option<i64>,
 ) -> Result<ProviderAccount> {
+    let db = &db.pin()?;
     let requested = time::OffsetDateTime::now_utc();
     let lock = inspection_lock(db, &account, "quota");
     let mut coalesced = false;
@@ -536,7 +588,7 @@ pub async fn refresh_google_usage_at_epoch(
             .find(|row| row.provider == account.provider && row.id == account.id)
             .ok_or_else(|| AppError::new("ACCOUNT", "Account not found."));
     }
-    let usage = within(account.clone(), async {
+    let usage = within_owner(db, account.clone(), async {
         let path = runtime::binary("google")
             .ok_or_else(|| AppError::new("CLI_MISSING", "Install Antigravity first."))?;
         let workspace = runtime::workspace("google")?;
@@ -662,6 +714,30 @@ pub fn antigravity_usage(value: &Value) -> Result<AccountUsage> {
     }
     Ok(out)
 }
+pub async fn completed_message_account(
+    db: &Database,
+    provider: &str,
+    message: &str,
+) -> Result<Option<AccountRef>> {
+    let provider = provider.to_owned();
+    let message = message.to_owned();
+    db.call(move |c| {
+        let mut q = c.prepare(
+            "SELECT DISTINCT a.account_id FROM account_executions a
+             JOIN execution_logs l ON l.id=a.log_id
+             JOIN provider_accounts p ON p.provider=a.provider AND p.id=a.account_id
+             WHERE l.message_id=? AND l.outcome='complete' AND a.provider=? AND a.account_epoch=p.epoch
+             LIMIT 2",
+        )?;
+        let ids = q.query_map(params![message, provider], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(match ids.as_slice() {
+            [id] => Some(AccountRef { provider, id: id.clone() }),
+            _ => None,
+        })
+    })
+    .await
+}
 pub async fn matches_message(
     db: &Database,
     account: &AccountRef,
@@ -680,7 +756,7 @@ pub async fn invalidate(db: &Database, account: &AccountRef) -> Result<()> {
 }
 pub async fn signed_out(db: &Database, account: &AccountRef) -> Result<()> {
     let account = account.clone();
-    within(account.clone(),async {
+    within_owner(db, account.clone(),async {
         let mut config=agents::connection(db,&account.provider).await?;
         config.models.clear();config.model=None;config.checked_at=None;config.reported_email=None;config.plan_name=None;
         agents::save(db,&config).await?;
@@ -865,6 +941,38 @@ mod tests {
         assert_eq!(super::antigravity_usage(&value).unwrap().windows.len(), 3);
     }
     #[tokio::test]
+    async fn provider_refresh_keeps_its_directory_and_discards_a_late_reply() {
+        let root = tempfile::tempdir().unwrap();
+        let db = crate::database::Database::open_desktop(root.path()).await.unwrap();
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+        let pinned = db.pin().unwrap();
+        let account = super::AccountRef { provider: "google".into(), id: "default".into() };
+        let original = pinned.provider_directory().unwrap().unwrap();
+        let late = super::within_owner(&pinned, account.clone(), async {
+            assert_eq!(super::provider_home().as_ref(), Some(&original));
+            db.switch_owner(Some("B"), u64::MAX).await.unwrap();
+            assert_ne!(db.provider_directory().unwrap().as_ref(), Some(&original));
+            assert_eq!(super::provider_home().as_ref(), Some(&original));
+            db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+            Ok("stale provider result")
+        }).await;
+        assert!(late.is_err());
+        assert!(super::provider_home().is_none());
+        let mut dispatched = false;
+        let queued = super::within_owner(&pinned, account.clone(), async {
+            dispatched = true;
+            Ok(())
+        }).await;
+        assert!(queued.is_err());
+        assert!(!dispatched);
+        let current = super::within_owner(&db.pin().unwrap(), account, async {
+            Ok(super::provider_home())
+        }).await.unwrap();
+        assert_eq!(current, Some(original));
+        db.close().await;
+    }
+
+    #[tokio::test]
     async fn google_quota_cannot_restore_a_signed_out_or_changed_identity() {
         let (_dir, db) = db().await;
         let account = super::resolve(&db, "google", None).await.unwrap();
@@ -899,6 +1007,40 @@ mod tests {
             .unwrap();
         (dir, db)
     }
+    #[tokio::test]
+    async fn guest_access_keeps_one_slot_per_provider_and_restores_members_only_routes() {
+        let (_dir, mut db) = db().await;
+        db.require_desktop_login();
+        let clone = db.clone();
+        assert!(!db.has_access());
+        for provider in ["openai", "google", "claude"] {
+            assert!(add(&db, provider).await.is_err());
+            assert_eq!(resolve(&db, provider, None).await.unwrap().id, "default");
+        }
+        db.set_access_until(u64::MAX);
+        let second = add(&db, "openai").await.unwrap();
+        select(&db, &resolve(&db, "openai", Some(&second)).await.unwrap())
+            .await
+            .unwrap();
+        assert!(clone.has_access());
+        db.set_access_until(1);
+        assert!(!clone.has_access());
+        assert!(resolve(&clone, "openai", Some(&second)).await.is_err());
+        assert_eq!(resolve(&clone, "openai", None).await.unwrap().id, "default");
+        for provider in ["api", "orchestrator"] {
+            assert_eq!(
+                resolve(&clone, provider, None).await.unwrap_err().code,
+                "LOGIN_REQUIRED"
+            );
+        }
+        let rows = list(&clone).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| row.id == "default" && row.selected));
+        db.set_access_until(u64::MAX);
+        assert_eq!(resolve(&clone, "openai", None).await.unwrap().id, second);
+        assert_eq!(list(&clone).await.unwrap().len(), 4);
+    }
+
     #[tokio::test]
     async fn five_account_limit_is_atomic_and_independent_for_each_provider() {
         let (_dir, db) = db().await;

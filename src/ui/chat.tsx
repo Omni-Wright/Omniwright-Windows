@@ -17,6 +17,7 @@ import {
   Show,
   For,
   untrack,
+  type JSX,
 } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import {
@@ -54,6 +55,7 @@ import type {
   ImageAttachment,
 } from "../bindings";
 import {
+  ownerCall,
   call,
   errorMessage,
   stream,
@@ -65,6 +67,7 @@ import { providerName } from "./blocks";
 import { VirtualMessages } from "./virtual-messages";
 import { MessageView } from "./message";
 import { ModelPicker } from "./model-picker";
+import { draftWriter } from "./draft-queue";
 import {
   designBrief,
   designSummary,
@@ -90,6 +93,15 @@ export interface ChatProps {
     model: string | null;
   }) => void;
   onDraftChange?: (dirty: boolean) => void;
+  onGuestDraft?: (text: string) => void;
+  guestCopy?: string;
+  copyRecipient?: string;
+  dismissGuestCopy?: () => void;
+  guest?: boolean;
+  outlineFor?: string;
+  dismissOutline?: () => void;
+  storageKey?: string;
+  ownerGeneration?: string;
   designEngine?: import("@omniwright/image/src/ui/graphics-engines.ts").GraphicsEngine;
   agentProjectRoot?: () => string | undefined;
   onDesignEvent?: (
@@ -115,6 +127,7 @@ export interface ChatProps {
     send?: boolean;
     append?: boolean;
   };
+  welcome?: JSX.Element;
   workspace?: "home" | "code" | "design";
   designTarget?: "web" | "mobile";
   designContext?: (options?: {
@@ -143,6 +156,7 @@ export interface ChatProps {
   refreshProviders: () => Promise<void>;
 }
 export function Chat(props: ChatProps) {
+  const call = ownerCall();
   const [composerExpanded, setComposerExpanded] = createSignal(false);
   const [interaction, setInteraction] = createSignal<InteractionState>({
     objective: "",
@@ -409,6 +423,47 @@ export function Chat(props: ChatProps) {
     currentAccount(props.mode)?.connection.models.find(
       (row) => row.id === selectedModel(props.mode),
     );
+  const chatProviderMode = () =>
+    ["auto", "openai", "google", "claude"].includes(props.mode);
+  const routeAccounts = () =>
+    props.mode === "auto"
+      ? availableAccounts().filter((a) =>
+          ["openai", "google", "claude"].includes(a.provider),
+        )
+      : [currentAccount(props.mode)].filter((a) => a !== undefined);
+  const canRoute = () =>
+    routeAccounts().some(
+      (account) =>
+        account.status.eligible &&
+        account.connection.models.some(
+          (model) =>
+            model.id !== "default" &&
+            (props.mode !== "auto" ||
+              !["codex-auto-review", "gpt-reserve"].includes(model.id)),
+        ),
+    );
+  const setupMessage = () => {
+    const who = props.guest ? "Guest" : "Signed in to Omniwright";
+    if (canRoute()) return who + " · Provider connected";
+    if (routeAccounts().length)
+      return (
+        who + " · Provider unavailable. Check its status, models and quota."
+      );
+    const disconnected = props.accounts?.some(
+      (row) =>
+        (props.mode === "auto" || row.provider === props.mode) &&
+        (!row.signedIn || !row.status.installed),
+    );
+    return (
+      who +
+      (disconnected
+        ? " · Provider disconnected."
+        : " · No provider connected.") +
+      (props.guest
+        ? " Use one account per provider."
+        : " Your draft stays here.")
+    );
+  };
   const effortKey = () =>
     `${props.mode}:${currentAccount(props.mode)?.id}:${selectedModel(props.mode)}`;
   const selectedEffort = () => {
@@ -597,6 +652,44 @@ export function Chat(props: ChatProps) {
     Record<string, DocumentInput[]>
   >({});
   const [drafts, setDrafts] = createStore<Record<string, string>>({});
+  const [draftReady, setDraftReady] = createSignal("");
+  const [draftIssue, setDraftIssue] = createSignal("");
+  const [draftReadFailed, setDraftReadFailed] = createSignal(false);
+  const [readAttempt, retryDraftRead] = createSignal(0);
+  const draftKey = () =>
+    props.selected
+      ? "conversation/" + props.selected
+      : "new/" +
+        (props.workspace === "design"
+          ? "design/" +
+            (props.designEngine === "video"
+              ? "video"
+              : props.designEngine && props.designEngine !== "ui-ux"
+                ? "images"
+                : "ui-ux")
+          : props.workspace === "code"
+            ? "code"
+            : "home");
+  let draftEdits = 0;
+  let draftReadVersion = 0;
+  const writer = draftWriter(
+    (key, text) => call("chat_draft_save", { key, text }),
+    (error) => {
+      if (!disposed)
+        setDraftIssue(
+          error
+            ? "Draft recovery could not be saved. Keep this view open and retry before signing in or closing."
+            : "",
+        );
+    },
+    () => {
+      if (props.storageKey && draft() && draftReady() !== draftKey())
+        throw Error(
+          "Return to chat and finish recovering your draft before switching accounts.",
+        );
+    },
+  );
+  onCleanup(() => writer.dispose());
   const [imageDrafts, setImageDrafts] = createStore<
     Record<string, ImageAttachment[]>
   >({});
@@ -615,12 +708,14 @@ export function Chat(props: ChatProps) {
   onCleanup(() => props.onDraftChange?.(false));
   let previous: string | null = props.selected;
   async function refresh(id: string) {
+    if (disposed) return;
     if (props.selected !== id) {
       await props.refreshChats();
       return;
     }
     const version = ++detailVersion;
     const value = await call("get_conversation", { id, limit: 80 });
+    if (disposed) return;
     if (props.selected === id && version === detailVersion) {
       setConversation(value);
       setInteraction(
@@ -699,6 +794,45 @@ export function Chat(props: ChatProps) {
       },
     ),
   );
+  createEffect(
+    on([draftKey, readAttempt], ([key]) => {
+      setDraftReady("");
+      setDraftReadFailed(false);
+      if (!props.storageKey) return;
+      const version = ++draftReadVersion,
+        before = untrack(draft),
+        edits = draftEdits;
+      void call("chat_draft_read", { key })
+        .then((saved) => {
+          if (disposed || version !== draftReadVersion || draftKey() !== key)
+            return;
+          if (
+            typeof saved === "string" &&
+            saved.length <= 64000 &&
+            !before &&
+            draft() === before &&
+            draftEdits === edits
+          )
+            setDraft(saved);
+          setDraftIssue("");
+          setDraftReady(key);
+        })
+        .catch(() => {
+          if (!disposed && version === draftReadVersion && draftKey() === key) {
+            setDraftIssue(
+              "Draft recovery is unavailable. Keep this draft open until it can be saved.",
+            );
+            setDraftReadFailed(true);
+          }
+        });
+    }),
+  );
+  createEffect(() => {
+    const text = draft(),
+      key = draftKey();
+    if (props.storageKey && draftReady() === key) writer.write(key, text);
+    if (props.guest) props.onGuestDraft?.(draftReady() === key ? text : "");
+  });
   createEffect(() => {
     messages.length;
     revision();
@@ -714,7 +848,12 @@ export function Chat(props: ChatProps) {
     else controller?.abort();
   });
   function receive(event: NativeEvent, id: string) {
-    if (currentId !== id || event.conversationId !== id) return;
+    if (
+      props.ownerGeneration &&
+      event.ownerGeneration !== props.ownerGeneration
+    )
+      return;
+    if (disposed || currentId !== id || event.conversationId !== id) return;
     if (event.type === "code_state") {
       props.onCodeState?.(
         event.data as unknown as import("../bindings").CodeState,
@@ -797,6 +936,8 @@ export function Chat(props: ChatProps) {
   let attaching: number | null = null;
   onCleanup(() => {
     disposed = true;
+    generation++;
+    detailVersion++;
   });
   createEffect(
     on(backgroundRevision, () => {
@@ -883,6 +1024,16 @@ export function Chat(props: ChatProps) {
     if (!options.continueDesign) designRounds = 0;
     if (
       !cancelling &&
+      props.workspace === "home" &&
+      chatProviderMode() &&
+      !canRoute()
+    ) {
+      setError(setupMessage());
+      return;
+    }
+    if (
+      !cancelling &&
+      !options.confirmed &&
       ((props.mode !== "auto" && !selectedModel(props.mode)) ||
         (options.mode && options.mode !== props.mode))
     ) {
@@ -891,19 +1042,27 @@ export function Chat(props: ChatProps) {
     }
     // Capture the requested route before conversation creation or any other
     // await; parent navigation can change props while that request is pending.
-    const route = {
-      mode: options.mode || props.mode,
-      accountId:
-        props.mode === "auto" ? null : (currentAccount(props.mode)?.id ?? null),
-      modelId: props.mode === "auto" ? null : selectedModel(props.mode),
-      reasoningEffort: props.mode === "auto" ? null : selectedEffort(),
-    };
+    const route =
+      props.mode === "auto"
+        ? {
+            mode: "auto",
+            accountId: null,
+            modelId: null,
+            reasoningEffort: null,
+          }
+        : {
+            mode: options.mode || props.mode,
+            accountId: currentAccount(props.mode)?.id ?? null,
+            modelId: selectedModel(props.mode),
+            reasoningEffort: selectedEffort(),
+          };
     const submittedImages =
       options.retry || options.interactionReply || options.continueDesign
         ? []
         : images().slice();
     const origin = props.selected;
     const viewGeneration = generation;
+    const originDraftKey = draftKey();
     const projectRoot = props.agentProjectRoot?.();
     setBusy(true);
     setStarting(true);
@@ -912,7 +1071,7 @@ export function Chat(props: ChatProps) {
     follow = true;
     let id = props.selected;
     const designRetry =
-      !!options.retry && !!(props.designPrompt || props.workspace === "code");
+      !!options.retry && !options.confirmed && !!(props.designPrompt || props.workspace === "code");
     const previousUser = designRetry
       ? [...messages]
           .slice(
@@ -971,7 +1130,7 @@ export function Chat(props: ChatProps) {
           "Send the design request again to regenerate it against the current canvas.",
         );
       let designContext = "";
-      if (!cancelling && props.designContext) {
+      if (!cancelling && !options.confirmed && props.designContext) {
         designContext = await props.designContext({
           continuation:
             !!options.continueDesign ||
@@ -989,6 +1148,7 @@ export function Chat(props: ChatProps) {
             props.workspace === "home" ? "chat" : (props.workspace ?? "chat"),
           ...(projectRoot ? { projectRoot } : {}),
         });
+        if (disposed) return;
         id = c.id;
         if (props.selected === origin && generation === viewGeneration) {
           currentId = id;
@@ -1011,7 +1171,10 @@ export function Chat(props: ChatProps) {
         setDocumentDrafts(id, []);
         if (!origin) setDocumentDrafts("new", []);
         if (!origin) setImageDrafts("new", []);
-        if (!origin && drafts.new?.trim() === content) setDrafts("new", "");
+        if (!origin && drafts.new?.trim() === content) {
+          setDrafts("new", "");
+          if (props.storageKey) writer.write(originDraftKey, "");
+        }
       }
       const prompt = cancelling
         ? content
@@ -1059,6 +1222,7 @@ export function Chat(props: ChatProps) {
       if (input.accountId)
         requestAccount = { provider: input.mode, accountId: input.accountId };
       const callback: (event: NativeEvent) => void = (event) => {
+        if (disposed) return;
         if (
           event.type === "user" ||
           event.type === "assistant" ||
@@ -1117,19 +1281,21 @@ export function Chat(props: ChatProps) {
         controller = undefined;
         observer = undefined;
       }
-      if (id)
+      if (!disposed && id)
         await refresh(id).catch((error) => {
           if (currentId === id) setError(errorMessage(error));
         });
-      if (ownsView) {
+      if (!disposed && ownsView) {
         setBusy(false);
         void refreshContext();
       }
-      if (requestAccount) {
+      if (!disposed && requestAccount) {
         void call("refresh_provider_account", requestAccount)
           .catch(() => {})
-          .then(() => props.refreshProviders());
-      } else void props.refreshProviders();
+          .then(() => {
+            if (!disposed) return props.refreshProviders();
+          });
+      } else if (!disposed) void props.refreshProviders();
     }
   }
   async function update(data: { title?: string; favorite?: boolean }) {
@@ -1390,22 +1556,24 @@ export function Chat(props: ChatProps) {
         <Show
           when={messages.length || busy()}
           fallback={
-            <div class="welcome">
-              <h2>
-                {props.workspace === "code"
-                  ? "Start a task"
-                  : props.workspace === "design"
-                    ? "What would you like to design?"
-                    : "What can I help with?"}
-              </h2>
-              <p>
-                {props.workspace === "code"
-                  ? "Describe a change, investigate a bug, or ask about your code."
-                  : props.workspace === "design"
-                    ? "Create with the agent, refine with the tools."
-                    : "Think it through, build something, or bring an idea to life."}
-              </p>
-            </div>
+            props.welcome ?? (
+              <div class="welcome">
+                <h2>
+                  {props.workspace === "code"
+                    ? "Start a task"
+                    : props.workspace === "design"
+                      ? "What would you like to design?"
+                      : "What can I help with?"}
+                </h2>
+                <p>
+                  {props.workspace === "code"
+                    ? "Describe a change, investigate a bug, or ask about your code."
+                    : props.workspace === "design"
+                      ? "Create with the agent, refine with the tools."
+                      : "Think it through, build something, or bring an idea to life."}
+                </p>
+              </div>
+            )
           }
         >
           <Show when={older()}>
@@ -1491,20 +1659,107 @@ export function Chat(props: ChatProps) {
         </Show>
         <Show
           when={
-            !(props.accounts ?? []).some(
-              (a) =>
-                a.signedIn &&
-                a.status.eligible &&
-                props.providers.find((p) => p.id === a.provider)?.enabled,
-            ) &&
-            props.providers.length &&
             !busy() &&
-            (props.mode === "auto" || props.mode === "openai")
+            chatProviderMode() &&
+            (!canRoute() || (props.workspace === "home" && !props.selected))
+          }
+        >
+          <div class="setup-hint" role="status">
+            <span>{setupMessage()}</span>
+            <Show when={!canRoute()}>
+              <a href="#/settings/providers">
+                {routeAccounts().length
+                  ? "Review provider connection"
+                  : "Connect a chat provider"}
+              </a>
+            </Show>
+          </div>
+        </Show>
+        <Show
+          when={
+            !props.guest &&
+            !props.selected &&
+            props.guestCopy &&
+            props.copyRecipient
           }
         >
           <div class="setup-hint">
-            <span>Sign in to a provider account to send messages</span>
-            <a href="#/settings">Providers</a>
+            <span>
+              Add guest text to the new chat draft for {props.copyRecipient}?
+              The original stays in guest chat. Nothing is sent.
+            </span>
+            <button
+              type="button"
+              class="button button-outline button-small"
+              disabled={
+                draftReady() !== "new/home" || starting() || !!draftIssue()
+              }
+              onClick={() => {
+                if (!props.guestCopy || disposed || draftKey() !== "new/home")
+                  return;
+                const text = [draft(), props.guestCopy]
+                  .filter(Boolean)
+                  .join("\n\n");
+                if (text.length > 16000) {
+                  setError(
+                    "Shorten the member draft before adding guest text.",
+                  );
+                  return;
+                }
+                ++draftEdits;
+                setDraft(text);
+                props.dismissGuestCopy?.();
+              }}
+            >
+              Add guest text
+            </button>
+            <button
+              type="button"
+              class="button button-ghost button-small"
+              onClick={() => props.dismissGuestCopy?.()}
+            >
+              Keep separate
+            </button>
+          </div>
+        </Show>
+        <Show when={props.guest && props.outlineFor}>
+          <div class="setup-hint">
+            <span>
+              Plan in chat without opening {props.outlineFor}. Review the draft
+              before sending.
+            </span>
+            <button
+              type="button"
+              class="button button-outline button-small"
+              disabled={!!props.storageKey && draftReady() !== draftKey()}
+              onClick={() => {
+                const text = [
+                  draft(),
+                  "Outline the steps for my " +
+                    props.outlineFor +
+                    " task in chat only. Ask for any missing details. Do not use plugins or change files.",
+                ]
+                  .filter(Boolean)
+                  .join("\n\n");
+                if (text.length > 16000) {
+                  setError(
+                    "Shorten your draft before adding the outline request.",
+                  );
+                  return;
+                }
+                setDraft(text);
+                props.dismissOutline?.();
+              }}
+            >
+              Add to draft
+            </button>
+            <button
+              type="button"
+              class="button button-ghost button-small"
+              onClick={() => props.dismissOutline?.()}
+            >
+              Dismiss
+            </button>
           </div>
         </Show>
         <Show
@@ -1624,6 +1879,19 @@ export function Chat(props: ChatProps) {
             }
           }}
         >
+          <Show when={draftIssue()}>
+            <p class="document-inputs" role="status">
+              {draftIssue()}
+              <Show when={draftReadFailed()}>
+                <button
+                  type="button"
+                  onClick={() => retryDraftRead((n) => n + 1)}
+                >
+                  Retry draft recovery
+                </button>
+              </Show>
+            </p>
+          </Show>
           <Show
             when={
               props.mode !== "auto" &&
@@ -1645,9 +1913,9 @@ export function Chat(props: ChatProps) {
             <div class="document-inputs">
               <small>
                 {props.mode === "auto"
-                  ? availableAccounts().length
+                  ? routeAccounts().length
                     ? "Auto may send to " +
-                      availableAccounts()
+                      routeAccounts()
                         .map((a) => providerName(a.provider) + " · " + a.label)
                         .join(", ") +
                       ". Choose Advanced to pin one account."
@@ -1770,6 +2038,7 @@ export function Chat(props: ChatProps) {
             maxLength={16000}
             rows={emptyChat() ? 1 : 2}
             onValue={(value) => {
+              ++draftEdits;
               setDraft(value);
               setHistoryIndex(-1);
             }}
@@ -1841,6 +2110,8 @@ export function Chat(props: ChatProps) {
             <span class="composer-key-hint">Shift + Enter for a new line</span>
             <div class="route-control">
               <ModelPicker
+                guest={props.guest}
+                storageKey={props.storageKey}
                 accounts={availableAccounts()}
                 automatic={props.mode === "auto"}
                 onAuto={() => props.setMode("auto")}
@@ -1897,6 +2168,9 @@ export function Chat(props: ChatProps) {
                     aria-label="Send message"
                     disabled={
                       props.designDisabled ||
+                      (props.workspace === "home" &&
+                        chatProviderMode() &&
+                        !canRoute()) ||
                       readingFiles() ||
                       !!pendingInteraction() ||
                       (!draft().trim() &&

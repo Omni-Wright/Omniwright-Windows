@@ -1,3 +1,4 @@
+import { signInForNativeCheck } from "./qa-account.mjs";
 import { chromium, expect } from "@playwright/test";
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -17,7 +18,23 @@ try {
   page.setDefaultNavigationTimeout(90000);
   const invoke = (command, args) =>
     page.evaluate(
-      ({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args),
+      async ({ command, args }) => {
+        const qaInvoke = async (command, args) => {
+          const runtime = window.__TAURI_INTERNALS__;
+          if (
+            command === "data_info" ||
+            command === "auth_status" ||
+            command.startsWith("plugin:")
+          )
+            return runtime.invoke(command, args);
+          const info = await runtime.invoke("data_info");
+          return runtime.invoke(command, {
+            ...args,
+            _ownerGeneration: info.ownerGeneration,
+          });
+        };
+        return qaInvoke(command, args);
+      },
       { command, args },
     );
   assert.match(
@@ -25,6 +42,7 @@ try {
     /profiles[\\/](?:system-e2e-|code-parity-e2e-)/,
   );
   page.on("pageerror", (e) => result.errors.push(e.message));
+  await signInForNativeCheck(page);
   const settings = await invoke("get_settings");
   await invoke("save_settings", {
     settings: { ...settings, onboardingComplete: true },
@@ -73,7 +91,9 @@ try {
   for (const destination of [
     "Chat",
     "Code",
-    "Design",
+    "UI/UX",
+    "Images",
+    "Video",
     "Settings",
     "Chat",
     "Code",
@@ -81,7 +101,9 @@ try {
     await click(destination);
     await expect(page).toHaveURL(
       new RegExp(
-        destination === "Chat" ? "#/$" : `#/${destination.toLowerCase()}$`,
+        destination === "Chat"
+          ? "#/$"
+          : `#/${destination.toLowerCase().replace("/", "")}$`,
       ),
     );
     if (destination === "Code")
@@ -100,7 +122,7 @@ try {
         "A workspace destination must show exactly one main surface.",
       );
     await page.screenshot({
-      path: `artifacts/system-repair/current-${destination.toLowerCase()}.png`,
+      path: `artifacts/system-repair/current-${destination.toLowerCase().replace("/", "")}.png`,
     });
   }
   const files = page.getByRole("button", {
@@ -216,14 +238,14 @@ try {
   await expect(codeDraft).toHaveValue(
     "Preserve this task draft through Settings and browser history",
   );
-  await click("Design");
+  await click("UI/UX");
   await page.goBack({ waitUntil: "domcontentloaded" });
   await expect(page).toHaveURL(/#\/code$/);
   await expect(codeDraft).toHaveValue(
     "Preserve this task draft through Settings and browser history",
   );
   await page.goForward({ waitUntil: "domcontentloaded" });
-  await expect(page).toHaveURL(/#\/design$/);
+  await expect(page).toHaveURL(/#\/uiux$/);
   await click("Code");
   await codeDraft.fill("");
   await click("Chat");
@@ -266,7 +288,7 @@ try {
     kind: "ui-ux",
   });
   await click("Chat");
-  await click("Design");
+  await click("UI/UX");
   await page
     .getByRole("button", { name: `Open ${project.name}`, exact: true })
     .first()
@@ -307,9 +329,9 @@ try {
     }
   }
   await page.setViewportSize({ width: 1280, height: 860 });
-  for (const name of ["Settings", "Chat", "Code", "Design"]) {
+  for (const name of ["Settings", "Chat", "Code", "UI/UX"]) {
     await click(name);
-    await record(`design-return-${name}`);
+    await record(`design-return-${name.replace("/", "")}`);
   }
   writeFileSync(
     "artifacts/system-repair/navigation-audit.json",

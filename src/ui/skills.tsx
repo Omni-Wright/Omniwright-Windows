@@ -1,5 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import {
+  ownerCall,
   call,
   errorMessage,
   type BuiltinSkill,
@@ -7,6 +8,7 @@ import {
 } from "./api";
 import "../api-models.css";
 export function Skills() {
+  const call = ownerCall();
   const [catalog, setCatalog] = createSignal<BuiltinSkill[]>([]);
   const [settings, setSettings] = createSignal<SkillSettings | null>(null);
   const [pending, setPending] = createSignal(false);

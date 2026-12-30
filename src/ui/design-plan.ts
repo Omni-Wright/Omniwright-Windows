@@ -261,7 +261,12 @@ type Layer = {
   children?: Layer[];
 };
 export type PlanDocument = { pages: Layer[] };
-export function studioDelivery(plan: StudioDesignPlan, document: PlanDocument) {
+export function studioDelivery(
+  plan: StudioDesignPlan,
+  document: PlanDocument,
+  onIssue?: (label: string, frameId?: string | number) => void,
+  cache?: Map<string, { source: string; targets: Set<string> }>,
+) {
   const roots = document.pages
     .flatMap((page) => page.children ?? [])
     .filter(
@@ -275,12 +280,45 @@ export function studioDelivery(plan: StudioDesignPlan, document: PlanDocument) {
     return typeof original === "string" ? original : node.name;
   };
   const byName = new Map(roots.map((node) => [planned(node), node]));
+  const ids = new Set<string>();
+  const duplicateIds = new Set<string>();
+  for (const root of roots) {
+    const id = String(root.id);
+    if (ids.has(id)) duplicateIds.add(id);
+    ids.add(id);
+  }
+  const masters = new Set(
+    roots
+      .filter(
+        (root) => root.pluginData?.["promptRouter.designFoundation"] === "1",
+      )
+      .flatMap((root) => root.children ?? [])
+      .filter((child) => child.type?.toUpperCase() === "COMPONENT")
+      .map((child) => String(child.id)),
+  );
+  function componentsCurrent(root: Layer) {
+    const encoded = root.pluginData?.["promptRouter.plannedComponents"];
+    if (encoded === undefined) return true;
+    if (typeof encoded !== "string" || encoded.length > 8192) return false;
+    try {
+      const values = JSON.parse(encoded);
+      return (
+        Array.isArray(values) &&
+        values.length > 0 &&
+        values.every((id) => typeof id === "string" && masters.has(id))
+      );
+    } catch {
+      return false;
+    }
+  }
   const ambiguous = new Set(
     roots.filter((node) => byName.get(planned(node)) !== node).map(planned),
   );
   for (const [name, root] of byName) {
     if (
       ambiguous.has(name) ||
+      duplicateIds.has(String(root.id)) ||
+      !componentsCurrent(root) ||
       (plan.depth.value === "detailed" &&
         !root.children?.some((child) => child.visible !== false))
     )
@@ -289,24 +327,49 @@ export function studioDelivery(plan: StudioDesignPlan, document: PlanDocument) {
   const pending = [...plan.screens, ...plan.states]
     .filter((item) => !byName.has(item.name))
     .map((item) => item.name);
+  for (const name of pending) {
+    const parent = plan.states.find((state) => state.name === name)?.screen;
+    const matches = roots.filter((node) => planned(node) === name);
+    const target =
+      matches.length === 1
+        ? matches[0]
+        : parent
+          ? byName.get(parent)
+          : undefined;
+    onIssue?.(name, target?.id);
+  }
   function destinations(value: unknown, result: Set<string>) {
-    if (!value || typeof value !== "object") return;
-    for (const [key, child] of Object.entries(value)) {
-      if (
-        key === "dest" &&
-        (typeof child === "string" || typeof child === "number")
-      )
-        result.add(String(child));
-      else if (
-        (key === "type" || key === "kind") &&
-        ["back", "closeOverlay", "close_overlay"].includes(String(child))
-      )
-        result.add("$back");
-      else destinations(child, result);
+    if (!Array.isArray(value)) return;
+    for (const interaction of value) {
+      if (!interaction || interaction.enabled === false) continue;
+      const actions = Array.isArray(interaction.actions)
+        ? interaction.actions
+        : [interaction.action];
+      for (const action of actions) {
+        if (!action) continue;
+        const type = action.type ?? action.kind;
+        if (
+          ["navigate", "openOverlay", "swapOverlay"].includes(type) &&
+          (typeof action.dest === "string" || typeof action.dest === "number")
+        )
+          result.add(String(action.dest));
+        else if (["back", "closeOverlay", "close_overlay"].includes(type))
+          result.add("$back");
+        // A conditional requires playback with the correct variables.
+      }
     }
   }
   const edges = new Map<string, Set<string>>();
-  for (const root of roots) {
+  for (const name of new Set(plan.flows.flatMap((flow) => flow.steps))) {
+    const root = byName.get(name);
+    if (!root) continue;
+    const key = String(root.id);
+    const source = cache ? JSON.stringify([plan.depth.value, root]) : "";
+    const previous = cache?.get(key);
+    if (previous?.source === source) {
+      edges.set(key, previous.targets);
+      continue;
+    }
     const targets = new Set<string>();
     function walk(node: Layer) {
       if (node.visible === false) return;
@@ -315,8 +378,11 @@ export function studioDelivery(plan: StudioDesignPlan, document: PlanDocument) {
       node.children?.forEach(walk);
     }
     walk(root);
-    edges.set(String(root.id), targets);
+    edges.set(key, targets);
+    cache?.set(key, { source, targets });
   }
+  if (cache)
+    for (const id of cache.keys()) if (!edges.has(id)) cache.delete(id);
   const missingLinks: string[] = [];
   for (const flow of plan.flows)
     for (let i = 1; i < flow.steps.length; i++) {
@@ -330,8 +396,11 @@ export function studioDelivery(plan: StudioDesignPlan, document: PlanDocument) {
           targets?.has("$back") &&
           edges.get(String(to.id))?.has(String(from.id))
         )
-      )
-        missingLinks.push(`${flow.steps[i - 1]} → ${flow.steps[i]}`);
+      ) {
+        const link = `${flow.steps[i - 1]} → ${flow.steps[i]}`;
+        missingLinks.push(link);
+        onIssue?.(link, from.id);
+      }
     }
   return {
     pending,

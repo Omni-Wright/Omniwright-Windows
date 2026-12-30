@@ -1,4 +1,4 @@
-import { designStore } from "./design-recovery";
+import { designStore, editorWrite } from "./design-recovery";
 import type { DesignCommand } from "@omniwright/uiux/src/ui/design-commands.ts";
 
 export type LibraryNode = {
@@ -19,8 +19,8 @@ const versionTag = "omniwright.libraryVersion";
 const prefix = "component:";
 export type Edition = { source: string; version: number; master: LibraryNode };
 
-export async function libraryEditions() {
-  const db = await designStore();
+export async function libraryEditions(owner = "guest") {
+  const db = await designStore(owner);
   return new Promise<Edition[]>((resolve, reject) => {
     const query = db
       .transaction("projects")
@@ -34,11 +34,16 @@ export async function libraryEditions() {
   });
 }
 
-export async function publishComponent(project: string, master: LibraryNode) {
+export async function publishComponent(
+  project: string,
+  master: LibraryNode,
+  owner = "guest",
+) {
   if (master.type !== "COMPONENT" || master.pluginData?.[sourceTag])
     throw Error("Publish from the original main component.");
   return storeEdition(
     componentEdition(project + "/" + master.id, Date.now(), master),
+    owner,
   );
 }
 
@@ -105,13 +110,11 @@ function componentEdition(
   return edition;
 }
 
-export async function storeEdition(edition: Edition) {
+export async function storeEdition(edition: Edition, owner = "guest") {
   const { source, version } = edition;
-  const db = await designStore();
+  const db = await designStore(owner);
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("projects", "readwrite", {
-      durability: "strict",
-    });
+    const tx = editorWrite(db, "strict");
     tx.oncomplete = () => resolve();
     tx.onabort = () =>
       reject(
@@ -124,10 +127,10 @@ export async function storeEdition(edition: Edition) {
   return edition;
 }
 
-export async function removeEdition(edition: Edition) {
-  const db = await designStore();
+export async function removeEdition(edition: Edition, owner = "guest") {
+  const db = await designStore(owner);
   await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction("projects", "readwrite");
+    const tx = editorWrite(db);
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error);
     tx.objectStore("projects").delete(

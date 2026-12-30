@@ -1,9 +1,6 @@
 //! The public key and HTTPS endpoint are compiled into a signed release.
 //! Local builds do not load an updater or send background update requests.
-use crate::core::{
-    errors::{AppError, Result},
-    state::AppState,
-};
+use crate::core::errors::{AppError, Result};
 #[tauri::command]
 pub async fn update_configuration() -> Result<serde_json::Value> {
     Ok(serde_json::json!({"configured":cfg!(feature="signed-updater")}))
@@ -67,7 +64,7 @@ pub async fn check_update(app: tauri::AppHandle) -> Result<serde_json::Value> {
 #[tauri::command]
 pub async fn install_update(
     app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
+    state: crate::owner_state::OwnerState,
     version: String,
 ) -> Result<()> {
     let _guard = state.reserve()?;

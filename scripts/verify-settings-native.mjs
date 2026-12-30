@@ -34,7 +34,23 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   const invoke = (command, args) =>
     page.evaluate(
-      ({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args),
+      async ({ command, args }) => {
+        const qaInvoke = async (command, args) => {
+          const runtime = window.__TAURI_INTERNALS__;
+          if (
+            command === "data_info" ||
+            command === "auth_status" ||
+            command.startsWith("plugin:")
+          )
+            return runtime.invoke(command, args);
+          const info = await runtime.invoke("data_info");
+          return runtime.invoke(command, {
+            ...args,
+            _ownerGeneration: info.ownerGeneration,
+          });
+        };
+        return qaInvoke(command, args);
+      },
       { command, args },
     );
   const info = await invoke("data_info");
@@ -48,8 +64,23 @@ try {
       rows = await invoke("provider_accounts");
     }
     const rejection = await page.evaluate(async (provider) => {
+      const qaInvoke = async (command, args) => {
+        const runtime = window.__TAURI_INTERNALS__;
+        if (
+          command === "data_info" ||
+          command === "auth_status" ||
+          command.startsWith("plugin:")
+        )
+          return runtime.invoke(command, args);
+        const info = await runtime.invoke("data_info");
+        return runtime.invoke(command, {
+          ...args,
+          _ownerGeneration: info.ownerGeneration,
+        });
+      };
+
       try {
-        await window.__TAURI_INTERNALS__.invoke("add_provider_account", {
+        await qaInvoke("add_provider_account", {
           provider,
         });
         return null;

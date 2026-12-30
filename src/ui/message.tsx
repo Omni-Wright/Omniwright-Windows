@@ -2,7 +2,7 @@ import { MessageImages } from "./message-images";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { Check, Copy, Download, RefreshCw, LoaderCircle } from "lucide-solid";
 import type { Message } from "../bindings";
-import { call, errorMessage, type ProviderId } from "./api";
+import { ownerCall, call, errorMessage, type ProviderId } from "./api";
 import { Blocks, providerName } from "./blocks";
 export function MessageView(props: {
   message: Message;
@@ -17,6 +17,7 @@ export function MessageView(props: {
   completionLabel?: string;
   modelName?: string;
 }) {
+  const call = ownerCall();
   const [answer, setAnswer] = createSignal(""),
     [copied, setCopied] = createSignal(false),
     [notice, setNotice] = createSignal(""),
@@ -147,11 +148,11 @@ export function MessageView(props: {
                 when={props.message.status !== "confirmation"}
                 fallback={
                   <div class="handoff-card">
-                    <p>
-                      Your prompt and context will be sent to{" "}
-                      {providerName(props.message.providerId)} and may use your
-                      plan allowance.
-                    </p>
+                    <Show when={props.message.content}>
+                      <Blocks blocks={props.message.blocks} />
+                    </Show>
+                    <p>{props.message.routingReason}</p>
+                    <p>Sending may use your plan allowance.</p>
                     <button
                       class="button button-primary button-small"
                       disabled={props.busy || !props.latest}

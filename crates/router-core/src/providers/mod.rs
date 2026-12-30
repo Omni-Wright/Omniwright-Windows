@@ -138,15 +138,17 @@ pub async fn statuses_with_refresh(
             },
         })
         .collect::<Vec<_>>();
-    let api = api::status(db).await?;
-    if !api.models.is_empty() {
-        all.push(api);
+    if db.has_access() {
+        let api = api::status(db).await?;
+        if !api.models.is_empty() {
+            all.push(api);
+        }
+        let orchestration = orchestrators::status(db).await?;
+        if !orchestration.models.is_empty() {
+            all.push(orchestration);
+        }
     }
-    let orchestration = orchestrators::status(db).await?;
-    if !orchestration.models.is_empty() {
-        all.push(orchestration);
-    }
-    if acp::configured() {
+    if db.has_access() && acp::configured() {
         all.push(acp::Acp::new(Default::default()).detect().await);
     }
     let settings = db.settings().await?;

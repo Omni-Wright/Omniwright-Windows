@@ -46,6 +46,7 @@ impl Assignment {
 
 #[derive(Clone)]
 struct Events {
+    owner: crate::database::Database,
     execution: String,
     conversation: String,
     emit: Emit,
@@ -53,6 +54,9 @@ struct Events {
 }
 impl Events {
     fn send(&self, mut data: Value) {
+        if !self.owner.has_access() {
+            return;
+        }
         if let Some(id) = data["jobId"].as_str().map(str::to_owned) {
             if let Ok(mut snapshots) = self.snapshots.lock() {
                 if let Some(previous) = snapshots.get(&id).and_then(Value::as_object) {
@@ -70,15 +74,15 @@ impl Events {
     }
     fn event(&self, data: Value) -> ExecutionEvent {
         ExecutionEvent {
+            owner_generation: self.owner.generation().ok(),
             execution_id: self.execution.clone(),
             conversation_id: self.conversation.clone(),
             kind: "design_job".into(),
             data,
         }
     }
-    async fn replay(&self, state: &AppState, coordinator: &Message, count: usize) -> Result<()> {
-        let receipts = state
-            .db
+    async fn replay(&self, coordinator: &Message, count: usize) -> Result<()> {
+        let receipts = self.owner
             .interaction_state(&self.conversation)
             .await?
             .receipts;
@@ -89,6 +93,7 @@ impl Events {
             .collect::<HashSet<_>>();
         (self.emit)(self.event(json!({"jobId":"group","status":"started","messageId":coordinator.id,"foundationSaved":saved.contains(coordinator.id.as_str()),"total":count,"parallelism":PARALLELISM})));
         (self.emit)(ExecutionEvent {
+            owner_generation: Some(self.owner.generation()?),
             execution_id: self.execution.clone(),
             conversation_id: self.conversation.clone(),
             kind: "snapshot".into(),
@@ -613,7 +618,7 @@ async fn generate(
     .await?;
     let base = state
         .db
-        .path
+        .path()?
         .parent()
         .ok_or_else(|| AppError::new("WORKSPACE", "Application data is unavailable."))?
         .join("workspaces")
@@ -633,6 +638,9 @@ async fn generate(
     let forbidden = tools.clone();
     let stop_tools = token.clone();
     let callback = Arc::new(move |event| {
+        if !updates.owner.has_access() {
+            return;
+        }
         activity.send_replace((tokio::time::Instant::now(), true));
         if matches!(
             &event,
@@ -778,6 +786,7 @@ async fn worker(
             tools.clone(),
         )
         .await;
+        events.owner.generation()?;
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => {
@@ -913,6 +922,8 @@ pub async fn run_group(
     resumes: &mut tokio::sync::mpsc::Receiver<ResumeRequest>,
     target: Arc<Mutex<Emit>>,
 ) -> Result<()> {
+    let pinned = state.pin()?;
+    let state = &pinned;
     super::design_brief::validate_plan(plan)?;
     let context = compact_context(workspace_context)?;
     let assignments = assignments(plan, &context);
@@ -929,6 +940,7 @@ pub async fn run_group(
         ));
     }
     let events = Events {
+        owner: state.db.clone(),
         execution: execution_id.into(),
         conversation: coordinator.conversation_id.clone(),
         emit,
@@ -1007,10 +1019,11 @@ pub async fn run_group(
             control = resumes.recv(), if resumes_open => if let Some(control) = control {
                 if control.acknowledged.is_closed() { continue; }
                 if let Ok(mut observer) = target.lock() { *observer = control.emit; }
-                events.replay(state, coordinator, count).await?; let _ = control.acknowledged.send(());
+                events.replay(coordinator, count).await?; let _ = control.acknowledged.send(());
             } else { resumes_open = false; },
         }
     }
+    state.db.generation()?;
     events.send(json!({"jobId":"group","status":if token.is_cancelled(){"cancelled"}else{"complete"},"total":count,"completed":completed,"failed":failed}));
     Ok(())
 }
@@ -1147,6 +1160,7 @@ mod tests {
         peak: Arc<AtomicUsize>,
         prompts: Arc<Mutex<Vec<(String, Option<AccountRef>, bool)>>>,
         wait_for_cancel: bool,
+        release: Option<Arc<tokio::sync::Notify>>,
     }
     #[async_trait::async_trait]
     impl Provider for Fake {
@@ -1191,7 +1205,11 @@ mod tests {
                 cancel.cancelled().await;
                 return Err(AppError::new("CANCELLED", "Stopped"));
             }
-            tokio::time::sleep(Duration::from_millis(60)).await;
+            if let Some(release) = &self.release {
+                release.notified().await;
+            } else {
+                tokio::time::sleep(Duration::from_millis(60)).await;
+            }
             assert!(prompt.contains("minified JSON"));
             assert!(prompt.contains("example data in the frozen screen purposes"));
             let assigned: Value = serde_json::from_str(
@@ -1217,9 +1235,8 @@ mod tests {
     }
     async fn fixture() -> (tempfile::TempDir, AppState, Message, Route, Value, String) {
         let dir = tempfile::tempdir().unwrap();
-        let db = Database::open(&dir.path().join("workers.db"))
-            .await
-            .unwrap();
+        let db = Database::open_desktop(dir.path()).await.unwrap();
+        db.switch_owner(Some("A"), u64::MAX).await.unwrap();
         let mut status = crate::providers::external("openai");
         status.installed = true;
         status.eligible = true;
@@ -1315,6 +1332,7 @@ mod tests {
                     peak: peak.clone(),
                     prompts: prompts.clone(),
                     wait_for_cancel: false,
+                    release: None,
                 }));
         }
         let events = Arc::new(Mutex::new(vec![]));
@@ -1389,6 +1407,7 @@ mod tests {
                     peak: peak.clone(),
                     prompts: prompts.clone(),
                     wait_for_cancel: false,
+                    release: None,
                 }));
         }
         let emit: Emit = Arc::new(|_| {});
@@ -1440,6 +1459,7 @@ mod tests {
         let captured = output.clone();
         let emit: Emit = Arc::new(move |e| captured.lock().unwrap().push(e));
         let events = Events {
+            owner: state.db.pin().unwrap(),
             execution: "execution".into(),
             conversation: coordinator.conversation_id.clone(),
             emit,
@@ -1449,13 +1469,59 @@ mod tests {
             json!({"jobId":worker.id,"messageId":worker.id,"status":"complete","message":worker}),
         );
         output.lock().unwrap().clear();
-        events.replay(&state, &coordinator, 1).await.unwrap();
+        events.replay(&coordinator, 1).await.unwrap();
         let captured = output.lock().unwrap();
         assert_eq!(captured[0].data["foundationSaved"], true);
         assert_eq!(captured[1].kind, "snapshot");
         assert_eq!(captured[2].data["saved"], true);
         state.db.close().await;
     }
+    #[tokio::test]
+    async fn late_worker_completion_cannot_publish_into_the_next_session() {
+        let (_dir, state, coordinator, route, mut plan, context) = fixture().await;
+        plan["screens"].as_array_mut().unwrap().truncate(1);
+        let original = state.pin().unwrap();
+        let active = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+        state.test_providers.lock().unwrap().push_back(Box::new(Fake {
+            active: active.clone(),
+            peak: Default::default(),
+            prompts: Default::default(),
+            wait_for_cancel: false,
+            release: Some(release.clone()),
+        }));
+        let events = Arc::new(Mutex::new(vec![]));
+        let output = events.clone();
+        let emit: Emit = Arc::new(move |event| output.lock().unwrap().push(event));
+        let (_tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let group = run_group(
+            &original, &route, &coordinator, &plan, &context, "Private task",
+            CancellationToken::new(), "execution", emit.clone(), &mut rx,
+            Arc::new(Mutex::new(emit)),
+        );
+        let switch = async {
+            while active.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+            state.db.switch_owner(Some("B"), u64::MAX).await.unwrap();
+            assert!(!events.lock().unwrap().is_empty());
+            events.lock().unwrap().clear();
+            release.notify_one();
+        };
+        let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(group, switch)
+        }).await.unwrap();
+        assert!(events.lock().unwrap().is_empty(), "Late design events escaped the old session");
+        assert!(result.is_err());
+        assert!(state.db.conversations("").await.unwrap().is_empty());
+        assert_eq!(state.db.usage().await.unwrap()["history"], json!([]));
+        state.db.switch_owner(Some("A"), u64::MAX).await.unwrap();
+        let detail = state.db.detail(&coordinator.conversation_id).await.unwrap();
+        assert_eq!(detail.messages.len(), 2);
+        assert!(detail.messages[1].content.is_empty());
+        state.db.close().await;
+    }
+
     #[tokio::test]
     async fn cancellation_stops_all_active_workers_and_marks_the_queued_jobs() {
         let (_dir, state, coordinator, route, plan, context) = fixture().await;
@@ -1472,6 +1538,7 @@ mod tests {
                     peak: peak.clone(),
                     prompts: prompts.clone(),
                     wait_for_cancel: true,
+                    release: None,
                 }));
         }
         let events = Arc::new(Mutex::new(vec![]));

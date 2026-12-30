@@ -115,6 +115,54 @@ it("rejects unreadable new plans and empty or ambiguous detailed screens", () =>
     }).pending,
   ).toContain("Plan Home");
 });
+it("reuses unaffected frame links and checks durable shared components", () => {
+  const children = [
+    {
+      id: 1,
+      name: "Plan Home",
+      pluginData: { "promptRouter.plannedComponents": '["10"]' },
+      children: [
+        { id: 4, interactions: [{ action: { type: "navigate", dest: 2 } }] },
+      ],
+    },
+    {
+      id: 2,
+      name: "Plan Add",
+      children: [
+        { id: 5, interactions: [{ action: { type: "openOverlay", dest: 3 } }] },
+      ],
+    },
+    {
+      id: 3,
+      name: "Plan Add / Meal selector",
+      children: [
+        { id: 6, interactions: [{ action: { type: "closeOverlay" } }] },
+      ],
+    },
+    {
+      id: 9,
+      name: "Board",
+      pluginData: { "promptRouter.designFoundation": "1" },
+      children: [{ id: 10, type: "COMPONENT", name: "Primary button" }],
+    },
+  ];
+  const document: PlanDocument = { pages: [{ id: 0, children }] };
+  const cache = new Map<string, { source: string; targets: Set<string> }>();
+  const check = () => studioDelivery(plan, document, undefined, cache);
+  expect(check().complete).toBe(true);
+  const home = cache.get("1");
+  const add = cache.get("2");
+  document.pages[0].children![1].children![0].interactions = [];
+  expect(check().complete).toBe(false);
+  expect(cache.get("1")).toBe(home);
+  expect(cache.get("2")).not.toBe(add);
+  children[3].children[0].id = 11;
+  expect(check().pending).toEqual(["Plan Home"]);
+  children[3].children[0].id = 10;
+  expect(check().pending).toEqual([]);
+  children[2].id = 2;
+  expect(check().pending).toEqual(["Plan Add", "Plan Add / Meal selector"]);
+});
 it("does not complete a detailed design after only main screens or unconnected state artwork", () => {
   const document: PlanDocument = {
     pages: [
@@ -127,10 +175,15 @@ it("does not complete a detailed design after only main screens or unconnected s
       },
     ],
   };
-  expect(studioDelivery(plan, document)).toMatchObject({
+  const issues = new Map<string, string | number | undefined>();
+  expect(
+    studioDelivery(plan, document, (label, id) => issues.set(label, id)),
+  ).toMatchObject({
     complete: false,
     pending: ["Plan Add / Meal selector"],
   });
+  expect(issues.get("Plan Add / Meal selector")).toBe(3);
+  expect(issues.get("Plan Home → Plan Add")).toBe(2);
   document.pages[0].children!.push({
     id: 4,
     name: "Plan Add / Meal selector",
@@ -140,6 +193,15 @@ it("does not complete a detailed design after only main screens or unconnected s
     complete: false,
     pending: [],
   });
+  document.pages[0].children![0].children![0].interactions = [
+    { actions: [{ type: "scrollTo", dest: 3 }] },
+    {
+      actions: [{ type: "setVariable", variable: "note", value: { dest: 3 } }],
+    },
+  ];
+  expect(studioDelivery(plan, document).missingLinks).toContain(
+    "Plan Home \u2192 Plan Add",
+  );
   document.pages[0].children![0].children![0].interactions = [
     { actions: [{ type: "navigate", dest: 3 }] },
   ];
@@ -173,4 +235,17 @@ it("does not complete a detailed design after only main screens or unconnected s
     pluginData: { "promptRouter.plannedFrame": "Plan Home" },
   });
   expect(studioDelivery(plan, document).complete).toBe(true);
+  document.pages[0].children![0].children![0].interactions = [];
+  issues.clear();
+  studioDelivery(plan, document, (label, id) => issues.set(label, id));
+  expect(issues.get("Plan Home → Plan Add")).toBe(2);
+  document.pages[0].children!.push({
+    id: 8,
+    name: "Plan Home",
+    children: [{ id: 9 }],
+  });
+  issues.clear();
+  studioDelivery(plan, document, (label, id) => issues.set(label, id));
+  expect(issues.has("Plan Home")).toBe(true);
+  expect(issues.get("Plan Home")).toBeUndefined();
 });

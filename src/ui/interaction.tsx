@@ -146,6 +146,17 @@ export function interactionSummary(request: InteractionRequest): string {
     return `Project search ${request.status}: ${request.tool.query}`;
   if (request.tool.name === "run_workspace_command")
     return `Command request ${request.status}: ${request.tool.program} ${JSON.stringify(request.tool.args)}\n\n${request.reply?.kind === "tool_result" ? (request.reply.content ?? "") : "Execution requires native approval."}`;
+  if (request.tool.name !== "request_user_input") {
+    const labels = {
+      discover_actions: "Action discovery",
+      invoke_action: "Saved-state check",
+      create_task: "Task plan",
+      get_task: "Task progress",
+      run_task: "Task checks",
+      cancel_task: "Task cancellation",
+    };
+    return `${labels[request.tool.name]} · ${request.status}\n\n${request.reply?.kind === "tool_result" ? (request.reply.content ?? "") : "Waiting for the native task runtime."}`;
+  }
   const response =
     request.reply?.kind === "delegate"
       ? "You delegated this choice."

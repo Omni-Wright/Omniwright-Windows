@@ -27,6 +27,23 @@ fn module_qa_args(profile: &std::path::Path, args: &str) -> bool {
             == "--remote-debugging-address=127.0.0.1 --remote-debugging-port=9397"
 }
 
+// Explicit profiles bypass the global single-instance plugin. Serialize each
+// profile before opening its database, WebView or background services.
+pub fn lock_profile(directory: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
+    std::fs::create_dir_all(directory)?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(directory.join("desktop.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
 #[derive(Clone)]
 pub struct Lifecycle {
     generation: Arc<AtomicU64>,
@@ -227,6 +244,19 @@ impl Lifecycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn profile_excludes_a_second_opener_until_exit() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["ordinary", "\u{5de5}\u{4f5c}"] {
+            let profile = root.path().join(name);
+            let first = lock_profile(&profile).unwrap().unwrap();
+            assert!(lock_profile(&profile).unwrap().is_none());
+            let other = lock_profile(&root.path().join("other")).unwrap().unwrap();
+            drop(first);
+            assert!(lock_profile(&profile).unwrap().is_some());
+            drop(other);
+        }
+    }
     #[test]
     fn only_module_qa_profiles_can_request_the_test_browser_flags() {
         let profile = PathBuf::from(format!("module-qa-{}", uuid::Uuid::new_v4()));

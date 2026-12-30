@@ -9,7 +9,7 @@ const output = "artifacts/uniformity-review";
 mkdirSync(output, { recursive: true });
 const server = await createServer({
   cacheDir: "node_modules/.vite-uniformity",
-  server: { port: 1441, strictPort: true, hmr: false },
+  server: { host: "127.0.0.1", port: 1441, strictPort: true, hmr: false },
 });
 await server.listen();
 let browser;
@@ -37,7 +37,10 @@ try {
         }),
       );
     }, theme);
-    await page.goto("http://localhost:1441/#/");
+    await page.goto("http://127.0.0.1:1441/#/", {
+      waitUntil: "domcontentloaded",
+      timeout: 90000,
+    });
     await page.locator(".workspace-rail .rail-home").waitFor();
     const navigate = async (route) => {
       if (route === "/") {
@@ -75,7 +78,9 @@ try {
       for (const route of [
         "/",
         "/code",
-        "/design",
+        "/uiux",
+        "/images",
+        "/video",
         "/settings",
         "/settings/theme",
       ]) {
@@ -193,7 +198,7 @@ try {
     await page
       .getByRole("button", { name: "Toggle sessions", exact: true })
       .click();
-    await navigate("/design");
+    await navigate("/uiux");
     await navigate("/");
     assert.equal(
       await page

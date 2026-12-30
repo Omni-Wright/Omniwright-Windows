@@ -166,6 +166,7 @@ export const installLayoutFixture = () => {
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   const event = (type, data) =>
     channel.onmessage({
+      ownerGeneration: "synthetic-layout-session",
       executionId: "fixture-stream",
       conversationId:
         channelConversation ?? assistant?.conversationId ?? "empty",
@@ -215,6 +216,46 @@ export const installLayoutFixture = () => {
     },
     unregisterCallback: (id) => callbacks.delete(id),
     invoke: async (command, args) => {
+      if (command === "data_info")
+        return {
+          ownerGeneration: "synthetic-layout-session",
+          path: "synthetic-profile/router.db",
+          bytes: 0,
+          encrypted: false,
+          member: true,
+        };
+      if (command === "chat_draft_read")
+        return window.fixtureTextDrafts?.[args.key] ?? null;
+      if (command === "chat_draft_save") {
+        (window.fixtureTextDrafts ??= {})[args.key] = args.text;
+        return;
+      }
+      if (command === "auth_status")
+        return {
+          id: "member",
+          generation: "synthetic-layout-session",
+          email: "member@example.org",
+          expiresAt: 4102444800,
+        };
+      if (command === "desktop_modules")
+        return Object.entries({
+          code: "Code",
+          uiux: "UI/UX",
+          image: "Images",
+          video: "Video",
+        }).map(([id, name]) => ({
+          id,
+          available: true,
+          installed: true,
+          pendingRestart: false,
+          version: "0.1.0",
+          bytes: 0,
+          listing: {
+            name,
+            description: "Layout fixture",
+            logo: { color: "#4473D9", path: "M1 1L5 5" },
+          },
+        }));
       if (command === "code_session_index") return {};
       if (command === "code_projects") return [];
       if (command === "code_workbench_state")

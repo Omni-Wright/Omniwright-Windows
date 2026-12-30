@@ -21,20 +21,60 @@ async function connect() {
 let { browser, page } = await connect();
 try {
   await page.locator(".app-shell").waitFor();
-  const info = await page.evaluate(() =>
-    window.__TAURI_INTERNALS__.invoke("data_info"),
-  );
+  const info = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("data_info");
+  });
   assert.match(info.path, /profiles[\\/]benchmark[\\/]/i);
-  const settings = await page.evaluate(() =>
-    window.__TAURI_INTERNALS__.invoke("get_settings"),
-  );
-  await page.evaluate(
-    (settings) =>
-      window.__TAURI_INTERNALS__.invoke("save_settings", {
-        settings: { ...settings, windowWarmMinutes: 0 },
-      }),
-    settings,
-  );
+  const settings = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("get_settings");
+  });
+  await page.evaluate(async (settings) => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("save_settings", {
+      settings: { ...settings, windowWarmMinutes: 0 },
+    });
+  }, settings);
   const previousSelection = await page.evaluate(
     () =>
       JSON.parse(localStorage.getItem("prompt-router-desktop-ui") || "{}").state
@@ -60,13 +100,43 @@ try {
     .click();
   await page.getByRole("button", { name: "Allow once", exact: true }).click();
   await page.locator(".markdown .code-line").first().waitFor();
-  const active = await page.evaluate(() =>
-    window.__TAURI_INTERNALS__.invoke("active_chats"),
-  );
+  const active = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("active_chats");
+  });
   assert.equal(active.length, 1);
   const job = active[0];
   await page
-    .evaluate(() => window.__TAURI_INTERNALS__.invoke("hide_window"))
+    .evaluate(async () => {
+      const qaInvoke = async (command, args) => {
+        const runtime = window.__TAURI_INTERNALS__;
+        if (
+          command === "data_info" ||
+          command === "auth_status" ||
+          command.startsWith("plugin:")
+        )
+          return runtime.invoke(command, args);
+        const info = await runtime.invoke("data_info");
+        return runtime.invoke(command, {
+          ...args,
+          _ownerGeneration: info.ownerGeneration,
+        });
+      };
+      return qaInvoke("hide_window");
+    })
     .catch(() => {});
   await page.waitForTimeout(2500);
   assert.equal(
@@ -74,12 +144,42 @@ try {
     false,
     "Active work must keep its WebView alive",
   );
-  const hidden = await page.evaluate(() =>
-    window.__TAURI_INTERNALS__.invoke("window_state"),
-  );
+  const hidden = await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("window_state");
+  });
   assert.equal(hidden.visible, false);
   assert.equal(hidden.windowCount, 1);
-  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("show_window"));
+  await page.evaluate(async () => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("show_window");
+  });
   await page
     .getByRole("button", { name: "Stop generation", exact: true })
     .waitFor();
@@ -100,10 +200,23 @@ try {
   await page
     .getByRole("button", { name: "Stop generation", exact: true })
     .waitFor({ state: "hidden" });
-  const detail = await page.evaluate(
-    (id) => window.__TAURI_INTERNALS__.invoke("get_conversation", { id }),
-    job.conversationId,
-  );
+  const detail = await page.evaluate(async (id) => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("get_conversation", { id });
+  }, job.conversationId);
   assert.equal(detail.messages.at(-1).status, "cancelled");
   assert(detail.messages.at(-1).content.length > 0);
   const db = new DatabaseSync(info.path, { readOnly: true });
@@ -116,11 +229,23 @@ try {
     db.close();
   }
   assert.equal(calls, 1, "Reopening must not rerun the agent");
-  await page.evaluate(
-    (settings) =>
-      window.__TAURI_INTERNALS__.invoke("save_settings", { settings }),
-    settings,
-  );
+  await page.evaluate(async (settings) => {
+    const qaInvoke = async (command, args) => {
+      const runtime = window.__TAURI_INTERNALS__;
+      if (
+        command === "data_info" ||
+        command === "auth_status" ||
+        command.startsWith("plugin:")
+      )
+        return runtime.invoke(command, args);
+      const info = await runtime.invoke("data_info");
+      return runtime.invoke(command, {
+        ...args,
+        _ownerGeneration: info.ownerGeneration,
+      });
+    };
+    return qaInvoke("save_settings", { settings });
+  }, settings);
   await page.screenshot({ path: "artifacts/background-recovered.png" });
   const result = {
     nativeRelease: true,

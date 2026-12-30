@@ -11,6 +11,22 @@ pub struct QuestionOption {
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "name", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ApplicationTool {
+    DiscoverActions {},
+    InvokeAction {
+        request: serde_json::Value,
+    },
+    CreateTask {
+        plan: serde_json::Value,
+    },
+    GetTask {
+        id: String,
+    },
+    RunTask {
+        id: String,
+    },
+    CancelTask {
+        id: String,
+    },
     ListSkills {
         query: String,
     },
@@ -51,6 +67,19 @@ pub enum ApplicationTool {
         program: String,
         args: Vec<String>,
     },
+}
+impl ApplicationTool {
+    pub fn agent_action(&self) -> bool {
+        matches!(
+            self,
+            Self::DiscoverActions {}
+                | Self::InvokeAction { .. }
+                | Self::CreateTask { .. }
+                | Self::GetTask { .. }
+                | Self::RunTask { .. }
+                | Self::CancelTask { .. }
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -221,6 +250,16 @@ pub fn parse_tool(content: &str) -> Result<Option<ApplicationTool>> {
         )
     })?;
     match &envelope.prompt_router_tool {
+        ApplicationTool::DiscoverActions {} => {}
+        ApplicationTool::InvokeAction { request } => {
+            super::actions::validate(&serde_json::from_value(request.clone())?)?
+        }
+        ApplicationTool::CreateTask { plan } => {
+            super::tasks::validate(&serde_json::from_value(plan.clone())?)?
+        }
+        ApplicationTool::GetTask { id }
+        | ApplicationTool::RunTask { id }
+        | ApplicationTool::CancelTask { id } => crate::security::id(id)?,
         ApplicationTool::ListSkills { query } => {
             crate::security::text(if query.is_empty() { "all" } else { query }, 200)?;
         }
@@ -341,6 +380,7 @@ pub fn parse_tool(content: &str) -> Result<Option<ApplicationTool>> {
 pub const BEHAVIOR: &str = r#"Own the user's objective and continue useful authorized work. Keep the objective when the user asks a related question or corrects you. The latest user instruction overrides an older recorded objective; follow explicit scope changes and preserve compatible work. Use available authorized evidence before asking for facts. Complete clear, routine requests directly. Ask only when a missing consequential decision changes the outcome and is not already answered or delegated; continue independent work while it is pending. Never treat silence or a selected default as an answer. Correct material factual errors respectfully; agree with supported facts and harmless preferences. Revise your conclusion when evidence warrants it. Distinguish facts, user statements, assumptions, drafts, attempted actions and confirmed outcomes. Never claim a search, read, test, edit or execution you did not observe. Do not change a factual conclusion merely to agree with the user's opinion. Name conflicting evidence and specific uncertainty. Ask the highest-impact missing decision, not a generic questionnaire. A readiness assertion is not proof of a required target or user choice. Respect informed choices without repeating the same objection. Permission, user intent, an answer, scoped delegation and action approval are different. No consequential action without its required target and authority. Check uncertain outcomes before retrying; preserve completed work and user decisions across recovery. Match effort to the stakes and report concrete blockers.
 Application tool: when a consequential user decision is missing, return only {"prompt_router_tool":{"name":"request_user_input","question":"one focused decision","why":"why it matters; brief provisional assessment if helpful","options":[{"label":"choice","description":"consequence"}]}}. Options may be empty for free text, at most four; never include file/design actions with a question. This pauses dependent work until an explicit answer or delegation. Explain requests do not answer the pending question; cancellation is not delegation. This application tool is available in Chat, Code and Design. Workspace-specific instructions define any additional application tools. Tool schemas do not grant filesystem, network, execution or external-action permissions.
 Before choosing an output, assess the actual user brief: intent, existing context, consequential unknowns, complexity and requested scope. A request to create a product is not necessarily a request for one dashboard. For an underspecified product, resolve its audience, core job and interactions, platform, screen flow, overview versus detailed UX depth, visual direction and meaningful device constraints before committing to a layout. Ask the highest-impact unresolved decision first, with options specific to that product; incorporate each answer and reassess the next gap. Ask about exact dimensions or aspect ratio when a device, orientation or responsive requirement would change the design; otherwise propose a conventional size after the platform is established. Local edits and fully specified briefs should proceed directly. Do not turn every request into a fixed questionnaire, mistake application defaults for user decisions, or repeat answered questions. Explicit delegation is scoped to the choice it answers.
+For agent tasks, first request {"prompt_router_tool":{"name":"discover_actions"}} and follow its published protocol. Read receipts verify saved snapshots only.
 "#;
 
 #[cfg(test)]

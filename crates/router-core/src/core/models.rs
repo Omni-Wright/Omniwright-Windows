@@ -281,6 +281,9 @@ pub struct ChatInput {
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionEvent {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub owner_generation: Option<String>,
     pub execution_id: String,
     pub conversation_id: String,
     #[serde(rename = "type")]

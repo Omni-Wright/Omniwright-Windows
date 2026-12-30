@@ -36,6 +36,7 @@ type Sheet = {
 type Palette = StudioDesignPlan["designSystem"]["colors"];
 
 export function DesignReview(props: {
+  storageKey?: string;
   projectId: string;
   current: () => StudioBridge | undefined;
   disabled: boolean;
@@ -170,7 +171,7 @@ export function DesignReview(props: {
     dialog.showModal();
     void run(async (current) => {
       await inspect(current);
-      if (ui()) setEditions(await libraryEditions());
+      if (ui()) setEditions(await libraryEditions(props.storageKey));
     }).then(() => {
       if (dialog.open) search?.focus();
     });
@@ -438,8 +439,12 @@ export function DesignReview(props: {
                         throw Error(
                           "The selected layer changed. Review the latest version before publishing.",
                         );
-                      await publishComponent(props.projectId, node);
-                      setEditions(await libraryEditions());
+                      await publishComponent(
+                        props.projectId,
+                        node,
+                        props.storageKey,
+                      );
+                      setEditions(await libraryEditions(props.storageKey));
                       setMessage(
                         "Published " + node.name + " to the local library.",
                       );
@@ -461,9 +466,9 @@ export function DesignReview(props: {
                         if (file.size > 512000)
                           throw Error("This component file is too large.");
                         const edition = parseComponentFile(await file.text());
-                        await storeEdition(edition);
+                        await storeEdition(edition, props.storageKey);
                         setReview(undefined);
-                        setEditions(await libraryEditions());
+                        setEditions(await libraryEditions(props.storageKey));
                         setMessage(
                           "Imported into the library. Review before applying.",
                         );
@@ -583,9 +588,14 @@ export function DesignReview(props: {
                                 class="button button-ghost"
                                 onClick={() =>
                                   void run(async () => {
-                                    await removeEdition(edition);
+                                    await removeEdition(
+                                      edition,
+                                      props.storageKey,
+                                    );
                                     setReview(undefined);
-                                    setEditions(await libraryEditions());
+                                    setEditions(
+                                      await libraryEditions(props.storageKey),
+                                    );
                                     setMessage(
                                       "Version removed. Existing copies were kept.",
                                     );

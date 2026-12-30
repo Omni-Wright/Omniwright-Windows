@@ -23,17 +23,7 @@ pub struct Authenticated {
     pub workspace: tempfile::TempDir,
     pub started: SystemTime,
 }
-pub async fn epoch(db: &Database, account: &AccountRef) -> Result<i64> {
-    let account = account.clone();
-    db.call(move |c| {
-        Ok(c.query_row(
-            "SELECT epoch FROM provider_accounts WHERE provider=? AND id=?",
-            params![account.provider, account.id],
-            |r| r.get(0),
-        )?)
-    })
-    .await
-}
+pub use accounts::epoch;
 fn changed() -> AppError {
     AppError::new(
         "ACCOUNT_CHANGED",
@@ -50,7 +40,7 @@ pub async fn confirm(
     started: SystemTime,
 ) -> Result<i64> {
     let account = account.clone();
-    accounts::within(account.clone(), async {
+    accounts::within_owner(db, account.clone(), async {
         let profile=runtime::layout()?.profile("google");
         let email=process_id.and_then(|pid|metadata::antigravity_log_email(&profile,pid,started));
         let mut row=accounts::list(db).await?.into_iter().find(|row|row.provider==account.provider && row.id==account.id).ok_or_else(changed)?;
@@ -87,7 +77,7 @@ async fn publish_models(
     email: Option<String>,
 ) -> Result<()> {
     let account = account.clone();
-    accounts::within(account.clone(),async {
+    accounts::within_owner(db, account.clone(),async {
         let mut row=accounts::list(db).await?.into_iter().find(|row|row.provider==account.provider && row.id==account.id).ok_or_else(changed)?;
         let result=result.and_then(|session| if agents::antigravity_models(&session).0.is_empty() {Err(AppError::new("MODEL_CATALOG","Antigravity returned no models. Refresh status to retry."))} else {Ok(session)});
         match result {
@@ -127,7 +117,7 @@ pub async fn finish(
     mut authenticated: Authenticated,
     updated: Arc<dyn Fn() + Send + Sync>,
 ) {
-    accounts::within(account.clone(), async {
+    let _ = accounts::within_owner(&db, account.clone(), async {
         let profile = runtime::layout()
             .map(|layout| layout.profile("google"))
             .ok();
@@ -154,20 +144,23 @@ pub async fn finish(
                     metadata::antigravity_log_email(profile, pid, authenticated.started)
                 })
             });
-            let _ = publish_models(&db, &account, epoch, result, email).await;
+            let published = publish_models(&db, &account, epoch, result, email).await;
             let _ = sent.send(());
-            updated();
+            if published.is_ok() && db.is_open() {
+                updated();
+            }
         };
         let quota = async {
             if initial_email.is_none() {
                 let _ = received.await;
             }
-            let _ =
-                accounts::refresh_google_usage_at_epoch(&db, account.clone(), true, Some(epoch))
-                    .await;
-            updated();
+            if accounts::refresh_google_usage_at_epoch(&db, account.clone(), true, Some(epoch))
+                .await.is_ok() && db.is_open() {
+                updated();
+            }
         };
         tokio::join!(models, quota);
+        Ok(())
     })
     .await;
 }
