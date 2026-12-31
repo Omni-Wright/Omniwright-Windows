@@ -47,9 +47,10 @@ vi.mock("../src/ui/api.ts", () =>
     return { ...api, ownerCall: () => api.call };
   })(),
 );
+// Load the editor with the suite so cold transforms do not time out navigation.
+await import("@omniwright/code/src/ui/task-workspace.tsx");
 afterEach(() => vi.restoreAllMocks());
 it("keeps navigation usable when appearance storage cannot be written", async () => {
-  await import("@omniwright/code/src/ui/task-workspace.tsx");
   location.hash = "#/";
   localStorage.clear();
   Object.defineProperty(window, "matchMedia", {
