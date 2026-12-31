@@ -11,7 +11,9 @@ test("the standard user verifies the publisher before setup and checks both inst
     assert(user.includes("$env:" + name + " = $qa["));
   }
   assert.equal(user.match(/verify-publisher\.ps1" -Candidate \$setup\s+Invoke-InstallerCheck \$setup/g)?.length, 2);
-  assert.equal(user.match(/verify-publisher\.ps1" -Candidate \$binary/g)?.length, 2);
+  assert.equal(user.match(/Invoke-InstallerCheck \$setup [^\n]*\s+Test-InstalledPublishers/g)?.length, 2);
+  for (const file of ["$binary", "$uninstall", "(Join-Path $target 'uninstall-engine.exe')"])
+    assert(user.includes('verify-publisher.ps1" -Candidate ' + file));
   assert(user.indexOf("-Candidate $binary") < user.indexOf("node scripts/verify-modules-native"));
 });
 import {

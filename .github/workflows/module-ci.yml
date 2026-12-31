@@ -261,7 +261,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Signing configuration is incomplete' }
           if (!(Test-Path -LiteralPath $env:TAURI_SIGNING_PRIVATE_KEY -PathType Leaf)) { throw 'Missing protected updater key file' }
           $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$env:OMNIWRIGHT_CERT_THUMBPRINT"
-          if (!$cert.HasPrivateKey -or $cert.Subject -cne $env:OMNIWRIGHT_PUBLISHER_SUBJECT -or $cert.NotAfter -lt (Get-Date)) { throw 'Publisher certificate unavailable' }
+          $eku = $cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' }
+          if (!$cert.HasPrivateKey -or $cert.Subject -cne $env:OMNIWRIGHT_PUBLISHER_SUBJECT -or
+              $cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -le (Get-Date) -or
+              '1.3.6.1.5.5.7.3.3' -notin $eku.EnhancedKeyUsages.Value -or
+              !$cert.Verify()) { throw 'Publisher certificate unavailable, untrusted or invalid for code signing' }
           foreach ($name in 'OMNIWRIGHT_CERT_THUMBPRINT','OMNIWRIGHT_PUBLISHER_SUBJECT','OMNIWRIGHT_UPDATER_PUBLIC_KEY_FILE','OMNIWRIGHT_UPDATER_ENDPOINT','OMNIWRIGHT_TIMESTAMP_URL') {
             $value = [Environment]::GetEnvironmentVariable($name)
             if ($value -match '[\r\n]') { throw 'Invalid signing configuration' }
@@ -326,7 +330,7 @@ jobs:
             azure-desktop-${{ runner.os }}-v2-
       - name: Clear previous installer outputs from the restored cache
         run: |
-          node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/bundle/{deb/*.deb,rpm/*.rpm,nsis/*.exe,nsis/*.exe.sig}')) fs.unlinkSync(file)"
+          node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/{omniwright.exe.nsis.exe,bundle/deb/*.deb,bundle/rpm/*.rpm,bundle/nsis/*.exe,bundle/nsis/*.exe.sig}')) fs.unlinkSync(file)"
       - name: Verify ARM64 tools and prepare Windows assets
         run: |
           if (!(Test-Path C:\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\arm64\link.exe)) { throw 'Missing ARM64 linker' }

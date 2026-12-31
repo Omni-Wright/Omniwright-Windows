@@ -1,6 +1,6 @@
 [package]
 name = "omniwright-desktop"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2021"
 publish = false
 rust-version = "1.90"
@@ -26,7 +26,7 @@ tokio-util = "0.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
-router-core = { path = "../crates/router-core", version = "=0.6.1" }
+router-core = { path = "../crates/router-core", version = "=0.7.0" }
 thiserror = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
@@ -50,7 +50,7 @@ rusqlite = { version = "0.42", features = ["bundled", "backup"] }
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
 windows = { version = "=0.62.2", features = ["Win32_Foundation"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_System_SystemInformation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_Graphics_Gdi", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 
 [[bin]]
 name = "omniwright"

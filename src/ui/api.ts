@@ -890,7 +890,11 @@ export interface Commands {
   };
   update_configuration: {
     args?: never;
-    result: { configured: boolean; currentVersion: string };
+    result: {
+      configured: boolean;
+      currentVersion: string;
+      storeManaged: boolean;
+    };
   };
   check_update: { args?: never; result: { version: string | null } };
   install_update: { args: { version: string }; result: void };

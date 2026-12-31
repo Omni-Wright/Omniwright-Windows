@@ -1,10 +1,40 @@
 //! The public key and HTTPS endpoint are compiled into a signed release.
 //! Manual checks also work without a signing key. Only signed builds install in-app.
 use crate::core::errors::{AppError, Result};
+
+// A packaged process must use Store servicing even if the EXE supports NSIS updates.
+fn store_managed() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::APPMODEL_ERROR_NO_PACKAGE,
+            Storage::Packaging::Appx::GetCurrentPackageFullName,
+        };
+        let mut length = 0;
+        // SAFETY: the documented size query accepts a null buffer with zero capacity.
+        let status = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+        status != APPMODEL_ERROR_NO_PACKAGE
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+fn require_direct_install() -> Result<()> {
+    if store_managed() {
+        return Err(AppError::new(
+            "UPDATER_DISABLED",
+            "Update Omniwright through Microsoft Store.",
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn update_configuration(app: tauri::AppHandle) -> Result<serde_json::Value> {
+    let store = store_managed();
     Ok(serde_json::json!({
-        "configured": cfg!(feature="signed-updater"),
+        "configured": !store && cfg!(feature="signed-updater"),
+        "storeManaged": store,
         "currentVersion": app.package_info().version.to_string(),
     }))
 }
@@ -89,6 +119,7 @@ async fn public_release(current: [u64; 3]) -> Result<serde_json::Value> {
 
 #[tauri::command]
 pub async fn check_update(app: tauri::AppHandle) -> Result<serde_json::Value> {
+    require_direct_install()?;
     #[cfg(feature = "signed-updater")]
     {
         use tauri::Manager;
@@ -122,6 +153,7 @@ pub async fn install_update(
     state: crate::owner_state::OwnerState,
     version: String,
 ) -> Result<()> {
+    require_direct_install()?;
     let _guard = state.reserve()?;
     #[cfg(feature = "signed-updater")]
     {

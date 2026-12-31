@@ -5,7 +5,7 @@ import { Memories, Data } from "./memory-data";
 import { createSignal, For, Match, onMount, Show, Switch } from "solid-js";
 import { ArrowRight } from "lucide-solid";
 import type { ProviderAccount, ProviderStatus, Settings } from "../bindings";
-import { ownerCall, call, errorMessage } from "./api";
+import { ownerCall, call, errorMessage, type Commands } from "./api";
 export type ThemePreference = "system" | "light" | "dark";
 interface Props {
   guest?: boolean;
@@ -303,10 +303,8 @@ function WorkspaceControls(props: Props) {
 
 function UpdateControls(props: { beforeUpdate?: () => Promise<void> }) {
   const call = ownerCall();
-  const [configuration, setConfiguration] = createSignal<{
-    configured: boolean;
-    currentVersion: string;
-  }>();
+  const [configuration, setConfiguration] =
+    createSignal<Commands["update_configuration"]["result"]>();
   const [version, setVersion] = createSignal<string>();
   const [notice, setNotice] = createSignal("");
   const [busy, setBusy] = createSignal(false);
@@ -363,42 +361,54 @@ function UpdateControls(props: { beforeUpdate?: () => Promise<void> }) {
         </div>
         <section class="settings-section">
           <h2>Omniwright desktop</h2>
-          <div class="button-row">
-            <button
-              class="button button-outline"
-              disabled={busy()}
-              onClick={() => void check()}
-            >
-              Check for updates
-            </button>
-            <Show when={version()}>
-              {(available) => (
-                <Show
-                  when={configuration()?.configured}
-                  fallback={
+          <Show
+            when={configuration() && !configuration()?.storeManaged}
+            fallback={
+              <Show when={configuration()?.storeManaged}>
+                <p>
+                  Microsoft Store manages this installation. Check for updates
+                  in the Store.
+                </p>
+              </Show>
+            }
+          >
+            <div class="button-row">
+              <button
+                class="button button-outline"
+                disabled={busy()}
+                onClick={() => void check()}
+              >
+                Check for updates
+              </button>
+              <Show when={version()}>
+                {(available) => (
+                  <Show
+                    when={configuration()?.configured}
+                    fallback={
+                      <button
+                        class="button button-primary"
+                        onClick={() =>
+                          void call("open_external", {
+                            url: "https://omniwright.in/desktop/downloads",
+                          }).catch((error) => setNotice(errorMessage(error)))
+                        }
+                      >
+                        Open downloads
+                      </button>
+                    }
+                  >
                     <button
                       class="button button-primary"
-                      onClick={() =>
-                        void call("open_external", {
-                          url: "https://omniwright.in/desktop/downloads",
-                        }).catch((error) => setNotice(errorMessage(error)))
-                      }
+                      disabled={busy()}
+                      onClick={() => void install(available())}
                     >
-                      Open downloads
+                      Install {available()} &amp; restart
                     </button>
-                  }
-                >
-                  <button
-                    class="button button-primary"
-                    disabled={busy()}
-                    onClick={() => void install(available())}
-                  >
-                    Install {available()} &amp; restart
-                  </button>
-                </Show>
-              )}
-            </Show>
-          </div>
+                  </Show>
+                )}
+              </Show>
+            </div>
+          </Show>
           <Show when={notice()}>
             <p role="status">{notice()}</p>
           </Show>

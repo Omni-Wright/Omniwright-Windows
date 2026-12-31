@@ -115,7 +115,12 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Uninstaller signing command
 !if "${UNINSTALLERSIGNCOMMAND}" != ""
+  ; The C# launcher is a separate executable from the NSIS uninstall engine.
+  !searchreplace OMNI_SIGN_LAUNCHER '${UNINSTALLERSIGNCOMMAND}' '%1' '${OMNI_UNINSTALL_LAUNCHER}'
+  !system '${OMNI_SIGN_LAUNCHER}' = 0
   !uninstfinalize '${UNINSTALLERSIGNCOMMAND}'
+  ; Preserve the final, timestamped executable before Tauri restores the loose build.
+  !system 'node "${OMNI_NSIS_HASH}" --capture "${MAINBINARYSRCPATH}"' = 0
 !endif
 
 ; Handle install mode, `perUser`, `perMachine` or `both`

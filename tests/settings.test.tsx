@@ -39,12 +39,20 @@ const settings = (): Settings => ({
 });
 function setup(
   page: string,
-  update?: { signed: boolean; beforeInstall: () => Promise<void> },
+  update?: {
+    signed: boolean;
+    store?: boolean;
+    beforeInstall: () => Promise<void>;
+  },
 ) {
   mocks.call.mockReset();
   mocks.call.mockImplementation(async (command, args) =>
     command === "update_configuration"
-      ? { configured: update?.signed ?? false, currentVersion: "0.1.0" }
+      ? {
+          configured: update?.signed ?? false,
+          storeManaged: !!update?.store,
+          currentVersion: "0.1.0",
+        }
       : command === "check_update"
         ? { version: "0.2.0" }
         : command === "save_settings"
@@ -74,6 +82,18 @@ function setup(
     );
   });
 }
+it("keeps Store installations on the Store update channel", async () => {
+  setup("/settings/updates", {
+    signed: true,
+    store: true,
+    beforeInstall: vi.fn(),
+  });
+  await screen.findByText(/Microsoft Store manages this installation/);
+  expect(
+    screen.queryByRole("button", { name: "Check for updates" }),
+  ).toBeNull();
+  expect(mocks.call).not.toHaveBeenCalledWith("check_update");
+});
 it.each([false, true])(
   "checks desktop releases and uses the appropriate update action (signed: %s)",
   async (signed) => {

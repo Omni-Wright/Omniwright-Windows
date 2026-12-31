@@ -50,10 +50,24 @@ try {
     $verified = (Get-Content -LiteralPath 'artifacts/windows-before-install.json' -Raw | ConvertFrom-Json).before
     $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
     $setup = (Resolve-Path -LiteralPath "$release/bundle/nsis/Omniwright_$($version)_x64-setup.exe").Path
-    $hash = node scripts/nsis-hash.mjs "$release/omniwright.exe"
-    if ($LASTEXITCODE -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Cannot predict NSIS payload hash' }
+    function Get-ExpectedPayloadHash($ReleasePath, $Artifact) {
+        $expected = $verified.$Artifact
+        if ($expected -notmatch '^[a-f0-9]{64}$') { throw "Missing pre-install digest for $Artifact" }
+        if ($env:OMNIWRIGHT_WINDOWS_RELEASE -ceq 'signed') { return $expected }
+        $loose = "$ReleasePath/omniwright.exe"
+        if ((Get-FileHash -LiteralPath $loose).Hash -ne $expected) { throw 'Unsigned executable changed' }
+        $predicted = node scripts/nsis-hash.mjs $loose
+        if ($LASTEXITCODE -or $predicted -notmatch '^[a-f0-9]{64}$') { throw 'Cannot predict NSIS payload hash' }
+        return $predicted
+    }
+    $hash = Get-ExpectedPayloadHash $release 'desktop/omniwright.exe'
     $binary = Join-Path $target 'omniwright.exe'
     $uninstall = Join-Path $target 'uninstall.exe'
+    function Test-InstalledPublishers {
+        & "$PSScriptRoot/verify-publisher.ps1" -Candidate $binary
+        & "$PSScriptRoot/verify-publisher.ps1" -Candidate $uninstall
+        & "$PSScriptRoot/verify-publisher.ps1" -Candidate (Join-Path $target 'uninstall-engine.exe')
+    }
     function Invoke-InstallerCheck($Path, $Arguments) {
         $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru -Wait
         if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
@@ -112,7 +126,7 @@ try {
         if ((Get-FileHash -LiteralPath $setup).Hash -ne $verified.'desktop/installer.exe') { throw 'x64 setup changed' }
         & "$PSScriptRoot/verify-publisher.ps1" -Candidate $setup
         Invoke-InstallerCheck $setup "$mode /D=$target"
-        & "$PSScriptRoot/verify-publisher.ps1" -Candidate $binary
+        Test-InstalledPublishers
         $entry = Get-ItemProperty -LiteralPath $key
         if ($entry.DisplayVersion -ne $version) { throw "NSIS version mismatch for $mode" }
         if ($entry.InstallLocation.Trim('"') -ne $target) { throw "NSIS location mismatch for $mode" }
@@ -136,13 +150,12 @@ try {
     # NSIS can install and remove the ARM64 payload on x64 without launching it.
     $arm = 'src-tauri/target/aarch64-pc-windows-msvc/release'
     $setup = (Resolve-Path -LiteralPath "$arm/bundle/nsis/Omniwright_$($version)_arm64-setup.exe").Path
-    $hash = node scripts/nsis-hash.mjs "$arm/omniwright.exe"
-    if ($LASTEXITCODE -or $hash -notmatch '^[a-f0-9]{64}$') { throw 'Missing ARM64 payload hash' }
+    $hash = Get-ExpectedPayloadHash $arm 'desktop/omniwright-arm64.exe'
     if ((Get-FileHash -LiteralPath $setup).Hash -ne $verified.'desktop/installer-arm64.exe') { throw 'ARM64 setup changed' }
     & "$PSScriptRoot/verify-publisher.ps1" -Candidate $setup
     Invoke-InstallerCheck $setup "/S /D=$target"
+    Test-InstalledPublishers
     try {
-        & "$PSScriptRoot/verify-publisher.ps1" -Candidate $binary
         if ((Get-FileHash -LiteralPath $binary).Hash -ne $hash) { throw 'ARM64 installer payload mismatch' }
         if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $version) { throw 'ARM64 version mismatch' }
     } finally {

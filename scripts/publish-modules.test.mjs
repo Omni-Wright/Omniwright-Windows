@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import {
   notes,
   packageInputs,
@@ -30,6 +31,7 @@ test("the current host has valid release notes before packaging", () => {
 });
 
 const digest = (data) => createHash("sha256").update(data).digest("hex");
+const signedTrust = { publisher: "fixture", authenticode: "fixture" };
 function fixture(module = "code", linux = false) {
   const root = mkdtempSync(join(tmpdir(), "omniwright-ci-"));
   const data = Buffer.from("verified WASM/workbench fixture");
@@ -86,6 +88,8 @@ function fixture(module = "code", linux = false) {
         digest(native),
     };
     if (!linux) {
+      for (const arch of ["x86_64", "aarch64"])
+        put(`src-tauri/target/${arch}-pc-windows-msvc/release/omniwright.exe.nsis.exe`, native);
       put(
         "src-tauri/target/aarch64-pc-windows-msvc/release/omniwright.exe",
         native,
@@ -121,6 +125,7 @@ function fixture(module = "code", linux = false) {
         cleanup: { revokedSessions: 3, profileRemoved: true },
         build: catalog.build,
         installers,
+        windowsTrust: linux ? undefined : signedTrust,
         beforeInstall: linux
           ? undefined
           : {
@@ -185,7 +190,7 @@ function fixture(module = "code", linux = false) {
   const trust = () =>
     unsignedRelease(env)
       ? { authenticode: "unsigned", updater: "disabled" }
-      : { publisher: "fixture", authenticode: "fixture" };
+      : signedTrust;
   for (const folder of ["artifacts", "src-tauri"]) {
     if (folder === "src-tauri" && module !== "all") continue;
     mkdirSync(host, { recursive: true });
@@ -208,6 +213,35 @@ function fixture(module = "code", linux = false) {
     clean: () => rmSync(root, { recursive: true, force: true }),
   };
 }
+test("signed packaging preserves both exact NSIS payloads and rejects a restored marker", (t) => {
+  const f = fixture("all");
+  t.after(f.clean);
+  const packages = packageInputs(f.root, f.env.BUILD_TARGET, f.env);
+  for (const { binary } of packages) {
+    const loose = binary.slice(0, -".nsis.exe".length);
+    assert.equal(binary, loose + ".nsis.exe");
+    const capture = () => execFileSync(process.execPath, [
+      join(import.meta.dirname, "nsis-hash.mjs"), "--capture", loose,
+    ], { stdio: "pipe" });
+    const patched = Buffer.alloc(128);
+    patched.write("MZ__TAURI_BUNDLE_TYPE_VAR_NSS\0timestamped");
+    writeFileSync(loose, patched);
+    capture();
+    writeFileSync(loose, Buffer.concat([patched, Buffer.from("__TAURI_BUNDLE_TYPE_VAR_UNK")]));
+    assert.throws(capture, /unpatched NSIS/);
+    assert.deepEqual(readFileSync(binary), patched);
+  }
+  assert.throws(f.prepare, /installer evidence/);
+});
+test("staging fails on mismatched Windows publisher evidence", (t) => {
+  const f = fixture("all");
+  t.after(f.clean);
+  const path = join(f.root, "artifacts/module-native/result.json");
+  const report = JSON.parse(readFileSync(path));
+  report.windowsTrust.publisher = "wrong";
+  writeFileSync(path, JSON.stringify(report));
+  assert.throws(f.prepare, /trust evidence differ/);
+});
 test("only an explicit unsigned build omits updater signatures and still binds both payloads", (t) => {
   const f = fixture("all");
   t.after(f.clean);
@@ -217,7 +251,7 @@ test("only an explicit unsigned build omits updater signatures and still binds b
     /Invalid/,
   );
   f.env.OMNIWRIGHT_WINDOWS_RELEASE = "unsigned";
-  const packages = packageInputs(f.root, f.env.BUILD_TARGET);
+  const packages = packageInputs(f.root, f.env.BUILD_TARGET, f.env);
   for (const pack of packages) rmSync(pack.source + ".sig");
   const report = join(f.root, "artifacts/module-native/result.json");
   const results = JSON.parse(readFileSync(report));

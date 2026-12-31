@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Tauri restores the loose executable after makensis captures the patched PE.
+// Only unsigned builds have a predictable hash after the NSIS marker patch.
 export function nsisHash(binary) {
   const marker = "__TAURI_BUNDLE_TYPE_VAR_UNK";
   const offset = binary.indexOf(marker);
@@ -22,5 +22,13 @@ export function nsisHash(binary) {
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-)
-  console.log(nsisHash(readFileSync(process.argv[2])));
+) {
+  if (process.argv[2] === "--capture") {
+    const binary = process.argv[3];
+    const bytes = readFileSync(binary);
+    if (bytes.includes("__TAURI_BUNDLE_TYPE_VAR_UNK") ||
+        !bytes.includes("__TAURI_BUNDLE_TYPE_VAR_NSS"))
+      throw Error("Cannot capture an unpatched NSIS payload");
+    writeFileSync(binary + ".nsis.exe", bytes);
+  } else console.log(nsisHash(readFileSync(process.argv[2])));
+}

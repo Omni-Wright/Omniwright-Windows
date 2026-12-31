@@ -141,7 +141,7 @@ function binaries(target, env) {
       : []),
   ];
 }
-export function packageInputs(root, target) {
+export function packageInputs(root, target, env = process.env) {
   const linux = target === "linux-x64";
   return installerPaths(target).map((path) => {
     const arm = path.includes("-arm64");
@@ -164,17 +164,26 @@ export function packageInputs(root, target) {
       path,
       arm,
       source: join(bundle, installers[0]),
-      binary: join(release, linux ? "omniwright" : "omniwright.exe"),
+      binary: join(
+        release,
+        linux
+          ? "omniwright"
+          : unsignedRelease(env)
+            ? "omniwright.exe"
+            : "omniwright.exe.nsis.exe",
+      ),
     };
   });
 }
-function verifyInstallers(directory, target, result, env) {
+function verifyInstallers(directory, target, result, env, windowsTrust) {
   if (
     result.cleanup?.revokedSessions !== 3 ||
     result.cleanup.profileRemoved !== true
   )
     throw Error("Native session or profile cleanup is incomplete");
   if (target === "windows-x64") {
+    if (JSON.stringify(windowsTrust) !== JSON.stringify(result.windowsTrust))
+      throw Error("Native and staged Windows trust evidence differ");
     if (
       unsignedRelease(env) &&
       (result.windowsTrust?.authenticode !== "unsigned" ||
@@ -264,8 +273,9 @@ export function prepareBuild({
       throw Error(`Damaged module ${module.id}`);
     files.push(path);
   }
+  let windowsTrust;
   if (source.module === "all") {
-    const packages = packageInputs(root, source.target);
+    const packages = packageInputs(root, source.target, env);
     const [binary] = binaries(source.target, env);
     files.push(copy(packages[0].binary, binary));
     for (const pack of packages) files.push(copy(pack.source, pack.path));
@@ -280,8 +290,9 @@ export function prepareBuild({
       if (!unsignedRelease(env))
         for (const pack of packages)
           files.push(copy(pack.source + ".sig", pack.path + ".sig"));
+      windowsTrust = trust(directory, env);
     }
-    verifyInstallers(directory, source.target, result, env);
+    verifyInstallers(directory, source.target, result, env, windowsTrust);
     files.push(
       copy(
         join(root, "artifacts/module-native/result.json"),
@@ -291,9 +302,7 @@ export function prepareBuild({
   }
   const manifest = {
     schema: 1,
-    ...(source.target === "windows-x64"
-      ? { windowsTrust: trust(directory, env) }
-      : {}),
+    windowsTrust,
     ...source,
     version: productVersion,
     createdAt: new Date().toISOString(),
@@ -427,7 +436,7 @@ export function publishModules({
   if (source.module === "all") {
     const result = json(join(directory, "checks/native.json"));
     nativeBinary(directory, binaries(source.target, env)[0]);
-    verifyInstallers(directory, source.target, result, env);
+    verifyInstallers(directory, source.target, result, env, manifest.windowsTrust);
     if (!result.passed || result.build !== catalog.build)
       throw Error("Native module verification is missing");
     if (
