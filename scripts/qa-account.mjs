@@ -39,7 +39,12 @@ export function preflightProfile() {
 }
 
 // Keep the reservation outside the native worker. A hard kill skips its finally.
-export async function superviseNative(script, args, base = nativeDataHome(), revoke) {
+export async function superviseNative(
+  script,
+  args,
+  base = nativeDataHome(),
+  revoke,
+) {
   const profile = "module-qa-" + randomUUID();
   const remove = reserveProfile(profile, base);
   const linux = process.platform === "linux";
@@ -170,7 +175,12 @@ export async function signOutForNativeCheck(
 }
 
 // A verified QA user is required. Never bypass verification for test addresses.
-export async function signInForNativeCheck(page, expectedProfile, credentials) {
+export async function signInForNativeCheck(
+  page,
+  expectedProfile,
+  credentials,
+  stage = () => {},
+) {
   const { path, user } = await page.evaluate(async () => {
     const qaInvoke = async (command, args) => {
       const runtime = window.__TAURI_INTERNALS__;
@@ -214,23 +224,61 @@ export async function signInForNativeCheck(page, expectedProfile, credentials) {
     email && password,
     "Provide a verified Firebase test login via OMNIWRIGHT_QA_EMAIL and OMNIWRIGHT_QA_PASSWORD",
   );
+  stage("open account link");
   await page
     .getByRole("link", { name: "Sign in to Omniwright", exact: true })
     .click();
+  stage("account form");
   await page.getByRole("heading", { name: "Sign in to Omniwright" }).waitFor();
+  stage("submit account form");
   await page.evaluate(
     ({ email, password }) => {
       const form = document.querySelector("form.ow-account");
-      form.elements.namedItem("email").value = email;
-      form.elements.namedItem("password").value = password;
+      for (const [name, value] of Object.entries({ email, password })) {
+        const input = form.elements.namedItem(name);
+        input.value = value;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      if (!form.checkValidity()) throw Error("Invalid QA form");
       form.requestSubmit();
       return true;
     },
     { email, password },
   );
-  await page
-    .getByRole("link", { name: "Omniwright account", exact: true })
-    .waitFor();
+  stage("wait for signed-in account");
+  try {
+    await page
+      .getByRole("link", { name: "Omniwright account", exact: true })
+      .waitFor();
+  } catch (error) {
+    // Keep all page contents, including the QA identity, out of the transcript.
+    const category = await page
+      .evaluate(() => {
+        const alert =
+          document.querySelector('form.ow-account [role="alert"]')
+            ?.textContent ?? "";
+        if (alert.includes("Could not reach Omniwright")) return "connection";
+        if (alert.includes("Invalid email or password")) return "credentials";
+        if (alert.includes("Too many attempts")) return "rate limit";
+        if (alert.includes("service unavailable")) return "service";
+        return alert ? "form error" : "no alert";
+      })
+      .catch(() => "page unavailable");
+    const known = [
+      "connection",
+      "credentials",
+      "rate limit",
+      "service",
+      "form error",
+      "no alert",
+    ];
+    stage(
+      "account response " +
+        (known.includes(category) ? category : "unavailable"),
+    );
+    throw error;
+  }
+  stage("verify signed-in identity");
   const identity = await page.evaluate(async () => {
     const qaInvoke = async (command, args) => {
       const runtime = window.__TAURI_INTERNALS__;

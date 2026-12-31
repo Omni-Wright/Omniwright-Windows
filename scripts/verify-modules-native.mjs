@@ -188,7 +188,9 @@ async function start() {
   );
   if (cancelled) throw Error("QA cancelled");
   failureStage = "verified sign-in";
-  pendingLogin = signInForNativeCheck(page, profile, qaIdentity);
+  pendingLogin = signInForNativeCheck(page, profile, qaIdentity, (stage) => {
+    failureStage = stage;
+  });
   await pendingLogin;
   signedIn = true;
   failureStage = "module checks";

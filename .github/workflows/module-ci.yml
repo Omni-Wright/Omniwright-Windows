@@ -86,6 +86,27 @@ jobs:
           if ($env:OMNIWRIGHT_QA_EMAIL -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') {
             throw 'Invalid native QA identity configuration'
           }
+          $base = 'https://omniwright.in/auth/v1'
+          $body = @{ email = $env:OMNIWRIGHT_QA_EMAIL; password = $env:OMNIWRIGHT_QA_PASSWORD } | ConvertTo-Json -Compress
+          $session = $null
+          $stage = 'sign-in'
+          try {
+            try {
+              $session = Invoke-RestMethod -Uri "$base/login" -Method Post -ContentType 'application/json; charset=utf-8' -Body $body -MaximumRedirection 0 -TimeoutSec 20
+              if (!$session.token -or $session.email -ne $env:OMNIWRIGHT_QA_EMAIL) { throw 'Invalid QA identity' }
+            } finally {
+              if ($session.token) {
+                $stage = 'revocation'
+                $result = Invoke-RestMethod -Uri "$base/logout" -Method Post -Headers @{Authorization="Bearer $($session.token)"} -MaximumRedirection 0 -TimeoutSec 20
+                if ($result.ok -ne $true) { throw 'Unconfirmed QA revocation' }
+              }
+            }
+          } catch {
+            throw "QA $stage failed (HTTP $([int]$_.Exception.Response.StatusCode))."
+          } finally {
+            $session = $body = $null
+          }
+          Write-Output 'Protected QA login and revocation verified'
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

@@ -71,6 +71,9 @@ try {
         Write-Output "Verified NSIS $mode $version SHA256 $hash"
     }
     try {
+        # Check Windows HTTPS trust and connectivity in the same fresh profile as the app.
+        $health = Invoke-WebRequest -Uri 'https://omniwright.in/auth/v1/session' -SkipHttpErrorCheck -MaximumRedirection 0 -TimeoutSec 20
+        if ($health.StatusCode -ne 401) { throw 'Unexpected guest session response' }
         $env:OMNIWRIGHT_QA_EMAIL = $qa[0]
         $env:OMNIWRIGHT_QA_PASSWORD = $qa[1]
         $qa = $null

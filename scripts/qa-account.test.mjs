@@ -111,6 +111,33 @@ test("fresh sign-in accepts Firebase email normalization and returns no bearer",
   assert.equal(fixture.submissions(), 1);
 });
 
+test("sign-in diagnostics never record page contents or a secret", async () => {
+  const { page } = loginPage();
+  const role = page.getByRole;
+  page.getByRole = (kind, options) =>
+    options.name === "Omniwright account"
+      ? {
+          waitFor: async () => {
+            throw Error("timeout");
+          },
+        }
+      : role();
+  const evaluate = page.evaluate;
+  page.evaluate = async (...args) => {
+    const value = await evaluate(...args);
+    return value?.id ? credentials.password : value;
+  };
+  const stages = [];
+  await assert.rejects(
+    signInForNativeCheck(page, profile, credentials, (name) =>
+      stages.push(name),
+    ),
+    /timeout/,
+  );
+  assert.equal(stages.at(-1), "account response unavailable");
+  assert(!JSON.stringify(stages).includes(credentials.password));
+});
+
 test("a bearer in the rendered native identity fails the release helper", async () => {
   const fixture = loginPage("synthetic-token-never-a-real-secret");
   await assert.rejects(
