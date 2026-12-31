@@ -32,18 +32,23 @@ export async function verifyDesktop({
   memory = totalmem(),
   env = process.env,
 } = {}) {
-  // Keep Rust compilation from delaying the timed UI/UX replay.
+  // Run both timed Chromium checks before Cargo saturates the Spot runner.
   await execute(
     "UIUX",
     process.execPath,
     ["../Omniwright-UIUX/scripts/verify-design-studio.mjs"],
     env,
   );
+  await execute(
+    "Video",
+    process.execPath,
+    ["../Omniwright-Video/scripts/verify-video-native.mjs"],
+    env,
+  );
   const editors = async () => {
     for (const [name, script] of [
       ["Design workers", "scripts/verify-design-parallel.mjs"],
       ["Images", "../Omniwright-Image/scripts/verify-graphics-engines.mjs"],
-      ["Video", "../Omniwright-Video/scripts/verify-video-native.mjs"],
     ]) {
       await execute(name, process.execPath, [script], env);
     }
@@ -74,7 +79,7 @@ export async function verifyDesktop({
     await rust(env);
     return;
   }
-  // The timed UIUX replay has finished. Leave one CPU for the remaining browser checks.
+  // Leave one CPU for the remaining browser checks.
   const results = await Promise.allSettled([
     editors(),
     rust({ ...env, CARGO_BUILD_JOBS: String(Math.min(jobs, cpus - 1)) }),

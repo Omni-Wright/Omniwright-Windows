@@ -210,8 +210,8 @@ test("Windows leaves capacity for Chromium and Vite during Rust tests", async ()
   assert.deepEqual(lanes, [
     [false, "4"],
     [false, "4"],
-    [true, "3"],
     [false, "4"],
+    [true, "3"],
     [false, "4"],
   ]);
 });
@@ -222,7 +222,7 @@ test("desktop verification overlaps Rust and editors only with enough resources"
   const execute = async (name, exe, args, settings) => {
     checks.push(name);
     if (exe === "cargo") {
-      assert.equal(settings.CARGO_BUILD_JOBS, checks.length === 3 ? "3" : "4");
+      assert.equal(settings.CARGO_BUILD_JOBS, checks.length === 4 ? "3" : "4");
       assert.deepEqual(args, [
         "test",
         "--workspace",
@@ -238,18 +238,18 @@ test("desktop verification overlaps Rust and editors only with enough resources"
   const native = "Native harness and archive verification";
   assert.deepEqual(checks, [
     "UIUX",
+    "Video",
     "Design workers",
     native,
     "Images",
-    "Video",
   ]);
   checks.length = 0;
   await verifyDesktop({ execute, cpus: 2, memory: 8 * 1024 ** 3, env });
   assert.deepEqual(checks, [
     "UIUX",
+    "Video",
     "Design workers",
     "Images",
-    "Video",
     native,
   ]);
 });
@@ -271,6 +271,20 @@ test("a failed UI/UX replay stops verification before the parallel checks start"
   assert.deepEqual(checks, ["UIUX"]);
 });
 
+test("a failed Video export stops verification before compilation", async () => {
+  const checks = [];
+  await assert.rejects(
+    verifyDesktop({
+      execute: async (name) => {
+        checks.push(name);
+        if (name === "Video") throw Error("download failed");
+      },
+    }),
+    /download failed/,
+  );
+  assert.deepEqual(checks, ["UIUX", "Video"]);
+});
+
 test("failed parallel desktop checks prevent publication and wait for the other process", async () => {
   for (const failure of ["Design workers", "Native harness and archive verification"]) {
     let finished = false;
@@ -280,7 +294,7 @@ test("failed parallel desktop checks prevent publication and wait for the other 
         memory: 16 * 1024 ** 3,
         env: {},
         execute: async (name) => {
-          if (name === "UIUX") return;
+          if (name === "UIUX" || name === "Video") return;
           if (name === failure) throw Error("fixture");
           await new Promise((done) => setImmediate(done));
           finished = true;
