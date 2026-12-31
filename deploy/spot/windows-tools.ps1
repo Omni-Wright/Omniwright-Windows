@@ -43,7 +43,8 @@ function Assert-MicrosoftSigned($path){$sig=Get-AuthenticodeSignature $path; if(
  Download 'https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-pc-windows-msvc/rustup-init.exe' "$root\rustup-init.exe"
  $expected='0dc87b5146cae6cc2f7dd73ba0c44d5937cdbb50b3937d6a5bb3b9a8f303876b'
  if((Get-FileHash "$root\rustup-init.exe" -Algorithm SHA256).Hash -ne $expected){throw 'Rustup checksum mismatch'}
- & "$root\rustup-init.exe" -y --default-host x86_64-pc-windows-msvc --default-toolchain stable --profile minimal --component rustfmt --target wasm32-unknown-unknown
+ # Match the Windows release toolchain and its compiled dependency cache.
+ & "$root\rustup-init.exe" -y --default-host x86_64-pc-windows-msvc --default-toolchain 1.100.1 --profile minimal --component rustfmt --target wasm32-unknown-unknown
  if($LASTEXITCODE){throw 'Rust installation failed'}
  $machinePath=[Environment]::GetEnvironmentVariable('Path','Machine')
  $extra=@("$root\cargo\bin",'C:\Program Files\PowerShell\7','C:\Program Files\Git\cmd','C:\Program Files\nodejs','C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin','C:\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja')

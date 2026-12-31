@@ -80,6 +80,7 @@ test("main builds one portable plugin without publishing from pull requests", ()
   assert(tools.includes('Assert-MicrosoftSigned "$root\\vs_buildtools.exe"'));
   assert(tools.includes("Microsoft.VisualStudio.Component.VC.Tools.ARM64"));
   assert(tools.includes("Microsoft.VisualStudio.Component.VC.Llvm.Clang"));
+  assert(tools.includes("--default-toolchain 1.100.1 --profile minimal"));
   assert.equal(tools.match(/Install "\$root\\vs_buildtools.exe"/g)?.length, 1);
   assert(!template.includes("modify --installPath"));
   assert(template.includes("cargo build --locked --profile test --features developer-tools --example verify-update"));
