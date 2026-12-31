@@ -76,20 +76,24 @@ test("main builds one portable plugin without publishing from pull requests", ()
       beforeInstall < lifecycle,
   );
   assert(lifecycle > template.indexOf("npm run desktop:build"));
-  assert(template.includes("Get-AuthenticodeSignature"));
-  assert(template.includes("if ($setup.ExitCode -notin 0,3010)"));
+  const tools = readFileSync(new URL("../deploy/spot/windows-tools.ps1", import.meta.url), "utf8");
+  assert(tools.includes('Assert-MicrosoftSigned "$root\\vs_buildtools.exe"'));
+  assert(tools.includes("Microsoft.VisualStudio.Component.VC.Tools.ARM64"));
+  assert(tools.includes("Microsoft.VisualStudio.Component.VC.Llvm.Clang"));
+  assert.equal(tools.match(/Install "\$root\\vs_buildtools.exe"/g)?.length, 1);
+  assert(!template.includes("modify --installPath"));
   assert(template.includes("cargo build --locked --profile test --features developer-tools --example verify-update"));
   assert(template.includes("if: steps.compiled.outputs.cache-matched-key == ''"));
   const order = [
+    "windows-tools.ps1?ref=$env:GITHUB_SHA",
+    "Prepare temporary Windows build tools",
     "npm test",
     "node scripts/fetch-modules.mjs",
     "Restore compiled desktop dependencies",
-    "Prepare Windows assets and ARM64 tools together",
-    "$setup = Start-Process",
+    "Verify ARM64 tools and prepare Windows assets",
+    "rustup target add aarch64-pc-windows-msvc",
     "npm run build:prepared",
     "vite build --mode editor-ci",
-    "$setup.WaitForExit()",
-    "rustup target add aarch64-pc-windows-msvc",
     'OMNIWRIGHT_EDITOR_FIXTURE: "1"',
     "node scripts/verify-desktop-ci.mjs",
     "npm run desktop:build",

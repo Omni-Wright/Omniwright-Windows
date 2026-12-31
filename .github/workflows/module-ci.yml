@@ -28,6 +28,18 @@ jobs:
       OMNIWRIGHT_OPTIONAL_MODULES: "1"
       BUILD_TARGET: windows-x64
     steps:
+      # BEGIN host preflight
+      - name: Pin the runner tools to the Windows release revision before Git is installed
+        shell: powershell
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $url = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/deploy/spot/windows-tools.ps1?ref=$env:GITHUB_SHA"
+          $file = Invoke-RestMethod -Headers @{Authorization="Bearer $env:GH_TOKEN"} -Uri $url -TimeoutSec 45
+          if ($file.type -ne 'file' -or $file.encoding -ne 'base64' -or $file.path -ne 'deploy/spot/windows-tools.ps1') { throw 'Unexpected Windows tools response' }
+          [IO.File]::WriteAllBytes('C:\OmniwrightCI\tools.ps1', [Convert]::FromBase64String($file.content))
+      # END host preflight
       - name: Prepare temporary Windows build tools
         if: runner.os == 'Windows'
         shell: powershell
@@ -287,25 +299,8 @@ jobs:
       - name: Clear previous installer outputs from the restored cache
         run: |
           node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/bundle/{deb/*.deb,rpm/*.rpm,nsis/*.exe,nsis/*.exe.sig}')) fs.unlinkSync(file)"
-      - name: Prepare Windows assets and ARM64 tools together
+      - name: Verify ARM64 tools and prepare Windows assets
         run: |
-          $installer = 'C:\OmniwrightCI\vs_buildtools.exe'
-          $signature = Get-AuthenticodeSignature $installer
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid build tools signature' }
-          $setup = Start-Process -FilePath $installer -ArgumentList 'modify --installPath C:\BuildTools --quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Llvm.Clang' -PassThru -WindowStyle Hidden
-          $null = $setup.Handle
-          try {
-            $env:CI_PRODUCT = 'all'
-            npm run providers:catalog
-            if ($LASTEXITCODE) { throw 'Provider catalog failed' }
-            npm run build:prepared
-            if ($LASTEXITCODE) { throw 'Desktop assets failed' }
-            npx --no-install vite build --mode editor-ci
-            if ($LASTEXITCODE) { throw 'Editor test bundle failed' }
-          } finally {
-            $setup.WaitForExit()
-          }
-          if ($setup.ExitCode -notin 0,3010) { throw "ARM64 setup failed $($setup.ExitCode)" }
           if (!(Test-Path C:\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\arm64\link.exe)) { throw 'Missing ARM64 linker' }
           $clang = 'C:\BuildTools\VC\Tools\Llvm\x64\bin\clang-cl.exe'
           if (!(Test-Path -LiteralPath $clang)) { throw 'Missing clang-cl for ARM64 assembly' }
@@ -313,6 +308,14 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot start ARM64 clang-cl' }
           "CC_aarch64_pc_windows_msvc=$clang" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           rustup target add aarch64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'Rust ARM64 target installation failed' }
+          $env:CI_PRODUCT = 'all'
+          npm run providers:catalog
+          if ($LASTEXITCODE) { throw 'Provider catalog failed' }
+          npm run build:prepared
+          if ($LASTEXITCODE) { throw 'Desktop assets failed' }
+          npx --no-install vite build --mode editor-ci
+          if ($LASTEXITCODE) { throw 'Editor test bundle failed' }
       - name: Verify all editor engines, design workers and native workspace tests
         env:
           OMNIWRIGHT_EDITOR_FIXTURE: "1"

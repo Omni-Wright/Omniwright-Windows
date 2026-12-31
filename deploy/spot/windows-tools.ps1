@@ -29,7 +29,11 @@ function Assert-MicrosoftSigned($path){$sig=Get-AuthenticodeSignature $path; if(
  Install "$root\git.exe" '/VERYSILENT /NORESTART /SP- /SUPPRESSMSGBOXES /o:PathOption=Cmd'
  Download 'https://aka.ms/vs/17/release/vs_buildtools.exe' "$root\vs_buildtools.exe"
  Assert-MicrosoftSigned "$root\vs_buildtools.exe"
- Install "$root\vs_buildtools.exe" '--quiet --wait --norestart --nocache --installPath C:\BuildTools --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
+ $components = '--quiet --wait --norestart --nocache --installPath C:\BuildTools --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended'
+ if ($env:BUILD_TARGET -eq 'windows-x64') {
+    $components += ' --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Llvm.Clang'
+ }
+ Install "$root\vs_buildtools.exe" $components
  Download 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' "$root\webview2.exe"
  Assert-MicrosoftSigned "$root\webview2.exe"
  Install "$root\webview2.exe" '/silent /install'
