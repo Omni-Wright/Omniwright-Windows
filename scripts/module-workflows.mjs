@@ -68,6 +68,10 @@ export function renderWorkflow(template, module) {
   const jobs = template
     .slice(start)
     .replace(
+      "      - name: Run npm test with Windows worker startup recovery\n        run: node scripts/test-windows-ci.mjs",
+      "      - run: npm test",
+    )
+    .replace(
       /      # BEGIN host preflight[^]*?      # END host preflight\n/g,
       "",
     )

@@ -274,7 +274,8 @@ jobs:
           ./deploy/spot/eligibility.test.ps1
           ./deploy/spot/package.ps1 -OutputFile ../SpotRunner.ps1
       - run: npm run typecheck
-      - run: npm test
+      - name: Run npm test with Windows worker startup recovery
+        run: node scripts/test-windows-ci.mjs
       - run: npm run test:schema
       - run: cargo fmt --all --check
       # BEGIN desktop build
