@@ -72,19 +72,29 @@ try {
         Set-Content -LiteralPath $marker -Value $ExpectedSid
         $environment = @{ TEMP = $longTemp; TMP = $longTemp }
         if ($Interactive) {
+            Add-Type -Path "$PSScriptRoot/UninstallDialog.cs"
+            $started = Get-Date
             $launch = Start-Process -FilePath $entry.UninstallString.Trim('"') -Environment $environment -PassThru
             if (!$launch.WaitForExit(15000) -or $launch.ExitCode) { throw 'Settings launch failed' }
             $deadline = (Get-Date).AddSeconds(15)
+            $closed = $false
             do {
                 Start-Sleep -Milliseconds 200
-                $dialog = Get-Process -Name Un -ErrorAction SilentlyContinue | Where-Object {
-                    $_.Path -like "$env:RUNNER_TEMP\Omniwright-*\~nsu*.tmp\Un.exe" -and
-                    $_.MainWindowTitle -like 'Omniwright Uninstall*'
+                # NSIS may use a DOS short path. Identify the child by its actual bytes.
+                foreach ($dialog in (Get-Process -Name Un -ErrorAction SilentlyContinue)) {
+                    if (!$dialog.Path -or $dialog.StartTime -lt $started -or
+                        (Get-FileHash -LiteralPath $dialog.Path).Hash -ne $engineHash) { continue }
+                    if ([UninstallDialog]::Cancel($dialog.Id)) {
+                        if (!$dialog.WaitForExit(10000)) { throw 'Uninstaller did not exit on cancel' }
+                        $closed = $true
+                        break
+                    }
                 }
-            } until ($dialog -or (Get-Date) -ge $deadline)
-            if (!$dialog -or (Get-FileHash -LiteralPath $dialog.Path).Hash -ne $engineHash -or
-                !$dialog.CloseMainWindow() -or !$dialog.WaitForExit(10000)) {
-                throw 'Could not open and cancel the registered uninstaller'
+            } until ($closed -or (Get-Date) -ge $deadline)
+            if (!$closed) {
+                Get-Process -Name Un,uninstall,uninstall-engine -ErrorAction SilentlyContinue |
+                    Select-Object Id,Path,MainWindowTitle | Format-List | Out-Host
+                throw 'Registered NSIS confirmation window not found'
             }
             if (!(Test-Path -LiteralPath $key) -or (Get-FileHash -LiteralPath $binary).Hash -ne $hash) {
                 throw 'Cancel changed the installation'
