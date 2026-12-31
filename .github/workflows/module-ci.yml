@@ -253,6 +253,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./scripts/verify-nsis-ci.ps1 -Preflight
+      - name: Load the Windows test environment before Vitest starts its worker timer
+        if: runner.os == 'Windows'
+        run: |
+          $env:NODE_COMPILE_CACHE = Join-Path $env:RUNNER_TEMP 'node-compile-cache'
+          "NODE_COMPILE_CACHE=$env:NODE_COMPILE_CACHE" >> $env:GITHUB_ENV
+          node --input-type=module -e "import 'vitest/worker'; import { JSDOM } from 'jsdom'; new JSDOM('').window.close()"
       # END host preflight
       - name: Install OS test browser
         if: runner.os == 'Linux'

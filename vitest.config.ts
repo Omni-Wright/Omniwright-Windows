@@ -42,9 +42,9 @@ export default defineConfig({
     },
   },
   test: {
-    // Cold transforms can block the next worker's startup handshake on Spot.
+    // Leave capacity for transforms and the runner on four-core Windows Spot VMs.
     ...(process.env.GITHUB_ACTIONS === "true" && process.env.BUILD_TARGET === "windows-x64"
-      ? { pool: "threads" as const, maxWorkers: 1, isolate: true }
+      ? { pool: "threads" as const, maxWorkers: 2, isolate: true }
       : {}),
     environment: "jsdom",
     server: { deps: { inline: ["solid-js", "@solidjs/testing-library"] } },
