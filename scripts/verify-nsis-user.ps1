@@ -58,6 +58,46 @@ try {
         $process = Start-Process -FilePath $Path -ArgumentList $Arguments -WindowStyle Hidden -PassThru -Wait
         if ($process.ExitCode -ne 0) { throw "Installer returned $($process.ExitCode)" }
     }
+    # At this length NSIS 0.6.0 cannot launch its temporary child.
+    $longTemp = (Join-Path $env:RUNNER_TEMP 'nested-').PadRight(243, 'x')
+    [void][IO.Directory]::CreateDirectory($longTemp)
+    function Test-Removal([switch]$Interactive) {
+        $entry = Get-ItemProperty -LiteralPath $key
+        if ($entry.UninstallString -ne ('"' + $uninstall + '"') -or
+            $entry.QuietUninstallString -ne ('"' + $uninstall + '" /S')) { throw 'Unexpected uninstall registration' }
+        $engine = Join-Path $target 'uninstall-engine.exe'
+        $engineHash = (Get-FileHash -LiteralPath $engine).Hash
+        $marker = Join-Path $env:APPDATA 'com.promptrouter.desktop\keep-on-uninstall.txt'
+        [void][IO.Directory]::CreateDirectory((Split-Path $marker))
+        Set-Content -LiteralPath $marker -Value $ExpectedSid
+        $environment = @{ TEMP = $longTemp; TMP = $longTemp }
+        if ($Interactive) {
+            $launch = Start-Process -FilePath $entry.UninstallString.Trim('"') -Environment $environment -PassThru
+            if (!$launch.WaitForExit(15000) -or $launch.ExitCode) { throw 'Settings launch failed' }
+            $deadline = (Get-Date).AddSeconds(15)
+            do {
+                Start-Sleep -Milliseconds 200
+                $dialog = Get-Process -Name Un -ErrorAction SilentlyContinue | Where-Object {
+                    $_.Path -like "$env:RUNNER_TEMP\Omniwright-*\~nsu*.tmp\Un.exe" -and
+                    $_.MainWindowTitle -like 'Omniwright Uninstall*'
+                }
+            } until ($dialog -or (Get-Date) -ge $deadline)
+            if (!$dialog -or (Get-FileHash -LiteralPath $dialog.Path).Hash -ne $engineHash -or
+                !$dialog.CloseMainWindow() -or !$dialog.WaitForExit(10000)) {
+                throw 'Could not open and cancel the registered uninstaller'
+            }
+            if (!(Test-Path -LiteralPath $key) -or (Get-FileHash -LiteralPath $binary).Hash -ne $hash) {
+                throw 'Cancel changed the installation'
+            }
+            Write-Output 'Verified Settings confirmation and cancellation with a 243-character TEMP'
+        }
+        $remove = Start-Process -FilePath $uninstall -ArgumentList '/S' -WindowStyle Hidden -Environment $environment -Wait -PassThru
+        if ($remove.ExitCode -or (Test-Path -LiteralPath $binary,$key,$uninstall,$engine) -contains $true -or
+            (Get-Content -LiteralPath $marker -Raw).Trim() -ne $ExpectedSid) {
+            throw 'Removal failed or deleted user data'
+        }
+        Write-Output 'Verified NSIS removal and data retention with a 243-character TEMP'
+    }
     foreach ($mode in '/S', '/S /UPDATE') {
         if ((Get-FileHash -LiteralPath $setup).Hash -ne $verified.'desktop/installer.exe') { throw 'x64 setup changed' }
         & "$PSScriptRoot/verify-publisher.ps1" -Candidate $setup
@@ -81,11 +121,7 @@ try {
         if ($LASTEXITCODE) { throw 'Installed desktop verification failed' }
     } finally {
         Remove-Item Env:OMNIWRIGHT_QA_EMAIL, Env:OMNIWRIGHT_QA_PASSWORD -ErrorAction SilentlyContinue
-        Invoke-InstallerCheck $uninstall '/S'
-        if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key)) {
-            throw 'NSIS left the application or registration installed'
-        }
-        Write-Output 'Verified NSIS removal'
+        Test-Removal -Interactive
     }
     # NSIS can install and remove the ARM64 payload on x64 without launching it.
     $arm = 'src-tauri/target/aarch64-pc-windows-msvc/release'
@@ -100,7 +136,7 @@ try {
         if ((Get-FileHash -LiteralPath $binary).Hash -ne $hash) { throw 'ARM64 installer payload mismatch' }
         if ((Get-ItemProperty -LiteralPath $key).DisplayVersion -ne $version) { throw 'ARM64 version mismatch' }
     } finally {
-        Invoke-InstallerCheck $uninstall '/S'
+        Test-Removal
     }
     if ((Test-Path -LiteralPath $binary) -or (Test-Path -LiteralPath $key)) { throw 'ARM64 removal failed' }
     Write-Output 'Verified ARM64 NSIS install, payload hash and removal'

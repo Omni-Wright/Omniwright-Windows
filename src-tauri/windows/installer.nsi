@@ -421,6 +421,7 @@ Function PageLeaveReinstall
     ${If} $WixMode = 0
     ${AndIf} $4 != ""
       Delete "$4\uninstall.exe"
+      Delete "$4\uninstall-engine.exe"
       RMDir "$4"
     ${EndIf}
   reinst_done:
@@ -742,7 +743,9 @@ Section Install
   {{/each}}
 
   ; Create uninstaller
-  WriteUninstaller "$INSTDIR\uninstall.exe"
+  WriteUninstaller "$INSTDIR\uninstall-engine.exe"
+  File "/oname=uninstall.exe" "${OMNI_UNINSTALL_LAUNCHER}"
+  !delfile "${OMNI_UNINSTALL_LAUNCHER}"
 
   ; Save $INSTDIR in registry for future installations
   WriteRegStr SHCTX "${MANUPRODUCTKEY}" "" $INSTDIR
@@ -769,6 +772,7 @@ Section Install
   WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
   WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
+  WriteRegStr SHCTX "${UNINSTKEY}" "QuietUninstallString" '$\"$INSTDIR\uninstall.exe$\" /S'
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoModify" "1"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoRepair" "1"
 
@@ -884,8 +888,21 @@ Section Uninstall
   {{/each}}
 
 
-  ; Delete uninstaller
-  Delete "$INSTDIR\uninstall.exe"
+  ; In maintenance mode the waiting installer finishes cleanup. For a
+  ; silent removal let the launcher finish exiting before deleting it.
+  ${If} $EXEDIR != $INSTDIR
+    StrCpy $0 40
+    ${Do}
+      ClearErrors
+      Delete "$INSTDIR\uninstall-engine.exe"
+      Delete "$INSTDIR\uninstall.exe"
+      ${IfNot} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      Sleep 50
+      IntOp $0 $0 - 1
+    ${LoopWhile} $0 > 0
+  ${EndIf}
 
   {{#each resources_ancestors}}
   RMDir /REBOOTOK "$INSTDIR\\{{this}}"
