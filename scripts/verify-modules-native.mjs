@@ -115,7 +115,7 @@ async function start() {
         ...process.env,
         OMNIWRIGHT_PROFILE: profile,
         ...(installed ? { WEBVIEW2_USER_DATA_FOLDER: userData } : {}),
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${process.argv.includes("--software-gpu") ? "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu " : ""}--remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${process.argv.includes("--software-gpu") ? "--use-angle=swiftshader --enable-unsafe-swiftshader --enable-unsafe-webgpu " : ""}--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling --remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
       },
       windowsHide: true,
       stdio: "inherit",
@@ -166,6 +166,7 @@ async function start() {
       )
       .toBe(true);
     page.setDefaultTimeout(30000);
+    if (installed) await page.setViewportSize({ width: 1280, height: 860 });
     page.on("pageerror", (error) => errors.push(error.message));
   }
   await page
@@ -265,6 +266,13 @@ async function stopProcess() {
     )
     .toBe(true);
 }
+async function activate(control) {
+  if (linux || !process.argv.includes("--installed")) return control.click();
+  // Use the keyboard in the service desktop, retaining visibility and enabled checks.
+  await control.waitFor();
+  await expect(control).toBeEnabled({ timeout: 30000 });
+  await control.press("Enter");
+}
 async function cancel() {
   if (cancelled) return;
   cancelled = true;
@@ -296,7 +304,8 @@ try {
       0,
     );
   assert.equal(await page.locator(".code-workspace").count(), 0);
-  await page.getByRole("link", { name: "Plugins", exact: true }).click();
+  failureStage = "open plugins";
+  await activate(page.getByRole("link", { name: "Plugins", exact: true }));
   await page.getByRole("heading", { name: "Desktop plugins" }).waitFor();
   await expect
     .poll(() =>
@@ -321,7 +330,7 @@ try {
       }, listing),
     );
   }
-  await page.locator("details.plugin-local > summary").click();
+  await activate(page.locator("details.plugin-local > summary"));
   const hardware = await page.evaluate(async () => {
     const qaInvoke = async (command, args) => {
       const runtime = window.__TAURI_INTERNALS__;
@@ -340,6 +349,7 @@ try {
     return qaInvoke("plugin_hardware");
   });
   assert.equal(hardware.os, linux ? "linux" : "windows");
+  failureStage = "extension lifecycle";
   assert(hardware.workers > 0 && hardware.totalMiB > 0);
   await page.evaluate(
     (source) => {
@@ -352,13 +362,13 @@ try {
     },
     readFileSync("sdk/example/example.echo-0.1.0.owplugin", "utf8"),
   );
-  await page.getByRole("button", { name: "Approve and install" }).click();
+  await activate(page.getByRole("button", { name: "Approve and install" }));
   await page.evaluate(() => {
     const input = document.querySelector(".settings-block textarea");
     input.value = "SDK command passed";
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await page.getByRole("button", { name: "Echo text" }).click();
+  await activate(page.getByRole("button", { name: "Echo text" }));
   await expect
     .poll(() =>
       page.evaluate(
@@ -378,18 +388,21 @@ try {
     },
     readFileSync("sdk/example/example.echo-0.1.0.owplugin", "utf8"),
   );
-  await page.getByRole("button", { name: "Approve update" }).click();
-  await page.getByRole("button", { name: "Disable", exact: true }).click();
-  await page.getByRole("button", { name: "Approve rollback to 0.1.0" }).click();
-  await page.getByRole("button", { name: "Enable", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Remove and erase extension data" })
-    .click();
+  await activate(page.getByRole("button", { name: "Approve update" }));
+  await activate(page.getByRole("button", { name: "Disable", exact: true }));
+  await activate(
+    page.getByRole("button", { name: "Approve rollback to 0.1.0" }),
+  );
+  await activate(page.getByRole("button", { name: "Enable", exact: true }));
+  await activate(
+    page.getByRole("button", { name: "Remove and erase extension data" }),
+  );
   console.log("Verified native hardware API and local extension lifecycle");
   await page.screenshot({ path: join(artifact, "base-desktop.png") });
   const liveDownload = process.argv.includes("--live-download");
   async function installModules() {
     for (const module of catalog.modules) {
+      failureStage = "install " + module.id;
       const heading = module.listing.name;
       // The native install may finish before the UI unlocks the next action.
       await expect
@@ -514,7 +527,7 @@ try {
     ),
     code.logo.path,
   );
-  await codeLink().click();
+  await activate(codeLink());
   await page
     .getByRole("button", { name: "Open folder", exact: true })
     .waitFor();
@@ -552,15 +565,17 @@ try {
   );
   async function reopenEditors() {
     for (const project of projects) {
+      failureStage = "reopen " + project.kind;
       const [name, title] = {
         "ui-ux": ["UI/UX", "UI/UX projects"],
         images: ["Images", "Image gallery"],
         video: ["Video", "Video timelines"],
       }[project.kind];
-      await page
-        .getByRole("navigation", { name: "Workspace" })
-        .getByRole("link", { name, exact: true })
-        .click();
+      await activate(
+        page
+          .getByRole("navigation", { name: "Workspace" })
+          .getByRole("link", { name, exact: true }),
+      );
       for (const other of projects.filter(
         (item) => item.kind !== project.kind,
       )) {
@@ -569,9 +584,9 @@ try {
         ).toHaveCount(0);
       }
       console.log("Opening native editor", project.kind);
-      await page
-        .getByRole("button", { name: "Open " + project.name, exact: true })
-        .click();
+      await activate(
+        page.getByRole("button", { name: "Open " + project.name, exact: true }),
+      );
       await expect
         .poll(
           () =>
@@ -616,9 +631,9 @@ try {
         path: join(artifact, "installed-" + project.kind + ".png"),
       });
       console.log("Opened native editor", project.kind);
-      await page
-        .getByRole("button", { name: "Back to " + title, exact: true })
-        .click();
+      await activate(
+        page.getByRole("button", { name: "Back to " + title, exact: true }),
+      );
     }
   }
   await reopenEditors();
@@ -698,7 +713,7 @@ try {
   assert.equal(stored.title, "Plugin removal keeps this chat");
   for (const id of removed) assert(!existsSync(join(root, id)));
   if (qualifyEditors) {
-    await page.getByRole("link", { name: "Plugins", exact: true }).click();
+    await activate(page.getByRole("link", { name: "Plugins", exact: true }));
     await installModules();
     await stop();
     verifyPluginFixture(root, catalog, true);
@@ -708,7 +723,7 @@ try {
         (row) => row.available && row.installed && !row.pendingRestart,
       ),
     );
-    await codeLink().click();
+    await activate(codeLink());
     await page
       .getByRole("button", { name: "Open folder", exact: true })
       .waitFor();

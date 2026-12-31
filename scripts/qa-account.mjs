@@ -225,9 +225,16 @@ export async function signInForNativeCheck(
     "Provide a verified Firebase test login via OMNIWRIGHT_QA_EMAIL and OMNIWRIGHT_QA_PASSWORD",
   );
   stage("open account link");
-  await page
-    .getByRole("link", { name: "Sign in to Omniwright", exact: true })
-    .click();
+  const account = page.getByRole("link", {
+    name: "Sign in to Omniwright",
+    exact: true,
+  });
+  await account.waitFor();
+  stage("activate account link");
+  // WebView2 in a non-interactive Windows session has no desktop pointer.
+  if (process.platform === "win32" && account.press)
+    await account.press("Enter");
+  else await account.click();
   stage("account form");
   await page.getByRole("heading", { name: "Sign in to Omniwright" }).waitFor();
   stage("submit account form");
