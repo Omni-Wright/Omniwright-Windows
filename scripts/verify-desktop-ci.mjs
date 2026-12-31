@@ -74,13 +74,10 @@ export async function verifyDesktop({
     await rust(env);
     return;
   }
-  // Windows software rendering and the Vite transform each need a CPU.
-  const reserved = env.OMNIWRIGHT_CI_CHROMIUM === "1" ? 2 : 1;
-  // Wait for both lanes to stop,
-  // even on failure, before the workflow can touch the cache or publish.
+  // The timed UIUX replay has finished. Leave one CPU for the remaining browser checks.
   const results = await Promise.allSettled([
     editors(),
-    rust({ ...env, CARGO_BUILD_JOBS: String(Math.min(jobs, cpus - reserved)) }),
+    rust({ ...env, CARGO_BUILD_JOBS: String(Math.min(jobs, cpus - 1)) }),
   ]);
   const errors = results
     .filter((r) => r.status === "rejected")

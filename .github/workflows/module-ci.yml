@@ -241,6 +241,10 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./scripts/verify-nsis-ci.ps1 -Preflight
+      - name: Start ARM64 tool installation during frontend checks
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP "prepare-arm64"
+          Start-Process -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -FilePath (Get-Command pwsh.exe).Source -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File scripts/prepare-windows-ci.ps1 arm64" -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
       # END host preflight
       - name: Install OS test browser
         if: runner.os == 'Linux'
@@ -270,9 +274,18 @@ jobs:
           if ($LASTEXITCODE) { throw 'Playwright browser startup failed' }
           "PLAYWRIGHT_BROWSERS_PATH=$env:PLAYWRIGHT_BROWSERS_PATH" >> $env:GITHUB_ENV
           "OMNIWRIGHT_CI_CHROMIUM=1" >> $env:GITHUB_ENV
+      - name: Fetch four portable plugins pinned by repositories.lock.json
+        env:
+          OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
+          R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
+        run: node scripts/fetch-modules.mjs
+      - name: Start Windows assets during compiled cache restore
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP "prepare-assets"
+          Start-Process -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -FilePath (Get-Command pwsh.exe).Source -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File scripts/prepare-windows-ci.ps1 assets" -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
       - name: Restore compiled desktop dependencies
         id: compiled
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         with:
           path: Omniwright/src-tauri/target
           key: azure-desktop-${{ runner.os }}-v2-${{ hashFiles('Omniwright/Cargo.lock') }}-${{ github.sha }}
@@ -282,33 +295,16 @@ jobs:
       - name: Clear previous installer outputs from the restored cache
         run: |
           node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/bundle/{deb/*.deb,rpm/*.rpm,nsis/*.exe,nsis/*.exe.sig}')) fs.unlinkSync(file)"
-      - name: Fetch four portable plugins pinned by repositories.lock.json
-        env:
-          OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
-          R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
-        run: node scripts/fetch-modules.mjs
-      - name: Prepare Windows assets from the verified R2 packs
-        env:
-          CI_PRODUCT: all
-        run: |
-          npm run providers:catalog
-          if ($LASTEXITCODE) { throw 'Provider catalog failed' }
-          npm run build:prepared
-          if ($LASTEXITCODE) { throw 'Desktop assets failed' }
-          npx --no-install vite build --mode editor-ci
-          if ($LASTEXITCODE) { throw 'Editor test bundle failed' }
-      - name: Verify all editor engines, design workers and native workspace tests
-        env:
-          OMNIWRIGHT_EDITOR_FIXTURE: "1"
-        run: node scripts/verify-desktop-ci.mjs
-      - name: Prepare ARM64 cross compiler
+      - name: Require Windows assets and ARM64 tools before native compilation
         shell: powershell
         run: |
-          $installer = 'C:\OmniwrightCI\vs_buildtools.exe'
-          $signature = Get-AuthenticodeSignature $installer
-          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid build tools signature' }
-          $setup = Start-Process -FilePath $installer -ArgumentList 'modify --installPath C:\BuildTools --quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Llvm.Clang' -Wait -PassThru -WindowStyle Hidden
-          if ($setup.ExitCode -notin 0,3010) { throw "ARM64 setup failed $($setup.ExitCode)" }
+          foreach ($task in 'arm64','assets') {
+            $log = Join-Path $env:RUNNER_TEMP "prepare-$task"
+            $deadline = [DateTime]::UtcNow.AddMinutes(8)
+            while (!(Test-Path -LiteralPath "$log.result") -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
+            Get-Content -LiteralPath "$log.out","$log.err"
+            if ((Get-Content -LiteralPath "$log.result" -Raw).Trim() -ne "passed") { throw "$task preparation failed" }
+          }
           if (!(Test-Path C:\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\arm64\link.exe)) { throw 'Missing ARM64 linker' }
           $clang = 'C:\BuildTools\VC\Tools\Llvm\x64\bin\clang-cl.exe'
           if (!(Test-Path -LiteralPath $clang)) { throw 'Missing clang-cl for ARM64 assembly' }
@@ -316,9 +312,13 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot start ARM64 clang-cl' }
           "CC_aarch64_pc_windows_msvc=$clang" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           rustup target add aarch64-pc-windows-msvc
+      - name: Verify all editor engines, design workers and native workspace tests
+        env:
+          OMNIWRIGHT_EDITOR_FIXTURE: "1"
+        run: node scripts/verify-desktop-ci.mjs
       - name: Check independent updater verification with a disposable fixture
         run: |
-          cargo build --locked --example verify-update
+          cargo build --locked --profile test --features developer-tools --example verify-update
           if ($LASTEXITCODE) { throw 'Updater verifier build failed' }
           node --test scripts/verify-update.test.mjs
       - name: Build unsigned x64 and ARM64 NSIS with verified R2 packs
@@ -356,6 +356,12 @@ jobs:
         run: dbus-run-session -- xvfb-run -a node scripts/verify-modules-native.mjs --release --software-gpu --live-download
       - name: Check package architectures and record exact installer hashes
         run: node scripts/verify-installers.mjs
+      - name: Seed compiled dependencies only when no prior desktop cache exists
+        if: steps.compiled.outputs.cache-matched-key == ''
+        uses: actions/cache/save@v5
+        with:
+          path: Omniwright/src-tauri/target
+          key: ${{ steps.compiled.outputs.cache-primary-key }}
       # END desktop build
       - name: Prepare verified R2 build payload
         env:
