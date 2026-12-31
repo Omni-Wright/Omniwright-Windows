@@ -241,10 +241,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./scripts/verify-nsis-ci.ps1 -Preflight
-      - name: Start ARM64 tool installation during frontend checks
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP "prepare-arm64"
-          Start-Process -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -FilePath (Get-Command pwsh.exe).Source -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File scripts/prepare-windows-ci.ps1 arm64" -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
       # END host preflight
       - name: Install OS test browser
         if: runner.os == 'Linux'
@@ -279,10 +275,6 @@ jobs:
           OMNI_API_TOKEN: ${{ secrets.OMNI_API_READ }}
           R2_BUCKET: ${{ vars.R2_BUCKET || 'omniwright-modules' }}
         run: node scripts/fetch-modules.mjs
-      - name: Start Windows assets during compiled cache restore
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP "prepare-assets"
-          Start-Process -WindowStyle Hidden -WorkingDirectory (Get-Location).Path -FilePath (Get-Command pwsh.exe).Source -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File scripts/prepare-windows-ci.ps1 assets" -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
       - name: Restore compiled desktop dependencies
         id: compiled
         uses: actions/cache/restore@v5
@@ -295,16 +287,25 @@ jobs:
       - name: Clear previous installer outputs from the restored cache
         run: |
           node -e "const fs=require('node:fs'); for(const file of fs.globSync('src-tauri/target/*/release/bundle/{deb/*.deb,rpm/*.rpm,nsis/*.exe,nsis/*.exe.sig}')) fs.unlinkSync(file)"
-      - name: Require Windows assets and ARM64 tools before native compilation
-        shell: powershell
+      - name: Prepare Windows assets and ARM64 tools together
         run: |
-          foreach ($task in 'arm64','assets') {
-            $log = Join-Path $env:RUNNER_TEMP "prepare-$task"
-            $deadline = [DateTime]::UtcNow.AddMinutes(8)
-            while (!(Test-Path -LiteralPath "$log.result") -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Seconds 2 }
-            Get-Content -LiteralPath "$log.out","$log.err"
-            if ((Get-Content -LiteralPath "$log.result" -Raw).Trim() -ne "passed") { throw "$task preparation failed" }
+          $installer = 'C:\OmniwrightCI\vs_buildtools.exe'
+          $signature = Get-AuthenticodeSignature $installer
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { throw 'Invalid build tools signature' }
+          $setup = Start-Process -FilePath $installer -ArgumentList 'modify --installPath C:\BuildTools --quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --add Microsoft.VisualStudio.Component.VC.Llvm.Clang' -PassThru -WindowStyle Hidden
+          $null = $setup.Handle
+          try {
+            $env:CI_PRODUCT = 'all'
+            npm run providers:catalog
+            if ($LASTEXITCODE) { throw 'Provider catalog failed' }
+            npm run build:prepared
+            if ($LASTEXITCODE) { throw 'Desktop assets failed' }
+            npx --no-install vite build --mode editor-ci
+            if ($LASTEXITCODE) { throw 'Editor test bundle failed' }
+          } finally {
+            $setup.WaitForExit()
           }
+          if ($setup.ExitCode -notin 0,3010) { throw "ARM64 setup failed $($setup.ExitCode)" }
           if (!(Test-Path C:\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\arm64\link.exe)) { throw 'Missing ARM64 linker' }
           $clang = 'C:\BuildTools\VC\Tools\Llvm\x64\bin\clang-cl.exe'
           if (!(Test-Path -LiteralPath $clang)) { throw 'Missing clang-cl for ARM64 assembly' }

@@ -66,7 +66,7 @@ test("main builds one portable plugin without publishing from pull requests", ()
   assert.equal(template.match(/if: env.OMNIWRIGHT_WINDOWS_RELEASE == 'signed'/g)?.length, 2);
   assert(
     template.indexOf("node scripts/build-signed.mjs --preflight") <
-      template.indexOf("Start Windows assets"),
+      template.indexOf("npm run build:prepared"),
   );
   const beforeInstall = template.indexOf(
     "node scripts/publish-modules.mjs --verify-windows",
@@ -76,20 +76,20 @@ test("main builds one portable plugin without publishing from pull requests", ()
       beforeInstall < lifecycle,
   );
   assert(lifecycle > template.indexOf("npm run desktop:build"));
-  const prepare = readFileSync(new URL("prepare-windows-ci.ps1", import.meta.url), "utf8");
-  assert(prepare.includes("npm.cmd run build:prepared"));
-  assert(prepare.includes("vite build --mode editor-ci"));
-  assert(prepare.includes("Get-AuthenticodeSignature"));
+  assert(template.includes("Get-AuthenticodeSignature"));
+  assert(template.includes("if ($setup.ExitCode -notin 0,3010)"));
   assert(template.includes("cargo build --locked --profile test --features developer-tools --example verify-update"));
   assert(template.includes("if: steps.compiled.outputs.cache-matched-key == ''"));
-  assert(template.includes('Get-Content -LiteralPath "$log.result" -Raw'));
   const order = [
-    "Start ARM64 tool installation",
     "npm test",
     "node scripts/fetch-modules.mjs",
-    "Start Windows assets",
     "Restore compiled desktop dependencies",
-    "Require Windows assets and ARM64 tools",
+    "Prepare Windows assets and ARM64 tools together",
+    "$setup = Start-Process",
+    "npm run build:prepared",
+    "vite build --mode editor-ci",
+    "$setup.WaitForExit()",
+    "rustup target add aarch64-pc-windows-msvc",
     'OMNIWRIGHT_EDITOR_FIXTURE: "1"',
     "node scripts/verify-desktop-ci.mjs",
     "npm run desktop:build",
