@@ -48,6 +48,10 @@ try {
     throw new Error("The Windows suite did not pass every test file");
   }
   console.log(`Verified all ${complete.size} Windows test files`);
+} catch (error) {
+  process.exitCode = 1;
+  console.error(error);
 } finally {
-  await vitest.close();
+  // As in the CLI, close the pool and exit even if a retired worker left an open handle.
+  await vitest.exit(true);
 }
