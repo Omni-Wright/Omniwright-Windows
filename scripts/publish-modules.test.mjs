@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { createHash } from "node:crypto";
 import {
+  notes,
   packageInputs,
   prepareBuild,
   publishModules,
@@ -21,6 +22,12 @@ import {
   verifyWindowsTrust,
   windowsDigests,
 } from "./windows-trust.mjs";
+
+test("the current host has valid release notes before packaging", () => {
+  const root = dirname(import.meta.dirname);
+  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  notes(root, { module: "all", target: "windows-x64" }, version);
+});
 
 const digest = (data) => createHash("sha256").update(data).digest("hex");
 function fixture(module = "code", linux = false) {

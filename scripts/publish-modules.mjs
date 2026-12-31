@@ -211,7 +211,7 @@ function nativeBinary(directory, path) {
   )
     throw Error("Wrong native binary format: " + path);
 }
-function notes(root, source, productVersion) {
+export function notes(root, source, productVersion) {
   const file = join(
     root,
     ...(source.module === "all" ? [] : ["..", products[source.module]]),
