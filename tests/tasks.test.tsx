@@ -106,7 +106,7 @@ beforeEach(() => {
           updatedAt: current.updatedAt,
         },
       ];
-    if (name === "agent_task_get") return structuredClone(current);
+    if (name === "agent_task_get") return JSON.parse(JSON.stringify(current));
     if (name === "list_design_projects")
       return [
         { id: "image-a", name: "Saved hero", kind: "images", revision: 4 },

@@ -139,7 +139,7 @@ jobs:
           repository: ${{ github.repository }}
           ref: ${{ inputs.host-ref }}
           path: Omniwright
-          fetch-depth: 5
+          fetch-depth: 6
           token: ${{ github.token }}
           persist-credentials: false
       - name: Select exact sibling revisions
@@ -297,7 +297,7 @@ jobs:
           ./deploy/spot/eligibility.test.ps1
           ./deploy/spot/package.ps1 -OutputFile ../SpotRunner.ps1
       - run: npm run typecheck
-      - name: Run npm test in isolated Windows batches
+      - name: Run npm test in isolated Windows VM contexts
         env:
           NODE_DISABLE_COMPILE_CACHE: "1"
         run: node scripts/test-windows-ci.mjs

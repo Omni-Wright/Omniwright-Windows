@@ -42,10 +42,10 @@ export default defineConfig({
     },
   },
   test: {
-    // Keep one isolated worker active while the Windows pool drains between batches.
+    // Use a fresh VM context per file and reuse the Windows worker threads.
     ...(process.env.GITHUB_ACTIONS === "true" &&
     process.env.BUILD_TARGET === "windows-x64"
-      ? { pool: "threads" as const, maxWorkers: 1, isolate: true }
+      ? { pool: "vmThreads" as const, maxWorkers: 2 }
       : {}),
     environment: "jsdom",
     server: { deps: { inline: ["solid-js", "@solidjs/testing-library"] } },
