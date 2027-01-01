@@ -7,6 +7,17 @@ let files;
 let verified = 0;
 do {
   const vitest = await createVitest({ run: true, watch: false });
+  const { logger } = vitest;
+  const logError = logger.error.bind(logger);
+  let workerFailed = false;
+  logger.error = (...args) => {
+    if (
+      typeof args[0] === "string" &&
+      /^\[vitest-pool\]: (Failed to terminate|Timeout terminating)/.test(args[0])
+    )
+      workerFailed = true;
+    logError(...args);
+  };
   try {
     files ??= (await vitest.globTestSpecifications()).map((spec) => spec.moduleId);
     const batch = files.slice(verified, verified + batchSize);
@@ -28,5 +39,7 @@ do {
   } finally {
     await vitest.close();
   }
+  if (workerFailed)
+    throw new Error("A Windows test worker timed out during teardown");
 } while (verified < files.length);
 console.log(`Verified all ${verified} Windows test files`);

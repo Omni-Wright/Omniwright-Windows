@@ -139,7 +139,7 @@ jobs:
           repository: ${{ github.repository }}
           ref: ${{ inputs.host-ref }}
           path: Omniwright
-          fetch-depth: 4
+          fetch-depth: 5
           token: ${{ github.token }}
           persist-credentials: false
       - name: Select exact sibling revisions
@@ -282,12 +282,6 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./scripts/verify-nsis-ci.ps1 -Preflight
-      - name: Load the Windows test environment before Vitest starts its worker timer
-        if: runner.os == 'Windows'
-        run: |
-          $env:NODE_COMPILE_CACHE = Join-Path $env:RUNNER_TEMP 'node-compile-cache'
-          "NODE_COMPILE_CACHE=$env:NODE_COMPILE_CACHE" >> $env:GITHUB_ENV
-          node --input-type=module -e "import 'vitest/worker'; import { JSDOM } from 'jsdom'; new JSDOM('').window.close()"
       # END host preflight
       - name: Install OS test browser
         if: runner.os == 'Linux'
@@ -304,6 +298,8 @@ jobs:
           ./deploy/spot/package.ps1 -OutputFile ../SpotRunner.ps1
       - run: npm run typecheck
       - name: Run npm test in isolated Windows batches
+        env:
+          NODE_DISABLE_COMPILE_CACHE: "1"
         run: node scripts/test-windows-ci.mjs
       - run: npm run test:schema
       - run: cargo fmt --all --check

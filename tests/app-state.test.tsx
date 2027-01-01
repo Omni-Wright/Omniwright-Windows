@@ -47,8 +47,11 @@ vi.mock("../src/ui/api.ts", () =>
     return { ...api, ownerCall: () => api.call };
   })(),
 );
-// Load the editor with the suite so cold transforms do not time out navigation.
-await import("@omniwright/code/src/ui/task-workspace.tsx");
+// Load both lazy routes before starting the navigation test timer.
+await Promise.all([
+  import("@omniwright/code/src/ui/task-workspace.tsx"),
+  import("../src/ui/panels"),
+]);
 afterEach(() => vi.restoreAllMocks());
 it("keeps navigation usable when appearance storage cannot be written", async () => {
   location.hash = "#/";
