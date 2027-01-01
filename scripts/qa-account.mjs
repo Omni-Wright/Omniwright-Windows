@@ -224,17 +224,12 @@ export async function signInForNativeCheck(
     email && password,
     "Provide a verified Firebase test login via OMNIWRIGHT_QA_EMAIL and OMNIWRIGHT_QA_PASSWORD",
   );
-  stage("open account link");
-  const account = page.getByRole("link", {
-    name: "Sign in to Omniwright",
-    exact: true,
-  });
-  await account.waitFor();
-  stage("activate account link");
-  // WebView2 in a non-interactive Windows session has no desktop pointer.
-  if (process.platform === "win32" && account.press)
-    await account.press("Enter");
-  else await account.click();
+  for (const name of ["Settings", "Account"]) {
+    const link = page.getByRole("link", { name, exact: true });
+    await link.waitFor();
+    if (process.platform === "win32" && link.press) await link.press("Enter");
+    else await link.click();
+  }
   stage("account form");
   await page.getByRole("heading", { name: "Sign in to Omniwright" }).waitFor();
   stage("submit account form");
@@ -255,7 +250,7 @@ export async function signInForNativeCheck(
   stage("wait for signed-in account");
   try {
     await page
-      .getByRole("link", { name: "Omniwright account", exact: true })
+      .getByRole("link", { name: "Tasks", exact: true })
       .waitFor();
   } catch (error) {
     // Keep all page contents, including the QA identity, out of the transcript.

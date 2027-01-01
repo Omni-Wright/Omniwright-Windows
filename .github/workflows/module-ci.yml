@@ -139,6 +139,7 @@ jobs:
           repository: ${{ github.repository }}
           ref: ${{ inputs.host-ref }}
           path: Omniwright
+          fetch-depth: 2
           token: ${{ github.token }}
           persist-credentials: false
       - name: Select exact sibling revisions
@@ -217,13 +218,16 @@ jobs:
         run: |
           "node=$(node -v)" >> $env:GITHUB_OUTPUT
           "npm=$(npm -v)" >> $env:GITHUB_OUTPUT
+          "previous=$(node scripts/ci-install.mjs --previous-tree)" >> $env:GITHUB_OUTPUT
       - name: Restore exact Windows installation
         id: js-tree
         uses: actions/cache/restore@v5
         with:
           path: Omniwright/node_modules
           key: installed-${{ runner.os }}-${{ runner.arch }}-${{ steps.js-tools.outputs.node }}-${{ steps.js-tools.outputs.npm }}-${{ hashFiles('Omniwright/package-lock.json', 'Omniwright/package.json', 'Omniwright/.npmrc') }}-${{ github.sha }}
-          restore-keys: installed-${{ runner.os }}-${{ runner.arch }}-${{ steps.js-tools.outputs.node }}-${{ steps.js-tools.outputs.npm }}-${{ hashFiles('Omniwright/package-lock.json', 'Omniwright/package.json', 'Omniwright/.npmrc') }}-
+          restore-keys: |
+            installed-${{ runner.os }}-${{ runner.arch }}-${{ steps.js-tools.outputs.node }}-${{ steps.js-tools.outputs.npm }}-${{ hashFiles('Omniwright/package-lock.json', 'Omniwright/package.json', 'Omniwright/.npmrc') }}-
+            installed-${{ runner.os }}-${{ runner.arch }}-${{ steps.js-tools.outputs.node }}-${{ steps.js-tools.outputs.npm }}-${{ steps.js-tools.outputs.previous }}-
       - name: Validate restored dependencies
         if: steps.js-tree.outputs.cache-matched-key != ''
         run: |

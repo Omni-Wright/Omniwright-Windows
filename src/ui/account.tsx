@@ -1,5 +1,4 @@
 import { createSignal, onMount, onCleanup, Show } from "solid-js";
-import { ArrowRight, LockKeyhole, UserRoundCheck } from "lucide-solid";
 import { call, errorMessage, type Identity } from "./api";
 import "../account.css";
 import { flushTextDrafts } from "./draft-queue";
@@ -8,6 +7,7 @@ export const readAccount = () => call("auth_status");
 
 export function Account(props: {
   user: Identity | null;
+  destination?: string;
   reason?: string;
   guestDraft?: string;
   onLogin: (user: Identity, requestedDraft?: string) => void;
@@ -16,6 +16,7 @@ export function Account(props: {
   onOutline?: () => void;
 }) {
   let form!: HTMLFormElement;
+  let passwordInput!: HTMLInputElement;
   const origin = document.activeElement;
   onMount(() => form.querySelector<HTMLElement>("h1")?.focus());
   onCleanup(() => {
@@ -179,9 +180,7 @@ export function Account(props: {
     clearProof();
     change("otp");
     setInfo(
-      "Enter the eight-digit code sent to " +
-        address +
-        ". Use the newest request. Codes expire after five minutes. Check Spam if the message is delayed.",
+      `Enter the latest eight-digit code sent to ${address}. It expires in five minutes.`,
     );
   }
   async function resendCode() {
@@ -202,7 +201,10 @@ export function Account(props: {
     event.preventDefault();
     return submitForm(event.currentTarget as HTMLFormElement);
   }
-  async function submitForm(formElement: HTMLFormElement, returnedCode?: string) {
+  async function submitForm(
+    formElement: HTMLFormElement,
+    returnedCode?: string,
+  ) {
     if (
       busy() ||
       (!props.user && retrySeconds()) ||
@@ -238,7 +240,9 @@ export function Account(props: {
         const user = await call("auth_code", {
           email: mode() === "browser" ? null : address,
           code: returnedCode ?? String(form.get("code")).trim(),
-          ...(browserAttempt && mode() === "browser" ? { attempt: browserAttempt } : {}),
+          ...(browserAttempt && mode() === "browser"
+            ? { attempt: browserAttempt }
+            : {}),
         });
         props.onLogin(user, requestedDraft);
         return;
@@ -271,20 +275,13 @@ export function Account(props: {
         onSubmit={submit}
         onKeyDown={keyboard}
       >
-        <img src="/brand/lockup.png" alt="Omniwright" class="brand-lockup" />
         <Show
           when={props.user}
           fallback={
             <>
-              <Show when={props.reason}>
-                <div class="account-lock">
-                  <LockKeyhole size={15} />
-                  {props.reason}
-                </div>
-              </Show>
               <h1 tabindex="-1">
                 {mode() === "browser"
-                  ? "Continue from browser"
+                  ? "Desktop sign-in code"
                   : mode() === "reset"
                     ? "Reset password"
                     : mode() === "otp"
@@ -295,34 +292,25 @@ export function Account(props: {
                           ? "Create your account"
                           : "Sign in to Omniwright"}
               </h1>
+              <Show
+                when={
+                  mode() === "password" &&
+                  !signup() &&
+                  (props.reason || props.destination)
+                }
+              >
+                <p>{props.reason ?? `Continue to ${props.destination}`}</p>
+              </Show>
               <Show when={mode() === "password"}>
-                <p>
-                  Unlock plugins, extra provider accounts, API connections and
-                  orchestrators.
-                </p>
-                <div class="account-alternatives">
-                  <button
-                    type="button"
-                    class="button button-outline"
-                    disabled={busy() || retrySeconds() > 0}
-                    onClick={() => browser("google")}
-                  >
-                    Continue with Google
-                  </button>
-                  <button
-                    type="button"
-                    class="button button-outline"
-                    disabled={busy()}
-                    onClick={() => change("email")}
-                  >
-                    Email code
-                  </button>
-                </div>
-                <button type="button" class="button button-ghost" disabled={busy()}
-                  onClick={() => change("browser")}>
-                  Enter a desktop sign-in code
+                <button
+                  type="button"
+                  class="button button-outline"
+                  disabled={busy() || retrySeconds() > 0}
+                  onClick={() => browser("google")}
+                >
+                  Continue with Google
                 </button>
-                <div class="account-divider">or use a password</div>
+                <div class="account-divider">or</div>
               </Show>
               <Show when={info()}>
                 <p role="status">{info()}</p>
@@ -330,8 +318,8 @@ export function Account(props: {
               <Show when={mode() === "browser"}>
                 <p>
                   {browserAttempt
-                    ? "Finish signing in in your browser. If the app does not return automatically, paste the desktop code here within two minutes."
-                    : "Paste the single-use desktop code from your browser."}
+                    ? "Finish signing in in your browser. If the app doesn’t reopen, paste the code here within two minutes."
+                    : "Paste the one-time code from your browser."}
                 </p>
               </Show>
               <Show
@@ -366,9 +354,23 @@ export function Account(props: {
                 </label>
               </Show>
               <Show when={mode() === "password"}>
-                <label>
-                  Password
+                <div class="account-password">
+                  <div class="account-field-heading">
+                    <label for="account-password">Password</label>
+                    <Show when={!signup()}>
+                      <button
+                        type="button"
+                        class="account-link"
+                        disabled={busy()}
+                        onClick={() => change("reset")}
+                      >
+                        Forgot password?
+                      </button>
+                    </Show>
+                  </div>
                   <input
+                    ref={passwordInput}
+                    id="account-password"
                     name="password"
                     type="password"
                     autocomplete={
@@ -377,9 +379,13 @@ export function Account(props: {
                     required
                     minLength={12}
                     maxLength={128}
-                    placeholder="12 to 128 characters"
+                    placeholder={
+                      signup()
+                        ? "At least 12 characters"
+                        : "Enter your password"
+                    }
                   />
-                </label>
+                </div>
               </Show>
               <Show when={signup()}>
                 <label>
@@ -399,15 +405,11 @@ export function Account(props: {
         >
           {(user) => (
             <>
-              <div class="account-lock">
-                <UserRoundCheck size={16} /> Signed in
-              </div>
               <h1 tabindex="-1">Omniwright account</h1>
               <strong>{user().email}</strong>
               <p>
-                Plugins, extra accounts, APIs and orchestrators are available.
-                Signing out keeps your local chats and projects on this device.
-                Sign back in with this account to reopen them.
+                Your chats and projects stay on this device. Sign back in with
+                this account to reopen them.
               </p>
             </>
           )}
@@ -421,7 +423,7 @@ export function Account(props: {
         >
           <label class="guest-copy">
             <input name="offerGuestCopy" type="checkbox" disabled={busy()} />
-            Offer to copy my guest draft in Chat after sign-in. Text only.
+            Offer to copy my guest draft after sign-in (text only)
           </label>
         </Show>
         <Show when={error()}>
@@ -451,7 +453,6 @@ export function Account(props: {
                       : signup()
                         ? "Create account"
                         : "Sign in"}
-          <ArrowRight size={16} />
         </button>
         <Show when={!props.user && mode() === "otp"}>
           <button
@@ -479,41 +480,48 @@ export function Account(props: {
               </button>
             }
           >
-            <button
-              class="button button-ghost"
-              type="button"
-              disabled={busy()}
-              onClick={() => {
-                setError("");
-                setInfo("");
-                setSignup(!signup());
-              }}
-            >
-              {signup()
-                ? "Already have an account? Sign in"
-                : "Create an account"}
-            </button>
             <Show when={!signup()}>
-              <button
-                type="button"
-                class="button button-ghost"
-                disabled={busy()}
-                onClick={() => change("reset")}
-              >
-                Forgot password?
-              </button>
+              <div class="account-alternatives">
+                <button
+                  type="button"
+                  class="account-link"
+                  disabled={busy()}
+                  onClick={() => change("email")}
+                >
+                  Email code
+                </button>
+                <button
+                  type="button"
+                  class="account-link"
+                  disabled={busy()}
+                  onClick={() => change("browser")}
+                >
+                  Desktop code
+                </button>
+              </div>
             </Show>
+            <div class="account-switch">
+              {signup() ? "Already have an account?" : "New to Omniwright?"}
+              <button
+                class="account-link"
+                type="button"
+                disabled={busy()}
+                onClick={() => {
+                  passwordInput.value = "";
+                  setError("");
+                  setInfo("");
+                  setSignup(!signup());
+                }}
+              >
+                {signup() ? "Sign in" : "Create an account"}
+              </button>
+            </div>
           </Show>
           <div class="account-guest">
-            <p>Guests can chat with one account per provider.</p>
-            <Show when={props.onOutline}>
-              <p>
-                {props.reason} requires a signed-in account to keep work and
-                permissions separate.
-              </p>
+            <Show when={props.onOutline && !signup() && mode() === "password"}>
               <button
                 type="button"
-                class="button button-outline"
+                class="account-link"
                 disabled={busy()}
                 onClick={() => props.onOutline?.()}
               >
@@ -521,7 +529,7 @@ export function Account(props: {
               </button>
             </Show>
             <button
-              class="button button-ghost"
+              class="account-link"
               type="button"
               disabled={busy()}
               onClick={props.onChat}

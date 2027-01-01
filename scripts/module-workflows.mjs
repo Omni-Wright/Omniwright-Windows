@@ -76,6 +76,7 @@ export function renderWorkflow(template, module) {
       "",
     )
     .replaceAll("${{ env.CARGO_HOME || '~/.cargo' }}", "~/.cargo")
+    .replace("          fetch-depth: 2\n", "")
     .replace(/BUILD_TARGET: (windows|linux)-x64/, "BUILD_TARGET: portable")
     .replace(
       "repository: ${{ github.repository }}",

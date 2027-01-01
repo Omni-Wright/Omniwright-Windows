@@ -11,8 +11,6 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 import {
-  House,
-  CircleUserRound,
   Puzzle,
   MessageSquare,
   SquarePen,
@@ -127,11 +125,18 @@ export function App() {
   const [checking, setChecking] = createSignal(true);
   const [expired, setExpired] = createSignal(false);
   const member = () => !!identity() && !expired();
+  const homeLabel = () =>
+    page() !== "/"
+      ? "Home"
+      : sidebarCollapsed()
+        ? "Show sidebar"
+        : "Hide sidebar";
   const newSessionLabel = () =>
     page() === "/code" ? "New session" : "New conversation";
   const storageKey = () => identity()?.storageKey || identity()?.id || "guest";
   const [guestGeneration, setGuestGeneration] = createSignal<string>();
   const [outlineFor, setOutlineFor] = createSignal<string>();
+  const [pendingPage, setPendingPage] = createSignal<string>();
   const [guestDraft, setGuestDraft] = createSignal("");
   const draftForSignIn = () =>
     !identity() && guestGeneration() ? guestDraft() : "";
@@ -164,34 +169,26 @@ export function App() {
   });
   let accountEpoch = 0;
   const tasksPage = () => page().split("?")[0] === "/tasks";
-  const protectedPage = () =>
-    tasksPage() ||
-    page() === "/code" ||
-    !!workspaceFor(page()) ||
-    page().startsWith("/settings/providers/api/") ||
-    [
-      "/design",
-      "/plugins",
-      "/settings/providers/api",
-      "/settings/orchestrators",
-      "/settings/data",
-    ].includes(page());
+  const outlineTarget = (path?: string) => {
+    if (!path) return;
+    if (path.split("?")[0] === "/tasks") return "Agent tasks";
+    if (path === "/code") return "Code";
+    return workspaceFor(path)?.name;
+  };
+  const signInTarget = (path?: string) => {
+    if (
+      path === "/settings/providers/api" ||
+      path?.startsWith("/settings/providers/api/")
+    )
+      return "API connections";
+    if (path === "/settings/orchestrators") return "Orchestrators";
+    if (path === "/settings/data") return "Data and backups";
+    if (path === "/plugins") return "Plugins";
+    if (path === "/design") return "Design";
+    return outlineTarget(path);
+  };
   const accountPage = () =>
-    page() === "/settings/account" || (!member() && protectedPage());
-  const reason = () =>
-    tasksPage()
-      ? "Agent tasks"
-      : page() === "/settings/providers/api"
-        ? "API connections"
-        : page() === "/settings/orchestrators"
-          ? "Orchestrators"
-          : page() === "/settings/data"
-            ? "Data and backups"
-            : page() === "/plugins"
-              ? "Desktop plugins"
-              : page() === "/code"
-                ? "Code"
-                : workspaceFor(page())?.name;
+    page() === "/settings/account" || (!member() && !!signInTarget(page()));
   function resetAccountView() {
     finishSignOutPrompt(false);
     setGuestDraft("");
@@ -232,7 +229,7 @@ export function App() {
     });
     void publishProviderSnapshot().catch((e) => setNotice(errorMessage(e)));
     void refreshChats();
-    if (page() === "/settings/account") navigate("/");
+    if (page() === "/settings/account") navigate(pendingPage() ?? "/");
   }
   async function finishLogin(user: Identity, requestedDraft?: string) {
     if (!user.generation) return signedIn(user);
@@ -583,6 +580,18 @@ export function App() {
   };
   const isChatPage = () =>
     ["/", "/code", "/design"].includes(page()) || !!workspaceFor(page());
+  createEffect(() => {
+    if (checking() || expired() || page() === "/settings/account") return;
+    if (member() || !signInTarget(page())) {
+      setPendingPage(undefined);
+      return;
+    }
+    // Keep the destination in memory until sign-in or the next navigation.
+    setPendingPage(page());
+    history.replaceState(null, "", "#/settings/account");
+    setPage("/settings/account");
+    setMobile(false);
+  });
   createEffect(() => {
     if (!member()) return;
     if (page() === "/design") {
@@ -978,6 +987,7 @@ export function App() {
       }
       if (event.key.toLowerCase() === "k") {
         event.preventDefault();
+        if (accountPage() || expired()) return;
         if (page() === "/code") {
           if (member()) window.dispatchEvent(new Event("code-command-palette"));
           return;
@@ -1093,17 +1103,11 @@ export function App() {
           type="button"
           class="rail-control rail-home"
           classList={{ active: page() === "/" }}
-          aria-label={
-            page() !== "/"
-              ? "Home"
-              : sidebarCollapsed()
-                ? "Show sidebar"
-                : "Hide sidebar"
-          }
+          aria-label={homeLabel()}
           aria-controls="workspace-sidebar"
           aria-expanded={hasSidebar() && !sidebarCollapsed()}
           aria-current={page() === "/" ? "page" : undefined}
-          title="Home · Toggle sidebar"
+          title={homeLabel()}
           onClick={() => {
             setSidebarCollapsed(page() === "/" && !sidebarCollapsed());
             navigate("/");
@@ -1132,7 +1136,7 @@ export function App() {
             } else setMobile(!mobile());
           }}
         >
-          <House size={20} />
+          <PanelLeft size={20} />
         </button>
         <Show when={member() && inSidebar("code")}>
           <a
@@ -1169,55 +1173,36 @@ export function App() {
             </Show>
           )}
         </For>
+        <a
+          class="rail-control"
+          classList={{ active: page() === "/plugins" }}
+          aria-current={page() === "/plugins" ? "page" : undefined}
+          href="#/plugins"
+          aria-label="Plugins"
+          title="Plugins"
+          onClick={followLink}
+        >
+          <Puzzle size={20} />
+          <span class="rail-label">Plugins</span>
+        </a>
         <Show when={member()}>
           <a
             class="rail-control"
-            classList={{ active: page() === "/plugins" }}
-            aria-current={page() === "/plugins" ? "page" : undefined}
-            href="#/plugins"
-            aria-label="Plugins"
-            title="Plugins"
+            classList={{ active: tasksPage() }}
+            aria-current={tasksPage() ? "page" : undefined}
+            href="#/tasks"
+            aria-label="Tasks"
+            title="Tasks"
             onClick={followLink}
           >
-            <Puzzle size={20} />
-            <span class="rail-label">Plugins</span>
+            <ListChecks size={20} />
+            <span class="rail-label">Tasks</span>
           </a>
         </Show>
         <a
-          class="rail-control"
-          classList={{ active: tasksPage() }}
-          aria-current={tasksPage() ? "page" : undefined}
-          href="#/tasks"
-          aria-label="Tasks"
-          title="Tasks"
-          onClick={followLink}
-        >
-          <ListChecks size={20} />
-          <span class="rail-label">Tasks</span>
-        </a>
-        <a
-          class="rail-control rail-account"
-          href="#/settings/account"
-          title={identity()?.email ?? "Sign in to Omniwright"}
-          aria-label={
-            identity() ? "Omniwright account" : "Sign in to Omniwright"
-          }
-          aria-current={page() === "/settings/account" ? "page" : undefined}
-          classList={{ active: page() === "/settings/account" }}
-          onClick={followLink}
-        >
-          <CircleUserRound size={20} />
-        </a>
-        <a
           class="rail-control rail-settings"
-          classList={{
-            active: page().startsWith("/settings") && !accountPage(),
-          }}
-          aria-current={
-            page().startsWith("/settings") && !accountPage()
-              ? "page"
-              : undefined
-          }
+          classList={{ active: page().startsWith("/settings") }}
+          aria-current={page().startsWith("/settings") ? "page" : undefined}
           href="#/settings"
           aria-label="Settings"
           title="Settings"
@@ -1437,9 +1422,6 @@ export function App() {
                   </section>
                 </Show>
                 <footer class="agent-sidebar-footer">
-                  <a href="#/settings" aria-label="Settings" title="Settings">
-                    <SettingsIcon size={13} />
-                  </a>
                   <img
                     class="brand-lockup"
                     src="/brand/lockup.png"
@@ -1734,13 +1716,13 @@ export function App() {
             <Account
               user={identity()}
               guestDraft={draftForSignIn()}
-              reason={reason()}
+              destination={signInTarget(pendingPage())}
               onLogin={finishLogin}
               onLogout={signOut}
               onOutline={
-                protectedPage() && reason()
+                outlineTarget(pendingPage())
                   ? () => {
-                      setOutlineFor(reason());
+                      setOutlineFor(outlineTarget(pendingPage()));
                       navigate("/");
                     }
                   : undefined

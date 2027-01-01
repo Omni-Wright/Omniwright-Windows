@@ -709,8 +709,7 @@ async function renderedHistory(owner) {
   await search.waitFor({ state: "visible", timeout: 15000 });
   const own = owner === "G" ? guest : owner === "B" ? bTitle : title;
   await expect.poll(() => page.evaluate((guest) => {
-    const rail = document.querySelector(".rail-account");
-    return rail?.getAttribute("aria-label") === (guest ? "Sign in to Omniwright" : "Omniwright account");
+    return !!document.querySelector('.workspace-rail a[href="#/tasks"]') === !guest;
   }, owner === "G")).toBe(true);
   const matches = async (visible) => {
     await expect
@@ -1390,11 +1389,13 @@ try {
       throw Error("Keyboard target unavailable");
     };
     phase = "keyboard reach account";
-    await focus("a.rail-account");
+    await focus("a.rail-settings");
+    await page.keyboard.press("Enter");
+    await focus('.settings-sidebar-nav a[href="#/settings/account"]');
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name: "Sign in to Omniwright", exact: true }).waitFor();
     phase = "keyboard choose email code";
-    await focus(".account-alternatives button:nth-child(2)");
+    await focus(".account-alternatives button:first-child");
     await page.keyboard.press("Enter");
     await page.getByRole("heading", { name: "Get a sign-in code", exact: true }).waitFor();
     await focus("input[name=email]");
@@ -1456,7 +1457,7 @@ try {
     .toBe(guestDraft);
   phase = "cancel sign-in with a guest draft";
   await page
-    .getByRole("link", { name: "Sign in to Omniwright", exact: true })
+    .getByRole("button", { name: "Sign in", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Continue as guest", exact: true })

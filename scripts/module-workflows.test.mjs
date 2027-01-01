@@ -120,7 +120,9 @@ test("main builds one portable plugin without publishing from pull requests", ()
   const primary = template.match(
     /key: (installed-.*)\$\{\{ github.sha \}\}/,
   )[1];
-  assert(template.includes("restore-keys: " + primary + "\n"));
+  assert(template.includes("restore-keys: |\n            " + primary + "\n"));
+  assert(template.includes("node scripts/ci-install.mjs --previous-tree"));
+  assert(template.includes("steps.js-tools.outputs.previous }}-"));
   assert.match(
     template,
     /playwright install chromium[^]*?npm run desktop:build/,

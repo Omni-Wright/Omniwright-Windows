@@ -115,7 +115,7 @@ test("sign-in diagnostics never record page contents or a secret", async () => {
   const { page } = loginPage();
   const role = page.getByRole;
   page.getByRole = (kind, options) =>
-    options.name === "Omniwright account"
+    options.name === "Tasks"
       ? {
           waitFor: async () => {
             throw Error("timeout");

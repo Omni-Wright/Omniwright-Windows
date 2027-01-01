@@ -3,57 +3,78 @@
   overflow: auto;
   min-height: 0;
   flex: 1;
-  padding: clamp(12px, 2vh, 32px);
-  background: var(--bg);
+  padding: clamp(20px, 4vw, 48px);
+  background: var(--pr-surface);
+  color: var(--pr-text);
 }
 .ow-account {
   margin: auto;
-  width: min(100%, 410px);
+  width: min(100%, 360px);
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: clamp(20px, 3vw, 32px);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--panel);
+  gap: 16px;
+  font-size: var(--pr-text-body);
   overflow-wrap: anywhere;
 }
-.ow-account .brand-lockup {
-  width: 124px;
-  height: auto;
-  margin: 0 0 6px;
-}
 .ow-account h1 {
-  margin: 0;
-  font-size: 23px;
+  margin: 0 0 8px;
+  font-size: 26px;
+  font-weight: 600;
   letter-spacing: -0.035em;
-  line-height: 1.25;
+  line-height: 1.2;
+  text-align: center;
+}
+.ow-account strong {
+  text-align: center;
 }
 .ow-account p {
   margin: 0;
-  color: var(--muted);
-  line-height: 1.55;
+  color: var(--pr-muted);
+  line-height: 1.5;
 }
-.ow-account label {
+.ow-account h1 + p {
+  margin-top: -12px;
+  text-align: center;
+}
+.ow-account label,
+.account-password {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   font-size: 13px;
   font-weight: 500;
+}
+.account-field-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 .ow-account input {
   min-width: 0;
   width: 100%;
-  padding: 10px 12px;
-  background: var(--sidebar);
-  border: 1px solid var(--border);
+  padding: 11px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--text);
   font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+}
+.ow-account input:focus {
+  outline: 2px solid var(--pr-accent);
+  outline-offset: 1px;
+}
+.ow-account input::placeholder {
+  color: var(--pr-muted);
 }
 .ow-account .guest-copy {
   grid-template-columns: auto 1fr;
   align-items: start;
-  line-height: 1.5;
+  line-height: 1.45;
+  color: var(--pr-muted);
+  font-weight: 400;
 }
 .ow-account .guest-copy input {
   width: 16px;
@@ -61,31 +82,53 @@
   margin: 2px 4px 0 0;
   padding: 0;
 }
-.ow-account .button {
+.ow-account .button,
+.app-shell.unified-workspace .ow-account .button {
   justify-content: center;
-  min-height: 36px;
-  gap: 8px;
+  min-height: 42px;
+  font-size: 14px;
+  border-radius: 8px;
+  white-space: normal;
 }
 .ow-account [role="alert"] {
   color: var(--pr-danger);
 }
-.ow-account .button-primary {
-  margin-top: 6px;
+.ow-account .button-primary,
+.app-shell.unified-workspace .ow-account .button-primary {
+  background: var(--pr-accent);
+  color: var(--pr-on-accent);
 }
-.account-lock,
+.account-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pr-accent);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.account-link:hover:not(:disabled) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.account-switch,
+.account-alternatives,
 .account-guest {
-  font-size: 12px;
-  color: var(--muted);
-}
-.account-lock {
   display: flex;
-  gap: 7px;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--pr-muted);
 }
+.account-alternatives,
 .account-guest {
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-  text-align: center;
+  gap: 8px 24px;
+}
+.account-guest .account-link {
+  color: var(--pr-muted);
 }
 .agent-sidebar-footer .ow-signin {
   margin-left: auto;
@@ -93,54 +136,34 @@
   font-size: 13px;
   white-space: nowrap;
 }
-.app-shell.unified-workspace > .workspace-rail .rail-account {
-  margin-top: auto;
-}
-.app-shell.unified-workspace > .workspace-rail .rail-account + .rail-settings {
-  margin-top: 0;
-}
 .app-shell.unified-workspace > .workspace-rail {
   overflow-y: auto;
   scrollbar-width: none;
 }
-@media (max-width: 760px) {
-  .app-shell.unified-workspace > .workspace-rail .rail-account {
-    margin-bottom: 38px;
-  }
-}
-
 .account-expired .account-page {
   height: 100%;
   width: 100%;
+  background: transparent;
 }
-
-.account-alternatives {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.ow-account .account-alternatives button {
-  flex: auto;
-  padding-inline: 10px;
-  width: auto;
+.account-expired .ow-account {
+  padding: 24px;
+  border-radius: 12px;
+  background: var(--pr-surface);
 }
 .account-divider {
   display: flex;
   align-items: center;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12px;
+  gap: 12px;
+  color: var(--pr-muted);
+  font-size: 13px;
 }
 .account-divider::before,
 .account-divider::after {
   content: "";
   height: 1px;
   flex: 1;
-  background: var(--border);
+  background: var(--line);
 }
 .ow-account [role="status"] {
   color: var(--text);
-  padding: 10px;
-  border-radius: 8px;
-  background: var(--bg);
 }

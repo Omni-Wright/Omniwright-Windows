@@ -61,6 +61,35 @@ function contract(directory) {
       : "",
   };
 }
+export function previousTreeHash(root) {
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, stdio: "pipe" });
+  try {
+    git("diff", "--quiet", "HEAD^", "--", ".npmrc");
+    const current = contract(root);
+    const previous = (file) => git("cat-file", "--filters", "HEAD^:" + file);
+    const lock = previous("package-lock.json");
+    const manifest = previous("package.json");
+    if (
+      !sameDependencyTree(current, {
+        manifest: JSON.parse(manifest),
+        lock: JSON.parse(lock),
+        npmrc: current.npmrc,
+      })
+    )
+      return "no-match";
+
+    // hashFiles combines file hashes in path order, using checkout line endings.
+    const hash = createHash("sha256");
+    const files = [lock, manifest];
+    if (existsSync(join(root, ".npmrc"))) files.unshift(previous(".npmrc"));
+    for (const file of files)
+      hash.update(createHash("sha256").update(file).digest());
+    return hash.digest("hex");
+  } catch {
+    return "no-match";
+  }
+}
 export function linkDependencies(directory, target) {
   const path = join(directory, "node_modules");
   if (existsSync(path)) {
@@ -163,5 +192,8 @@ export function installDependencies(root) {
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
-)
-  installDependencies(resolve(import.meta.dirname, ".."));
+) {
+  const root = resolve(import.meta.dirname, "..");
+  if (process.argv[2] === "--previous-tree") console.log(previousTreeHash(root));
+  else installDependencies(root);
+}

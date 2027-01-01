@@ -96,24 +96,69 @@ it.each([
   expect(screen.queryByText("Editor mounted")).toBeNull();
   expect(screen.queryByText("Settings mounted")).toBeNull();
   expect(screen.queryByText("Local extensions")).toBeNull();
-  expect(screen.queryByRole("link", { name: "Plugins" })).toBeNull();
+  expect(location.hash).toBe("#/settings/account");
+  expect(screen.getByRole("link", { name: "Account" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  expect(screen.queryByRole("link", { name: "Tasks" })).toBeNull();
   expect(call).not.toHaveBeenCalledWith("desktop_modules");
   expect(call).not.toHaveBeenCalledWith("code_session_index");
   fireEvent.click(screen.getByRole("button", { name: "Continue as guest" }));
   expect(location.hash).toBe("#/");
   expect(screen.getByText("Guest chat")).toBeVisible();
 });
+it("opens Account from Plugins and clears the destination when the guest leaves", async () => {
+  location.hash = "#/";
+  render(App);
+  await screen.findByText("Guest chat");
+  expect(screen.queryByRole("link", { name: "Tasks" })).toBeNull();
+  expect(
+    screen.queryByRole("link", { name: "Sign in to Omniwright" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: "Plugins" }));
+  expect(location.hash).toBe("#/settings/account");
+  expect(screen.getByText("Continue to Plugins")).toBeVisible();
+  expect(call).not.toHaveBeenCalledWith("desktop_modules");
+  fireEvent.click(screen.getByRole("link", { name: "Providers" }));
+  fireEvent.click(screen.getByRole("link", { name: "Account" }));
+  expect(screen.queryByText("Continue to Plugins")).toBeNull();
+  fireEvent.submit(screen.getByLabelText("Password").closest("form")!);
+  await waitFor(() => expect(location.hash).toBe("#/"));
+});
+it("returns to the selected Settings page after sign-in", async () => {
+  location.hash = "#/settings";
+  render(App);
+  await screen.findByText("Settings mounted");
+  fireEvent.click(screen.getByRole("link", { name: "Orchestrators" }));
+  expect(location.hash).toBe("#/settings/account");
+  expect(screen.queryByText("Settings mounted")).toBeNull();
+  fireEvent.input(screen.getByLabelText("Email"), {
+    target: { value: user.email },
+  });
+  const password = screen.getByLabelText("Password");
+  fireEvent.input(password, { target: { value: "example long password" } });
+  fireEvent.submit(password.closest("form")!);
+  await screen.findByText("Settings mounted");
+  expect(location.hash).toBe("#/settings/orchestrators");
+});
 it("keeps Code shortcuts behind the guest sign-in gate on a restored link", async () => {
   location.hash = "#/code";
   render(App);
-  const gate = await screen.findByRole("heading", { name: "Sign in to Omniwright" });
+  const gate = await screen.findByRole("heading", {
+    name: "Sign in to Omniwright",
+  });
   const palette = vi.fn();
   window.addEventListener("code-command-palette", palette);
   try {
     fireEvent.keyDown(window, { ctrlKey: true, key: "k" });
     expect(palette).not.toHaveBeenCalled();
     expect(gate).toBeVisible();
-    expect(location.hash).toBe("#/code");
+    expect(location.hash).toBe("#/settings/account");
     expect(call).not.toHaveBeenCalledWith("code_session_index");
   } finally {
     window.removeEventListener("code-command-palette", palette);
@@ -238,7 +283,9 @@ it("signs up at the chosen workspace, checks confirmation and locks it again on 
   );
   expect(location.hash).toBe("#/images");
   expect(screen.getAllByText("Editor mounted").length).toBeGreaterThan(0);
-  fireEvent.click(screen.getByRole("link", { name: "Omniwright account" }));
+  fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+  fireEvent.click(screen.getByRole("link", { name: "Account" }));
+  expect(screen.getByText(user.email)).toBeVisible();
   fireEvent.click(
     await screen.findByRole("button", { name: "Sign out of Omniwright" }),
   );
@@ -401,7 +448,7 @@ it("keeps an unavailable signup retryable without claiming a verification email"
   expect(screen.getByLabelText("Password")).toHaveValue("");
   expect(screen.getByLabelText("Email")).toHaveValue(user.email);
   expect(screen.queryByText("Editor mounted")).toBeNull();
-  expect(location.hash).toBe("#/images");
+  expect(location.hash).toBe("#/settings/account");
 });
 
 it.each(["numeric", "browser"])(
@@ -441,7 +488,7 @@ it.each(["numeric", "browser"])(
     );
     expect(input).toHaveValue("");
     expect(screen.queryByText("Editor mounted")).toBeNull();
-    expect(location.hash).toBe("#/images");
+    expect(location.hash).toBe("#/settings/account");
   },
 );
 
@@ -501,7 +548,7 @@ it.each(["OTP_DELIVERY_UNAVAILABLE", "OTP_NO_LONGER_CURRENT"])(
     if (code === "OTP_DELIVERY_UNAVAILABLE")
       expect(screen.getByLabelText("Email")).toHaveValue(user.email);
     else expect(screen.getByLabelText("Email code")).toHaveValue("");
-    expect(location.hash).toBe("#/images");
+    expect(location.hash).toBe("#/settings/account");
     expect(screen.queryByText("Editor mounted")).toBeNull();
   },
 );
@@ -524,7 +571,7 @@ it("removes expired email codes and preserves the pending route", async () => {
   expect(
     screen.getByRole("button", { name: "Send another code" }),
   ).toBeEnabled();
-  expect(location.hash).toBe("#/video");
+  expect(location.hash).toBe("#/settings/account");
   expect(screen.queryByText("Editor mounted")).toBeNull();
 });
 it("honors a typed rate limit while keeping guest chat available", async () => {

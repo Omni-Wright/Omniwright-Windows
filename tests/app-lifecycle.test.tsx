@@ -336,12 +336,6 @@ it.each(["omniwright_session_expired", "omniwright_owner_changed"])(
     );
     try {
       render(App);
-      await waitFor(() =>
-        expect(document.querySelector(".rail-account")).toHaveAttribute(
-          "title",
-          "a@example.org",
-        ),
-      );
       const original = await screen.findByTestId("context-owner");
       expect(original).toHaveAttribute("data-guest", "false");
       await mock.listeners.get(event)!({ payload: "former-session" });
@@ -402,7 +396,7 @@ it.each(["omniwright_session_expired", "omniwright_owner_changed"])(
         payload: identity.generation,
       });
       expect(screen.queryByText("Local extensions")).toBeNull();
-      expect(screen.queryByRole("link", { name: "Plugins" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Tasks" })).toBeNull();
       expect(
         screen.getByRole("dialog", {
           name: "Session expired. Sign in to continue.",
@@ -524,23 +518,19 @@ it("locks other windows on owner changes and ignores an older identity response"
     await screen.findByRole("button", { name: "Private history C" });
     resolveB(identity("B"));
     await first;
-    expect(document.querySelector(".rail-account")).toHaveAttribute(
-      "title",
-      "C@example.org",
-    );
     expect(
       screen.queryByRole("button", { name: "Private history A" }),
     ).toBeNull();
+    fireEvent.click(screen.getByRole("link", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("link", { name: "Account" }));
+    expect(screen.getByText("C@example.org")).toBeVisible();
     owner = "guest";
     mock.account.mockResolvedValue(null);
     await changed({ payload: 0 });
     expect(
       screen.queryByRole("button", { name: "Private history C" }),
     ).toBeNull();
-    expect(document.querySelector(".rail-account")).toHaveAttribute(
-      "title",
-      "Sign in to Omniwright",
-    );
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
   } finally {
     cleanup();
     mock.account.mockReset().mockResolvedValue({
@@ -602,12 +592,7 @@ it("ignores queued permission and provider events from a different account sessi
   await waitFor(() =>
     expect(mock.listeners.has("agent_permission")).toBe(true),
   );
-  await waitFor(() =>
-    expect(document.querySelector(".rail-account")).toHaveAttribute(
-      "title",
-      "b@example.org",
-    ),
-  );
+  await screen.findByRole("link", { name: "Tasks" });
   mock.call.mockClear();
   mock.listeners.get("provider_account_updated")!({
     payload: { ownerGeneration: "A-1" },
