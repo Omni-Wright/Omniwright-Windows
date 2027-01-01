@@ -68,7 +68,7 @@ export function renderWorkflow(template, module) {
   const jobs = template
     .slice(start)
     .replace(
-      "      - name: Run npm test with Windows worker startup recovery\n        run: node scripts/test-windows-ci.mjs",
+      "      - name: Run npm test with isolated Windows processes\n        run: node scripts/test-windows-ci.mjs",
       "      - run: npm test",
     )
     .replace(
@@ -76,7 +76,7 @@ export function renderWorkflow(template, module) {
       "",
     )
     .replaceAll("${{ env.CARGO_HOME || '~/.cargo' }}", "~/.cargo")
-    .replace("          fetch-depth: 2\n", "")
+    .replace("          fetch-depth: 3\n", "")
     .replace(/BUILD_TARGET: (windows|linux)-x64/, "BUILD_TARGET: portable")
     .replace(
       "repository: ${{ github.repository }}",

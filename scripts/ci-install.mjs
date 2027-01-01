@@ -65,9 +65,14 @@ export function previousTreeHash(root) {
   const git = (...args) =>
     execFileSync("git", args, { cwd: root, stdio: "pipe" });
   try {
-    git("diff", "--quiet", "HEAD^", "--", ".npmrc");
+    // A CI-only correction may follow the version bump without saving a new cache.
+    const revision = git(
+      "log", "-1", "--format=%H", "--", "package.json", "package-lock.json", ".npmrc",
+    ).toString().trim();
+    const base = revision + "^";
+    git("diff", "--quiet", base, "--", ".npmrc");
     const current = contract(root);
-    const previous = (file) => git("cat-file", "--filters", "HEAD^:" + file);
+    const previous = (file) => git("cat-file", "--filters", base + ":" + file);
     const lock = previous("package-lock.json");
     const manifest = previous("package.json");
     if (
