@@ -42,10 +42,10 @@ export default defineConfig({
     },
   },
   test: {
-    // Isolated threads can accumulate during teardown on Windows Spot runners.
+    // Keep one isolated worker active while the Windows pool drains between batches.
     ...(process.env.GITHUB_ACTIONS === "true" &&
     process.env.BUILD_TARGET === "windows-x64"
-      ? { pool: "forks" as const, maxWorkers: 2, isolate: true }
+      ? { pool: "threads" as const, maxWorkers: 1, isolate: true }
       : {}),
     environment: "jsdom",
     server: { deps: { inline: ["solid-js", "@solidjs/testing-library"] } },

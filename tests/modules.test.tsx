@@ -107,20 +107,18 @@ it("keeps missing modules gated until restart and checks unsaved work before res
       </ModuleGate>
     </>
   ));
-  await screen.findByRole("heading", { name: "Code" });
+  const heading = await screen.findByRole("heading", { name: "Code" });
   expect(mount).not.toHaveBeenCalled();
   expect(
     screen.getAllByRole("button", { name: "Download and install" }),
   ).toHaveLength(4);
   expect(call).toHaveBeenCalledTimes(1);
   expect(call).toHaveBeenCalledWith("desktop_modules");
-  const card = screen
-    .getByRole("heading", { name: "Code" })
-    .closest("article")!;
+  const card = heading.closest("article")!;
   fireEvent.click(
     within(card).getByRole("button", { name: "Download and install" }),
   );
-  await screen.findByRole("button", { name: "Restart desktop" });
+  const restart = await screen.findByRole("button", { name: "Restart desktop" });
   expect(mount).not.toHaveBeenCalled();
   expect(screen.getByRole("link", { name: "Manage plugins" })).toHaveAttribute(
     "href",
@@ -130,11 +128,9 @@ it("keeps missing modules gated until restart and checks unsaved work before res
     id: "code",
     onProgress: expect.anything(),
   });
-  fireEvent.click(screen.getByRole("button", { name: "Restart desktop" }));
-  await waitFor(() =>
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Save your project draft first",
-    ),
+  fireEvent.click(restart);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Save your project draft first",
   );
   expect(call).not.toHaveBeenCalledWith("module_restart");
 });
